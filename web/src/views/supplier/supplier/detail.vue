@@ -20,6 +20,7 @@ import { formatDate, formatDateTime } from '@/utils/format'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BlankState from '@/components/BlankState.vue'
+import ContractList from '@/views/contract/contract/ContractList.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import PriceHistory from '@/components/price/PriceHistory.vue'
 import SupplierFormDialog from './SupplierFormDialog.vue'
@@ -497,6 +498,10 @@ reloadAll()
 
           <el-tab-pane v-if="(canSeeCost || canSeeProductionPrice) && store.hasPerm('price:price:list')" label="价格记录" name="prices" lazy>
             <PriceHistory :subject="{ kind: 'supplier', id, code: supplier.code, name: supplier.shortName }" />
+          </el-tab-pane>
+
+          <el-tab-pane v-if="store.hasPerm('contract:contract:list')" label="合同" name="contracts" lazy>
+            <ContractList :supplier-id="id" compact />
           </el-tab-pane>
 
           <el-tab-pane label="操作记录" name="logs" lazy>

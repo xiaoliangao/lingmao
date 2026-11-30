@@ -38,6 +38,7 @@
 | 设置 › 审批（管理后台） | `/system/approval-rule` | `7-pages-master.js` 的 `/settings` | 本文 §4.6 |
 | 供应商对账、扣款登记（二期） | `/statements`、`/statements/:id`、`/deductions` | `6-pages-later.js` 的 `/finance` | [09-对账](09-对账.md) |
 | 质检（二期） | `/qc` | `6-pages-later.js` 的 `/qc` | [10-质量](10-质量.md) |
+| 合同（二期） | `/contracts`、`/contracts/:id` | `7b-contracts.js` 的 `/contracts` | [11-合同](11-合同.md) |
 | 智能助手（业务菜单侧的右侧抽屉，不是页面） | — | 没有，RFC 009 §6 | [08-智能助手](08-智能助手.md) |
 
 单据详情页的地址写在 `web/src/utils/docRoute.ts`：报错清单、"下游单据"页签、首页待办里点单号都用它。
@@ -289,4 +290,5 @@ cd web && pnpm dev:mock
 | 11-22 | 加 [08-智能助手](08-智能助手.md)：助手服务的 `/assistant/*`（SSE 问话、对话记录、health、info），前端抽屉和入口（RFC 017 §13 第③步） |
 | 11-27 | 加 [09-对账](09-对账.md)：供应商对账单、扣款登记、上传对方 Excel 比对（RFC 019 §5，Q68）；采购入库、退货进了对账单不能反审核 |
 | 11-27 | 加 [10-质量](10-质量.md)：质检（来料检验、产前样、中检、尾期验货，回货不合格返修，质量扣款接到扣款登记，供应商质量；RFC 019 §6，Q53）；扣款登记的行加 `sourceType`、`sourceId` |
+| 11-30 | 加 [11-合同](11-合同.md)：Excel 合同模板、从采购单和生产单生成、签回、作废（RFC 020，Q22）；有合同的单据反审核报 1005 |
 | 11-27 | 工厂账号（RFC 019 §7，Q02）：05 §3.8b；`/api/auth/me` 加 `factory`；用户的新增、修改加 `partnerId`，列表行加 `partnerId`、`partnerName`；内部账号品类线至少一条的校验从注解挪到后端逻辑（工厂账号不要品类线） |

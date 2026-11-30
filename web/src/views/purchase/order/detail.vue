@@ -13,6 +13,7 @@ import ApprovalPanel from '@/components/doc/ApprovalPanel.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import DocNoticesBanner from '@/components/doc/DocNoticesBanner.vue'
 import RejectNotice from '@/components/doc/RejectNotice.vue'
+import DocContracts from '@/components/doc/DocContracts.vue'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import PrintSheet from '@/components/doc/PrintSheet.vue'
 import QtyProgress from '@/components/doc/QtyProgress.vue'
@@ -364,6 +365,8 @@ const colorSpec = (it: PurchaseItem) => [it.colorName, it.spec].filter(Boolean).
         </section>
 
         <ApprovalPanel :approval="detail.approval" :status="detail.status" />
+
+        <DocContracts source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" />
 
         <section class="panel">
           <div class="panel-head">附件</div>

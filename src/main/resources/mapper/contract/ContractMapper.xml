@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lingmao.scm.module.contract.mapper.ContractMapper">
+
+    <sql id="rowColumns">
+        k.id, k.no, k.source_type, k.source_id, k.source_no, k.supplier_id, COALESCE(p.short_name, p.name) AS supplier_name,
+        k.company_id, COALESCE(c.short_name, c.name) AS company_name, t.id AS template_id, t.name AS template_name, v.version_no AS template_version_no,
+        k.sign_date, k.amount, k.status, k.signed_date, k.create_by, k.create_time
+    </sql>
+
+    <sql id="rowJoins">
+        FROM ctr_contract k
+        JOIN sup_supplier p ON p.id = k.supplier_id
+        JOIN bas_company c ON c.id = k.company_id
+        JOIN ctr_template_version v ON v.id = k.template_version_id
+        JOIN ctr_template t ON t.id = v.template_id
+    </sql>
+
+    <select id="selectRowPage" resultType="com.lingmao.scm.module.contract.dto.ContractRowVO">
+        <bind name="kw" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword)"/>
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE true
+        <if test="scope.self">AND k.create_by = #{scope.userId}</if>
+        <if test="q.status != null and q.status.size() > 0">
+            AND k.status IN <foreach collection="q.status" item="st" open="(" separator="," close=")">#{st}</foreach>
+        </if>
+        <if test="q.sourceType != null">AND k.source_type = #{q.sourceType}</if>
+        <if test="q.supplierId != null">AND k.supplier_id = #{q.supplierId}</if>
+        <if test="q.dateFrom != null">AND k.sign_date &gt;= #{q.dateFrom}</if>
+        <if test="q.dateTo != null">AND k.sign_date &lt;= #{q.dateTo}</if>
+        <if test="kw != null">
+            AND (k.no ILIKE #{kw} OR k.source_no ILIKE #{kw} OR p.code ILIKE #{kw} OR p.name LIKE #{kw} OR p.short_name LIKE #{kw})
+        </if>
+        ORDER BY k.id DESC
+    </select>
+
+    <select id="selectRowsBySource" resultType="com.lingmao.scm.module.contract.dto.ContractRowVO">
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE k.source_type = #{sourceType} AND k.source_id = #{sourceId}
+        ORDER BY k.id DESC
+    </select>
+
+    <select id="selectRow" resultType="com.lingmao.scm.module.contract.dto.ContractRowVO">
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE k.id = #{id}
+    </select>
+</mapper>

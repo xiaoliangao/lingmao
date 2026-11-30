@@ -26,6 +26,7 @@ import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.supplier.dto.BankVO;
 import com.lingmao.scm.module.supplier.dto.SupplierOption;
 import com.lingmao.scm.module.supplier.dto.SupplierQuery;
+import com.lingmao.scm.module.supplier.dto.SupplierContractInfo;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.dto.SupplierRowVO;
 import com.lingmao.scm.module.supplier.dto.SupplierSaveReq;
@@ -643,6 +644,15 @@ public class SupplierServiceImpl implements SupplierService {
             throw new BizException(404, NOT_FOUND);
         }
         return toRef(s);
+    }
+
+    @Override
+    public SupplierContractInfo contractInfo(long id) {
+        Supplier s = supplierMapper.selectById(id);
+        if (s == null) {
+            throw new BizException(404, NOT_FOUND);
+        }
+        return new SupplierContractInfo(toRef(s), s.getCreditCode(), s.getAddress(), s.getBankName(), s.getBankAccount());
     }
 
     @Override

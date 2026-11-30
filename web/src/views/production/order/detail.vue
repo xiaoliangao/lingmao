@@ -22,6 +22,7 @@ import DaysLeftTag from '@/components/doc/DaysLeftTag.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import DocNoticesBanner from '@/components/doc/DocNoticesBanner.vue'
 import RejectNotice from '@/components/doc/RejectNotice.vue'
+import DocContracts from '@/components/doc/DocContracts.vue'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import PrintSheet from '@/components/doc/PrintSheet.vue'
 import SourceInvDocDialog from '@/components/doc/SourceInvDocDialog.vue'
@@ -768,6 +769,8 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
         </section>
 
         <ApprovalPanel :approval="detail.approval" :status="detail.status" />
+
+        <DocContracts source-type="PRODUCTION_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" />
 
         <section class="panel">
           <div class="panel-head">附件</div>

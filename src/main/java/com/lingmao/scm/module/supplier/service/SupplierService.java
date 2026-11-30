@@ -5,6 +5,7 @@ import com.lingmao.scm.module.biz.dto.DocLogVO;
 import com.lingmao.scm.module.supplier.dto.BankVO;
 import com.lingmao.scm.module.supplier.dto.SupplierOption;
 import com.lingmao.scm.module.supplier.dto.SupplierQuery;
+import com.lingmao.scm.module.supplier.dto.SupplierContractInfo;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.dto.SupplierRowVO;
 import com.lingmao.scm.module.supplier.dto.SupplierSaveReq;
@@ -84,6 +85,9 @@ public interface SupplierService {
 
     /** 单据、价格档案显示和带默认值用：编码、全称、简称、状态、税率、结算方式、账期、发票类型。不存在抛 404 */
     SupplierRef getRef(long id);
+
+    /** 出合同用（RFC 020）：基本资料 + 信用代码、地址、开户行、账号（全的）。不存在抛 404 */
+    SupplierContractInfo contractInfo(long id);
 
     /** 批量版：价格档案、单据的列表一次取一页的供应商名称。不存在的 id 不在返回里（列表只是显示，不报错） */
     Map<Long, SupplierRef> refs(Collection<Long> ids);

@@ -72,6 +72,7 @@ class SchemaConventionsIT {
             Map.entry("inv_doc_item.source_item_id", "源单明细，源单类型不固定"),
             Map.entry("stl_statement_item.source_id", "类型 + id：入库单、退货单、回货单、扣款（RFC 019 §5.1）"),
             Map.entry("stl_statement_item.source_item_id", "入库、退货的明细，源单类型不固定"),
+            Map.entry("ctr_contract.source_id", "类型 + id：采购单或生产单（V71），没有效合同的部分唯一索引管一张单一份；单据反审核由 ContractReferrers 拦"),
             Map.entry("stl_deduction.source_id", "类型 + id：登记它的单据（质检记录，V68），质检记录用 deduction_id 外键指回来"),
             Map.entry("inv_doc_item.owner_id", "物权方：自有存 0，0 加不了外键（数据库设计 §1.5）"),
             Map.entry("inv_stock.owner_id", "同上"),
@@ -398,10 +399,22 @@ class SchemaConventionsIT {
         for (String code : List.of("merchandiser", "warehouse", "prod_manager", "order_clerk", "manager")) {
             ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("quality:inspection:edit")));
         }
+        // V71：合同（RFC 020 §7），采购、理单、跟单、生产经理、总经理生成，财务只看；模板归生产经理、总经理
+        for (String code : List.of("buyer", "order_clerk", "merchandiser", "prod_manager", "finance", "manager")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("contract:contract:list")));
+        }
+        for (String code : List.of("buyer", "order_clerk", "merchandiser", "prod_manager", "manager")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("contract:contract:edit")));
+        }
+        for (String code : List.of("prod_manager", "manager")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("contract:template:edit")));
+        }
     }
 
     /** 各角色的侧边栏：目录 → 下面看得到的页面（按 sort）。"价格档案""资料包"是 visible = false 的，不出现（"工艺标准" V39 去掉了） */
     private static final List<String> MASTER = List.of("供应商", "物料", "基础");
+    /** V71 合同排在供应商后面，看合同的角色才有 */
+    private static final List<String> MASTER_CTR = List.of("供应商", "合同", "物料", "基础");
     private static final List<String> ORDERS = List.of("需求订单", "变更", "进度总览");
     private static final List<String> SUPPLY_ALL = List.of("算料", "采购", "物料入库单", "物料出库单", "物料盘点单", "库存");
     private static final List<String> MAKE = List.of("外发加工单", "成品采购单", "看板");
@@ -419,15 +432,15 @@ class SchemaConventionsIT {
             Map.entry("sales_lead", Map.of("开发", List.of("款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "在做件数", "手机待办"))),
             Map.entry("merchandiser", Map.of("开发", List.of("款式"), "订单", ORDERS,
                     "物料", List.of("算料", "采购", "物料入库单", "物料出库单", "库存"),
-                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER, "报表", List.of("预警中心", "供应商绩效", "在做件数", "手机待办"), "对账结算", List.of("扣款登记"))),
-            Map.entry("buyer", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE), "资料", MASTER, "报表", List.of("预警中心", "供应商绩效", "呆滞料", "手机待办"))),
+                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "手机待办"), "对账结算", List.of("扣款登记"))),
+            Map.entry("buyer", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "呆滞料", "手机待办"))),
             Map.entry("warehouse", Map.of("开发", List.of("款式"), "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER, "报表", List.of("预警中心", "呆滞料", "手机待办"))),
-            Map.entry("finance", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER, "报表", List.of("预警中心", "供应商绩效", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
-            Map.entry("manager", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_CAPACITY), "资料", MASTER, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+            Map.entry("finance", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+            Map.entry("manager", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_CAPACITY), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("prod_manager", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
-                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("order_clerk", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
-                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("stock_auditor", Map.of("物料", List.of("物料入库单", "物料出库单", "物料盘点单", "库存"))));
 
     /** 数据范围照 PRD §3.2；开发、开发主管给"全部"（RFC 003 §13.2、§17 第 3 条） */
@@ -461,7 +474,7 @@ class SchemaConventionsIT {
                     userId, role.getKey());
 
             Set<String> perms = permissionService.loadPermissions(userId);
-            assertThat(perms.stream().filter(p -> p.matches("(basic|supplier|style|price|techpack|order|purchase|inventory|production|fg|biz|report|settle|quality):.*"))
+            assertThat(perms.stream().filter(p -> p.matches("(basic|supplier|style|price|techpack|order|purchase|inventory|production|fg|biz|report|settle|quality|contract):.*"))
                     .collect(Collectors.toSet()))
                     .as(role.getKey() + " 的权限码").isEqualTo(role.getValue());
             assertThat(perms.contains(RoleDataScope.ALL_AUTHORITY))
