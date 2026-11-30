@@ -43,6 +43,10 @@ export interface ChatTurn {
   tools: ToolStep[]
   error: string | null
   state: 'asking' | 'done' | 'failed' | 'stopped'
+  /** 什么时候问的（Date.now()）：等着的时候显示过了几秒 */
+  startedAt: number
+  /** 模型正在思考（这一轮收到了 thinking，还没开始查、没出字） */
+  thinking: boolean
 }
 
 /** unknown：还没查过；down：没启动、连不上；noModel：起了但没配模型 */
@@ -249,7 +253,11 @@ function onEvent(turn: ChatTurn, ev: AssistantEvent) {
     case 'meta':
       state.conversationId = ev.data.conversationId
       break
+    case 'thinking':
+      turn.thinking = true
+      break
     case 'tool':
+      turn.thinking = false
       if (ev.data.status === 'running') {
         turn.tools.push({ name: ev.data.name, label: ev.data.label || ev.data.name, status: 'running', rows: null })
       } else {
@@ -265,6 +273,7 @@ function onEvent(turn: ChatTurn, ev: AssistantEvent) {
       }
       break
     case 'delta':
+      turn.thinking = false
       turn.draft += ev.data.text
       break
     case 'done':
@@ -355,7 +364,7 @@ async function ask(text: string): Promise<boolean> {
   }
   viewSeq++
   state.openError = ''
-  state.turns.push({ id: ++seq, question, draft: '', answer: null, tools: [], error: null, state: 'asking' })
+  state.turns.push({ id: ++seq, question, draft: '', answer: null, tools: [], error: null, state: 'asking', startedAt: Date.now(), thinking: false })
   if (!state.asked.includes(question)) state.asked.push(question)
   const turn = state.turns[state.turns.length - 1]! // 拿响应式的那份，改了页面才跟着变
   const gen = generation
@@ -440,7 +449,7 @@ function toTurns(rows: AssistantMessage[]): ChatTurn[] {
   const turns: ChatTurn[] = []
   for (const row of rows) {
     if (row.role === 'user') {
-      turns.push({ id: ++seq, question: row.content, draft: '', answer: null, tools: [], error: '这句没答完', state: 'failed' })
+      turns.push({ id: ++seq, question: row.content, draft: '', answer: null, tools: [], error: '这句没答完', state: 'failed', startedAt: 0, thinking: false })
       continue
     }
     const turn = turns.at(-1)

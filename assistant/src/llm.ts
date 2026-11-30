@@ -4,7 +4,12 @@ import type { LlmConfig } from './config.ts'
 /**
  * 调大模型：OpenAI 兼容的 chat completions 接口（国内多数模型服务、自部署的 vLLM / Ollama 都认这个格式）。
  * 直接按接口格式用 fetch 写，不用厂商 SDK：发出去的只有这里拼的这些字段，审起来一眼看完；换模型只改 .env。
- * 一律流式：文字一段段回给浏览器，工具调用的参数分几段到，按 index 拼起来
+ * 一律流式：文字一段段回给浏览器，工具调用的参数分几段到，按 index 拼起来。
+ *
+ * 思考（用户 11-30 问"卡住了"）：百炼 qwen3.5-plus 起的混合思考模型默认先想再答，想的时候流里只有 reasoning_content，
+ * 一轮几十秒、一句话要好几轮，浏览器一直是"在想…"。助手只查数、不用想，所以发给百炼的带 enable_thinking: false；
+ * 只会思考的模型（qwq、*-thinking）不认这一项回 400，就去掉再问，这个模型以后也不再带。别家的服务不发（OpenAI 不认多余参数）。
+ * 还在思考的（别家的思考模型）：reasoning_content / reasoning 不给用户看，只告诉调用方"在想"（浏览器显示"模型在思考…"）
  */
 
 export interface ToolCall {
@@ -33,11 +38,15 @@ export interface LlmTurn {
   toolCalls: ToolCall[]
   /** 接口没回用量时是 null（有的接口流式不给 usage） */
   usage: Usage | null
+  /** 模型"思考"了多少字（reasoning_content，不给用户看，只记日志）；不思考的是 0 */
+  reasoningChars?: number
 }
 
 export interface ChatOptions {
   /** none：这一轮不许再调工具，必须用文字回答（最后一轮用） */
   toolChoice?: 'none'
+  /** 这一轮模型开始思考了（流里第一次出现 reasoning_content）：调一次 */
+  onThinking?: () => void
 }
 
 export interface LlmProvider {
@@ -65,22 +74,50 @@ interface ChunkToolCall {
 }
 
 interface Chunk {
-  choices?: { delta?: { content?: string | null; tool_calls?: ChunkToolCall[] } }[]
+  choices?: { delta?: { content?: string | null; reasoning_content?: string | null; reasoning?: string | null; tool_calls?: ChunkToolCall[] } }[]
   usage?: { prompt_tokens?: number; completion_tokens?: number } | null
   error?: { message?: string }
+}
+
+/** 百炼的地址：dashscope.aliyuncs.com、dashscope-intl.aliyuncs.com 这类（Java 那边 VisionClient.isDashScope 同样认） */
+export function isDashScope(baseUrl: string): boolean {
+  try {
+    const url = new URL(baseUrl)
+    return /^https?:$/.test(url.protocol) && /(^|\.)dashscope[a-z0-9-]*\.aliyuncs\.com$/i.test(url.hostname)
+  } catch {
+    return false
+  }
 }
 
 export class OpenAiCompatible implements LlmProvider {
   private readonly config: LlmConfig
   private readonly fetchImpl: typeof fetch
+  /** 发不发 enable_thinking: false（百炼才发；模型不认就关掉，见文件开头） */
+  private thinkingOff: boolean
 
   constructor(config: LlmConfig, fetchImpl: typeof fetch = fetch) {
     this.config = config
     this.fetchImpl = fetchImpl
+    this.thinkingOff = isDashScope(config.baseUrl)
   }
 
   async chat(messages: ChatMessage[], tools: ToolSpec[], onDelta: (text: string) => void, signal: AbortSignal, options: ChatOptions = {}): Promise<LlmTurn> {
+    if (!this.thinkingOff) return this.once(messages, tools, onDelta, signal, options, false)
+    try {
+      return await this.once(messages, tools, onDelta, signal, options, true)
+    } catch (e) {
+      // 400 多半是只会思考的模型不认 enable_thinking=false：去掉再问一次，问通了以后都不带；还是不通的照原样报
+      if (!(e instanceof LlmError) || e.status !== 400) throw e
+      const turn = await this.once(messages, tools, onDelta, signal, options, false)
+      this.thinkingOff = false
+      return turn
+    }
+  }
+
+  private async once(messages: ChatMessage[], tools: ToolSpec[], onDelta: (text: string) => void, signal: AbortSignal,
+                     options: ChatOptions, thinkingOff: boolean): Promise<LlmTurn> {
     const body: Record<string, unknown> = { model: this.config.model, messages, stream: true }
+    if (thinkingOff) body.enable_thinking = false
     if (tools.length > 0) {
       body.tools = tools
       if (options.toolChoice) body.tool_choice = options.toolChoice
@@ -110,7 +147,7 @@ export class OpenAiCompatible implements LlmProvider {
       if (!response.ok || !response.body) {
         throw new LlmError(statusMessage(response.status), response.status, await brief(response))
       }
-      return await readStream(response.body, onDelta, alive)
+      return await readStream(response.body, onDelta, alive, options.onThinking)
     } catch (e) {
       if (signal.aborted) throw e
       if (e instanceof LlmError) throw e
@@ -132,17 +169,20 @@ function statusMessage(status: number): string {
 }
 
 /**
- * 读 SSE：一行一个 data:，[DONE] 结束。拼文字、拼工具调用、记用量。onChunk：每收到一块调一次（续上没动静的超时）。
+ * 读 SSE：一行一个 data:，[DONE] 结束。拼文字、拼工具调用、记用量。onChunk：每收到一块调一次（续上没动静的超时）；
+ * onThinking：第一次收到思考的内容（reasoning_content，有的服务叫 reasoning）时调一次，思考的内容只数字数、不留。
  * 工具调用按 index 拼；有的服务不给 index，就按 id 分（同一个 id 是同一个调用的后续片段）；id 也没有，就接在上一个后面，
  * 除非上一个已经在拼参数、这一片又带了名字（名字总在参数前面，这是下一个调用）
  */
-export async function readStream(stream: ReadableStream<Uint8Array>, onDelta: (text: string) => void, onChunk: () => void = () => undefined): Promise<LlmTurn> {
+export async function readStream(stream: ReadableStream<Uint8Array>, onDelta: (text: string) => void, onChunk: () => void = () => undefined,
+                                 onThinking: () => void = () => undefined): Promise<LlmTurn> {
   const decoder = new TextDecoder()
   let buffer = ''
   let content = ''
   const calls = new Map<number, ToolCall>()
   let lastIndex = -1
   let usage: Usage | null = null
+  let reasoningChars = 0
   let sawData = false
   let other = '' // 不是 data: 的行（HTTP 200 却回了一个 JSON 错误的服务）
 
@@ -169,6 +209,11 @@ export async function readStream(stream: ReadableStream<Uint8Array>, onDelta: (t
       usage = { promptTokens: chunk.usage.prompt_tokens ?? 0, completionTokens: chunk.usage.completion_tokens ?? 0 }
     }
     const delta = chunk.choices?.[0]?.delta
+    const thought = delta?.reasoning_content || delta?.reasoning
+    if (typeof thought === 'string' && thought) {
+      if (reasoningChars === 0) onThinking()
+      reasoningChars += thought.length
+    }
     if (delta?.content) {
       content += delta.content
       onDelta(delta.content)
@@ -218,7 +263,7 @@ export async function readStream(stream: ReadableStream<Uint8Array>, onDelta: (t
   if (!sawData) throw new LlmError('模型服务没有按流式返回结果，请联系管理员', null, redact(other))
   // 没给 id 的调用补一个：同一组消息里 tool_call_id 不能重复
   const toolCalls = [...calls.entries()].sort((a, b) => a[0] - b[0]).map(([, c]) => (c.id ? c : { ...c, id: `call_${randomUUID().slice(0, 12)}` }))
-  return { content, toolCalls, usage }
+  return { content, toolCalls, usage, reasoningChars }
 }
 
 function isTimeout(e: unknown): boolean {

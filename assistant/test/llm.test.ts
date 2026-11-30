@@ -3,7 +3,7 @@ import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, test } from 'node:test'
 import type { LlmConfig } from '../src/config.ts'
-import { LlmError, OpenAiCompatible, readStream } from '../src/llm.ts'
+import { isDashScope, LlmError, OpenAiCompatible, readStream } from '../src/llm.ts'
 
 /** 把几段文字当成网络上一块块到的流（故意从中间切开，验证跨块拼行） */
 function streamOf(...pieces: string[]): ReadableStream<Uint8Array> {
@@ -90,6 +90,69 @@ describe('读流', () => {
       + sse({ choices: [{ delta: { tool_calls: [{ function: { arguments: ':1}' } }, { function: { name: 'list_stocks', arguments: '{}' } }] } }] }) + 'data: [DONE]\n\n'
     const c = await readStream(streamOf(bare), () => undefined)
     assert.deepEqual(c.toolCalls.map((x) => [x.function.name, x.function.arguments]), [['list_orders', '{"a":1}'], ['list_stocks', '{}']])
+  })
+})
+
+describe('思考（用户 11-30："卡住了"）', () => {
+  test('思考的内容不给用户、不进回答：只数字数，第一次到时告诉调用方一次', async () => {
+    let thinking = 0
+    const deltas: string[] = []
+    const body = sse({ choices: [{ delta: { reasoning_content: '用户问待办，' } }] }) + sse({ choices: [{ delta: { reasoning_content: '调 my_todos。' } }] })
+      + sse({ choices: [{ delta: { reasoning: '（别家叫 reasoning）' } }] })
+      + sse({ choices: [{ delta: { content: '没有待办' } }] }) + 'data: [DONE]\n\n'
+    const turn = await readStream(streamOf(body), (d) => deltas.push(d), undefined, () => thinking++)
+    assert.equal(thinking, 1)
+    assert.deepEqual(deltas, ['没有待办'])
+    assert.equal(turn.content, '没有待办')
+    assert.equal(turn.reasoningChars, '用户问待办，调 my_todos。（别家叫 reasoning）'.length)
+  })
+
+  test('百炼的地址才认', () => {
+    assert.equal(isDashScope('https://dashscope.aliyuncs.com/compatible-mode/v1'), true)
+    assert.equal(isDashScope('https://dashscope-intl.aliyuncs.com/compatible-mode/v1'), true)
+    assert.equal(isDashScope('https://api.openai.com/v1'), false)
+    assert.equal(isDashScope('https://dashscope.aliyuncs.com.evil.example/v1'), false)
+    assert.equal(isDashScope('http://10.0.0.8:8000/v1'), false)
+    assert.equal(isDashScope('不是地址'), false)
+  })
+
+  const dashScope: LlmConfig = { baseUrl: 'https://dashscope.aliyuncs.com/compatible-mode/v1', apiKey: 'sk-test', model: 'qwen3.5-plus', mode: 'external', streamUsage: false, timeoutMs: 5000 }
+  const ok = () => new Response(sse({ choices: [{ delta: { content: 'ok' } }] }) + 'data: [DONE]\n\n', { status: 200 })
+
+  test('百炼：带 enable_thinking: false；别家不带', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const impl = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      return ok()
+    }) as unknown as typeof fetch
+    await new OpenAiCompatible(dashScope, impl).chat([], [], () => undefined, new AbortController().signal)
+    await new OpenAiCompatible({ ...dashScope, baseUrl: 'https://llm.test/v1' }, impl).chat([], [], () => undefined, new AbortController().signal)
+    assert.equal(bodies[0]!.enable_thinking, false)
+    assert.equal('enable_thinking' in bodies[1]!, false)
+  })
+
+  test('只会思考的模型不认（400）：去掉再问一次，以后都不带；去掉也 400 的照原样报、下次还带', async () => {
+    const bodies: Record<string, unknown>[] = []
+    const thinkingOnly = (async (_url: string, init: RequestInit) => {
+      const body = JSON.parse(String(init.body)) as Record<string, unknown>
+      bodies.push(body)
+      if ('enable_thinking' in body) return new Response(JSON.stringify({ error: { message: 'enable_thinking is restricted to True' } }), { status: 400 })
+      return ok()
+    }) as unknown as typeof fetch
+    const llm = new OpenAiCompatible(dashScope, thinkingOnly)
+    assert.equal((await llm.chat([], [], () => undefined, new AbortController().signal)).content, 'ok')
+    assert.equal((await llm.chat([], [], () => undefined, new AbortController().signal)).content, 'ok')
+    assert.deepEqual(bodies.map((b) => 'enable_thinking' in b), [true, false, false])
+
+    bodies.length = 0
+    const alwaysBad = (async (_url: string, init: RequestInit) => {
+      bodies.push(JSON.parse(String(init.body)))
+      return new Response(JSON.stringify({ error: { message: 'messages too long' } }), { status: 400 })
+    }) as unknown as typeof fetch
+    const other = new OpenAiCompatible(dashScope, alwaysBad)
+    await assert.rejects(other.chat([], [], () => undefined, new AbortController().signal), (e) => e instanceof LlmError && e.status === 400)
+    await assert.rejects(other.chat([], [], () => undefined, new AbortController().signal), LlmError)
+    assert.deepEqual(bodies.map((b) => 'enable_thinking' in b), [true, false, true, false])
   })
 })
 

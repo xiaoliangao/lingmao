@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
-import { MAX_QUESTION, useAssistant, type ToolStep } from '@/composables/useAssistant'
+import { MAX_QUESTION, useAssistant, type ChatTurn, type ToolStep } from '@/composables/useAssistant'
 import { useFloating } from '@/composables/useFloating'
 import { completions, freshFirst, highlight, wasAsked } from '@/utils/assistantComplete'
 import { stripHtml } from '@/utils/assistantText'
@@ -257,6 +257,30 @@ onMounted(async () => {
   input.value?.focus()
 })
 onBeforeUnmount(() => clearTimeout(historyTimer))
+
+/**
+ * 等着的时候说在干什么、过了几秒（用户 11-30："卡住了"）：模型在思考的显示"模型在思考…"，
+ * 过 5 秒带上秒数，看得出还在动。只在有问题在答时每秒走一次
+ */
+const now = ref(Date.now())
+let ticker: ReturnType<typeof setInterval> | undefined
+watch(
+  () => state.busy,
+  (busy) => {
+    clearInterval(ticker)
+    ticker = undefined
+    now.value = Date.now()
+    if (busy) ticker = setInterval(() => (now.value = Date.now()), 1000)
+  },
+  { immediate: true },
+)
+onBeforeUnmount(() => clearInterval(ticker))
+
+function waitText(turn: ChatTurn): string {
+  const what = turn.thinking ? '模型在思考…' : turn.tools.length ? '整理回答…' : '在想…'
+  const seconds = Math.floor((now.value - turn.startedAt) / 1000)
+  return seconds >= 5 ? `${what} ${seconds} 秒` : what
+}
 </script>
 
 <template>
@@ -338,7 +362,7 @@ onBeforeUnmount(() => clearTimeout(historyTimer))
           </ul>
           <AssistantAnswer v-if="turn.answer !== null" :text="turn.answer" @navigate="onNavigate" />
           <p v-else-if="turn.draft" class="ast-draft">{{ stripHtml(turn.draft) }}<span v-if="turn.state === 'asking'" class="ast-caret" /></p>
-          <p v-else-if="turn.state === 'asking'" class="ast-dim">{{ turn.tools.length ? '整理回答…' : '在想…' }}</p>
+          <p v-else-if="turn.state === 'asking'" class="ast-dim">{{ waitText(turn) }}</p>
           <p v-if="turn.state === 'failed'" class="ast-error">{{ turn.error }}</p>
           <p v-else-if="turn.state === 'stopped'" class="ast-dim">已停止</p>
         </div>

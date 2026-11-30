@@ -44,6 +44,7 @@ export class ScriptedLlm implements LlmProvider {
     const next = this.turns.shift()
     if (!next) throw new Error('脚本用完了')
     if (next instanceof Error) throw next
+    if (next.reasoningChars) options.onThinking?.()
     if (next.content) onDelta(next.content)
     return next
   }

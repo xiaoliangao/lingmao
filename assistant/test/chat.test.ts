@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict'
-import { describe, test } from 'node:test'
+import { describe, mock, test } from 'node:test'
 import { answer, ChatRejected, prepare, sanitize, type ChatDeps, type ChatRequest, type Emit } from '../src/chat.ts'
 import { LlmError, type LlmTurn } from '../src/llm.ts'
 import { pairUp } from '../src/store.ts'
@@ -93,6 +93,27 @@ describe('一句话怎么答', () => {
     assert.deepEqual(s.llm.seen.map((x) => x.options.toolChoice), [undefined, undefined, undefined, 'none'])
     assert.equal(s.requests.length, LIMITS.maxSteps - 1, '最后一轮要调的没调')
     assert.match(String(s.events.find(([e]) => e === 'done')![1].text), /换个说法/)
+  })
+
+  test('模型在思考：推 thinking（浏览器显示"模型在思考…"）；每轮记一行日志，有用时、思考字数、调的工具，不带问答内容', async () => {
+    const s = setup(
+      [
+        { ...call('list_purchase_orders', { keyword: 'PO1' }), reasoningChars: 120 },
+        { ...text('PO1 已审核'), reasoningChars: 30 },
+      ],
+      { '/api/purchase-orders': ok({ list: [], total: 0 }) },
+    )
+    const log = mock.method(console, 'log', () => undefined)
+    try {
+      await ask(s, 'PO1 审了没有')
+    } finally {
+      log.mock.restore()
+    }
+    assert.deepEqual(s.events.map(([e]) => e), ['thinking', 'tool', 'tool', 'thinking', 'delta', 'done'])
+    const rounds = log.mock.calls.map((c) => JSON.parse(String(c.arguments[0])) as Record<string, unknown>).filter((l) => l.msg === 'llm round')
+    assert.deepEqual(rounds.map((r) => [r.step, r.reasoningChars, r.tools]), [[0, 120, ['list_purchase_orders']], [1, 30, []]])
+    assert.equal(typeof rounds[0]!.ms, 'number')
+    assert.doesNotMatch(JSON.stringify(rounds), /PO1/, '日志里不留问题和回答')
   })
 
   test('模型出错：推 error、记下原因，不推 done', async () => {

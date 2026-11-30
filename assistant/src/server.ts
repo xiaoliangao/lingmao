@@ -11,7 +11,7 @@ import { suggestionsFor, todoGroups, type TodoGroup } from './suggest.ts'
  *
  *   GET  /assistant/health                 不用登录：活着没有、库连得上没有、模型配了没有（管理后台 › AI 功能 或 .env 里，RFC 022 §7）
  *   GET  /assistant/info                   不用登录：模型是外部的还是自部署的（助手卡片上说给用户听，RFC 017 §3.7）、对话留几天
- *   POST /assistant/chat                   问一句：{ conversationId?, message }，回 SSE（meta / tool / delta / done / error）
+ *   POST /assistant/chat                   问一句：{ conversationId?, message }，回 SSE（meta / thinking / tool / delta / done / error）
  *   GET  /assistant/conversations          我最近的 20 个对话
  *   GET  /assistant/conversations/{id}     一个对话的全部问答（只有本人能看）
  *   DELETE /assistant/conversations/{id}   删掉自己的一个对话（正在答的时候不让删）
@@ -205,7 +205,16 @@ async function route(deps: ServerDeps, req: IncomingMessage, res: ServerResponse
     }
     emit('meta', { conversationId: prepared.conversationId, created: prepared.created })
     console.log(JSON.stringify({ level: 'INFO', msg: 'chat', requestId, userId: me.id, conversationId: prepared.conversationId }))
-    await answer(chatDeps, chatReq, prepared.conversationId, emit, disconnect.signal)
+    // 心跳：模型半天不出字（在思考、在等）时每 15 秒发一行 SSE 注释，前面再套一层反向代理（甲方的 HTTPS 代理常是 60 秒读超时）也不会掐断；
+    // 浏览器读到注释行直接跳过
+    const beat = setInterval(() => {
+      if (!res.writableEnded) res.write(': keepalive\n\n')
+    }, 15_000)
+    try {
+      await answer(chatDeps, chatReq, prepared.conversationId, emit, disconnect.signal)
+    } finally {
+      clearInterval(beat)
+    }
     res.end()
   } finally {
     if (rt.active.get(me.id) === disconnect) rt.active.delete(me.id)

@@ -30,7 +30,7 @@ export function conversationIdOf(raw: string): string | null {
   return UUID.test(id) ? id : null
 }
 
-export type Emit = (event: 'meta' | 'tool' | 'delta' | 'done' | 'error', data: Record<string, unknown>) => void
+export type Emit = (event: 'meta' | 'thinking' | 'tool' | 'delta' | 'done' | 'error', data: Record<string, unknown>) => void
 
 export interface ChatDeps {
   llm: LlmProvider
@@ -98,13 +98,31 @@ export async function answer(deps: ChatDeps, req: ChatRequest, conversationId: s
   let completionTokens = 0
   let final: string | null = null
   let error: string | null = null
+  let step = 0
+  let roundStarted = Date.now()
 
   try {
-    for (let step = 0; step < deps.limits.maxSteps && final === null; step++) {
+    for (; step < deps.limits.maxSteps && final === null; step++) {
       const last = step === deps.limits.maxSteps - 1
       const specs = tools.map((t) => t.spec)
-      // 最后一轮不许再调工具，必须拿已经查到的回答
-      const turn = await deps.llm.chat(messages, specs, (delta) => emit('delta', { text: delta }), signal, last ? { toolChoice: 'none' } : {})
+      roundStarted = Date.now()
+      // 最后一轮不许再调工具，必须拿已经查到的回答。模型开始思考了告诉浏览器（显示"模型在思考…"，不然一直是"在想…"像卡住了）
+      const turn = await deps.llm.chat(messages, specs, (delta) => emit('delta', { text: delta }), signal, {
+        ...(last ? { toolChoice: 'none' as const } : {}),
+        onThinking: () => emit('thinking', {}),
+      })
+      // 每轮记一行：用了多久、想了多少字、调了哪些工具（不记问题和回答的内容）。"卡住了""慢"先看这一行
+      console.log(JSON.stringify({
+        level: 'INFO',
+        msg: 'llm round',
+        requestId: req.requestId,
+        step,
+        ms: Date.now() - roundStarted,
+        reasoningChars: turn.reasoningChars ?? 0,
+        contentChars: turn.content.length,
+        tools: turn.toolCalls.map((c) => c.function.name.slice(0, 64)),
+        usage: turn.usage,
+      }))
       // 有的模型服务流式不回用量（或回 0）：照字数估一个，免得全系统每天的 token 额度形同虚设
       const usage = turn.usage && turn.usage.promptTokens + turn.usage.completionTokens > 0 ? turn.usage : null
       promptTokens += usage?.promptTokens ?? estimateTokens(JSON.stringify(messages) + JSON.stringify(specs))
@@ -127,7 +145,7 @@ export async function answer(deps: ChatDeps, req: ChatRequest, conversationId: s
     } else if (e instanceof LlmError) {
       error = e.message
       // 对方的原话（打过码）只进日志，给管理员查
-      console.error(JSON.stringify({ level: 'WARN', msg: 'llm failed', requestId: req.requestId, status: e.status, error: e.message, detail: e.detail }))
+      console.error(JSON.stringify({ level: 'WARN', msg: 'llm failed', requestId: req.requestId, step, ms: Date.now() - roundStarted, status: e.status, error: e.message, detail: e.detail }))
     } else {
       error = '助手出错了，错误编号 ' + req.requestId
       console.error(JSON.stringify({ level: 'ERROR', msg: 'chat failed', requestId: req.requestId, error: String(e) }))

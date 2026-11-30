@@ -30,6 +30,8 @@ export interface AssistantChatRequest {
  */
 export type AssistantEvent =
   | { event: 'meta'; data: { conversationId: string; created: boolean } }
+  /** 这一轮模型开始思考了（思考的内容不发过来）：显示"模型在思考…" */
+  | { event: 'thinking'; data: Record<string, never> }
   /** 开始查（带 label）、查完（ok / failed，rows 是查到几行，不是列表的是 null） */
   | { event: 'tool'; data: { name: string; label?: string; status: 'running' | 'ok' | 'failed'; rows?: number | null } }
   | { event: 'delta'; data: { text: string } }

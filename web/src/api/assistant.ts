@@ -90,7 +90,7 @@ export const assistantApi = {
         } catch {
           return
         }
-        if (parsed && typeof parsed === 'object' && ['meta', 'tool', 'delta', 'done', 'error'].includes(event)) {
+        if (parsed && typeof parsed === 'object' && ['meta', 'thinking', 'tool', 'delta', 'done', 'error'].includes(event)) {
           onEvent({ event, data: parsed } as AssistantEvent)
         }
       })
