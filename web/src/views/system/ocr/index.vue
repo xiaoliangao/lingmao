@@ -115,10 +115,10 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
             <router-link class="link" :to="`/statements/${row.statementId}`">{{ row.statementNo }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column prop="partnerName" label="供应商" min-width="140" />
-        <el-table-column prop="createByName" label="谁识别的" width="100" />
+        <el-table-column prop="partnerName" label="供应商" min-width="120" />
+        <el-table-column prop="createByName" label="谁识别的" width="90" />
         <el-table-column prop="pages" label="页数" width="70" class-name="num" align="right" />
-        <el-table-column label="用量（输入 + 输出 token）" width="190" class-name="num" align="right">
+        <el-table-column label="用量（token）" width="130" class-name="num" align="right">
           <template #default="{ row }">{{ tokens(row as OcrTaskRow) }}</template>
         </el-table-column>
         <el-table-column label="用时" width="90" class-name="num" align="right">
@@ -127,10 +127,10 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
         <el-table-column label="人改了几格" width="100" class-name="num" align="right">
           <template #default="{ row }">{{ row.editedCells ?? '' }}</template>
         </el-table-column>
-        <el-table-column label="失败原因" min-width="200">
+        <el-table-column label="失败原因" min-width="160">
           <template #default="{ row }">{{ row.error ?? '' }}</template>
         </el-table-column>
-        <el-table-column label="状态" width="130" fixed="right">
+        <el-table-column label="状态" width="100" fixed="right">
           <template #default="{ row }">
             <StatusTag :tone="OCR_TASK_STATUS[(row as OcrTaskRow).status].tone">{{ OCR_TASK_STATUS[(row as OcrTaskRow).status].label }}</StatusTag>
           </template>

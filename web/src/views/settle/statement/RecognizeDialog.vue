@@ -233,10 +233,19 @@ const usage = computed(() => {
   font-variant-numeric: tabular-nums;
 }
 
+/* 加行、删行一直看得见：列多了表格横着滚，这一列钉在右边 */
 .grid td.ops {
+  position: sticky;
+  right: 0;
   white-space: nowrap;
   padding: 0 4px;
   border-right: none;
+  border-left: 1px solid var(--lm-line-soft);
+  background: var(--lm-paper);
+}
+
+.grid tr.head td.ops {
+  background: var(--lm-sunken);
 }
 
 .grid input {
