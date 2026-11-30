@@ -5,6 +5,9 @@
 #   deploy/build-package.sh 2026.11.14-2           同一天第二次发版，版本号加 -2
 #   deploy/build-package.sh --full                 完整包：多带 PostgreSQL、Redis 的镜像，第一次安装用
 #   deploy/build-package.sh --arch arm64           给 ARM 服务器打（默认 amd64，也就是 x86_64 服务器）
+#   deploy/build-package.sh 2026.11.30-4 --since 2026.11.30-3
+#                                                  小包（用户 11-30 要的）：镜像里只带 2026.11.30-3 没有的层，几 MB 到几十 MB；
+#                                                  只能装在已经是 2026.11.30-3 的服务器上（本机要还留着它的三个镜像）
 #
 # 开始前：Docker Desktop 在跑；本机开发库起着（docker compose -f dev/compose.yml up -d，导出接口文档要起一次应用）；
 # 工作区除了 docs/ 是干净的（打的是 HEAD，没提交的改动不会进包，干净才不会搞混）。docs/ 不进包——包里的部署手册在
@@ -20,6 +23,7 @@ die()  { printf '\n出错了：%s\n' "$*" >&2; exit 1; }
 step() { printf '\n== %s\n' "$*"; }
 
 VERSION=''
+SINCE=''
 FULL=0
 ARCH=amd64
 while [ $# -gt 0 ]; do
@@ -30,7 +34,12 @@ while [ $# -gt 0 ]; do
       ARCH=$2
       shift ;;
     --arch=*) ARCH=${1#--arch=} ;;
-    -h | --help) sed -n '2,15p' "$0"; exit 0 ;;
+    --since)
+      if [ $# -lt 2 ]; then die "--since 后面写从哪个版本升，比如 2026.11.30-3"; fi
+      SINCE=$2
+      shift ;;
+    --since=*) SINCE=${1#--since=} ;;
+    -h | --help) sed -n '2,18p' "$0"; exit 0 ;;
     -*) die "不认识的参数：$1（deploy/build-package.sh --help 看用法）" ;;
     *)
       if [ -n "$VERSION" ]; then die "版本号只能写一个"; fi
@@ -46,6 +55,11 @@ case $ARCH in
   amd64 | arm64) ;;
   *) die "--arch 只能是 amd64 或 arm64" ;;
 esac
+if [ -n "$SINCE" ]; then
+  if [ "$FULL" = 1 ]; then die "--full 是第一次安装用的，不能和 --since 一起用"; fi
+  if ! printf '%s' "$SINCE" | grep -Eq '^[0-9]{4}\.[0-9]{2}\.[0-9]{2}(-[0-9]+)?$'; then die "--since 的版本号要写成 2026.11.14 或 2026.11.14-2"; fi
+  if [ "$SINCE" = "$VERSION" ]; then die "--since 要写比 $VERSION 旧的版本"; fi
+fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 cd "$ROOT"
@@ -53,6 +67,8 @@ NAME=scm-$VERSION
 if [ "$FULL" = 1 ]; then FILE=$NAME-full; else FILE=$NAME; fi
 # ARM 的包只装我们 Mac 上的试用环境，文件名带上架构：迁移时同一个版本两种都要打，不能互相顶掉
 if [ "$ARCH" = arm64 ]; then FILE=$FILE-arm64; fi
+# 小包写上从哪个版本升：拿错了一眼看得出
+if [ -n "$SINCE" ]; then FILE=$FILE-from-$SINCE; fi
 FILE=$FILE.tar.gz
 OPENAPI_DB=scm_package_openapi     # 导出接口文档时应用连的临时库，在本机开发库的 PostgreSQL 里，用完删掉
 OPENAPI_PORT=18099
@@ -89,9 +105,17 @@ esac
 if lsof -nP -iTCP:$OPENAPI_PORT -sTCP:LISTEN > /dev/null 2>&1; then
   die "端口 $OPENAPI_PORT 被占了，导出接口文档要用它"
 fi
+if [ -n "$SINCE" ]; then
+  for svc in app web assistant; do
+    if ! docker image inspect "scm-$svc:$SINCE" > /dev/null 2>&1; then
+      die "本机没有 scm-$svc:$SINCE 这个镜像，打不了从 $SINCE 升的小包（不知道服务器上已经有哪些层）。打普通的升级包"
+    fi
+  done
+fi
 COMMIT=$(git rev-parse --short HEAD)
 KIND=升级包
 if [ "$FULL" = 1 ]; then KIND=完整包; fi
+if [ -n "$SINCE" ]; then KIND="小包（从 $SINCE 升）"; fi
 echo "  ${KIND}，版本 ${VERSION}，linux/${ARCH}，提交 $COMMIT"
 
 BUILD=$(mktemp -d "${TMPDIR:-/tmp}/scm-package.XXXXXX")
@@ -223,6 +247,31 @@ chmod 755 "$PKG"/scripts/*.sh
 docker save --platform "linux/$ARCH" -o "$PKG/images/scm-app.tar" "scm-app:$VERSION"
 docker save --platform "linux/$ARCH" -o "$PKG/images/scm-web.tar" "scm-web:$VERSION"
 docker save --platform "linux/$ARCH" -o "$PKG/images/scm-assistant.tar" "scm-assistant:$VERSION"
+if [ -n "$SINCE" ]; then
+  # 小包：去掉 $SINCE 的镜像里已经有的层。层的文件名是按内容算的摘要（blobs/sha256/…），名字一样内容就一样。
+  # 服务器 docker load 时，已经有的层不读文件，所以缺了也能载入（containerd 镜像存储和老的 overlay2 存储 11-30 都试过）；
+  # 服务器上没有 $SINCE 的镜像就载入不了，安装、升级脚本在载入前先查（lib.sh 的 load_images）
+  for svc in app web assistant; do
+    docker save --platform "linux/$ARCH" -o "$BUILD/base-$svc.tar" "scm-$svc:$SINCE"
+    python3 - "$PKG/images/scm-$svc.tar" "$BUILD/base-$svc.tar" <<'PY'
+import json, os, sys, tarfile
+new, base = sys.argv[1], sys.argv[2]
+with tarfile.open(base) as b:
+    have = {m.name for m in b.getmembers()}
+with tarfile.open(new) as n:
+    layers = {p for entry in json.load(n.extractfile('manifest.json')) for p in entry['Layers']}
+    drop = layers & have
+    with tarfile.open(new + '.part', 'w', format=tarfile.PAX_FORMAT) as out:
+        for m in n.getmembers():
+            if m.name not in drop:
+                out.addfile(m, n.extractfile(m) if m.isfile() else None)
+os.replace(new + '.part', new)
+print(f'  {os.path.basename(new)}：{len(layers)} 层里 {len(drop)} 层服务器上已经有了，只带 {len(layers) - len(drop)} 层，{os.path.getsize(new) / 1048576:.1f} MB')
+PY
+    rm -f "$BUILD/base-$svc.tar"
+  done
+  printf '%s\n' "$SINCE" > "$PKG/BASE"
+fi
 # 拉镜像：连 Docker Hub 时好时坏（11-27 打完整包时断过一次，前面二十分钟白跑），断了等几秒重试
 pull() {
   local i
@@ -261,7 +310,7 @@ fi
 cat <<EOF
 
 打好了：dist/${FILE}（$(du -h "$ROOT/dist/$FILE" | cut -f1)）
-  版本 ${VERSION}，linux/${ARCH}，提交 $COMMIT
+  ${KIND}，版本 ${VERSION}，linux/${ARCH}，提交 $COMMIT
   校验值 dist/$FILE.sha256，和包一起发给部署方
 
 发出去以后打个标签，以后好找这个版本的代码：

@@ -421,18 +421,34 @@ check_ports() {
   done
 }
 
-# 载入包里的镜像。安装目录里没有 images/（重复执行 install.sh 时），跳过，后面 require_images 会查镜像在不在
+# 载入包里的镜像。安装目录里没有 images/（重复执行 install.sh 时），跳过，后面 require_images 会查镜像在不在。
+# 小包（包里有 BASE 文件，文件名带 -from-<版本>）：镜像里只带比 BASE 那个版本新的层，服务器上要有那个版本的镜像，
+# 没有就在载入前停下（这时什么都还没改）
 load_images() {
-  local f
+  local f base='' img
   if [ ! -d "$PKG_DIR"/images ]; then
     return 0
+  fi
+  if [ -f "$PKG_DIR"/BASE ]; then
+    base=$(cat "$PKG_DIR"/BASE)
+    for img in "scm-app:$base" "scm-web:$base" "scm-assistant:$base"; do
+      if ! docker image inspect "$img" >/dev/null 2>&1; then
+        die "这是小包，只能从 $base 升级：要这台服务器上有 $base 的镜像，现在没有 ${img}。找我们要普通的升级包（文件名不带 -from-）"
+      fi
+    done
+    info "  小包：从 $base 升，只带新的部分"
   fi
   for f in "$PKG_DIR"/images/*.tar; do
     if [ ! -e "$f" ]; then
       continue
     fi
     info "  载入 ${f##*/}"
-    docker load -q -i "$f" >/dev/null || die "载入 ${f##*/} 失败。包可能没传完整，对一下 sha256 校验值（部署手册第 2 节）"
+    if ! docker load -q -i "$f" >/dev/null; then
+      if [ -n "$base" ]; then
+        die "载入 ${f##*/} 失败。先对一下 sha256 校验值（部署手册第 2 节）；对得上的话，这台服务器装不了小包，找我们要普通的升级包"
+      fi
+      die "载入 ${f##*/} 失败。包可能没传完整，对一下 sha256 校验值（部署手册第 2 节）"
+    fi
   done
 }
 
