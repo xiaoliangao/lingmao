@@ -38,6 +38,8 @@ export interface RequestOptions {
   recordWriteKey?: (key: string) => boolean
   /** 明确声明的计算接口（如 BOM 默认值），虽然用 POST 发。 */
   readOnly?: boolean
+  /** 要等很久的接口（识别对账单照片要几十秒到几分钟），毫秒；默认 15 秒 */
+  timeout?: number
   /** 内部用：异步查主体之前先记下的登录周期。 */
   authEpoch?: string
 }

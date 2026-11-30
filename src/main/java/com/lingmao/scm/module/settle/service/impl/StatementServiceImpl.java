@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.settle.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lingmao.scm.common.doc.StatusCas;
 import com.lingmao.scm.common.doc.StatusFlow;
@@ -8,6 +9,10 @@ import com.lingmao.scm.common.excel.ExcelColumn;
 import com.lingmao.scm.common.excel.ExcelSchema;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
+import com.lingmao.scm.common.file.FileUrlSigner;
+import com.lingmao.scm.common.llm.VisionClient;
+import com.lingmao.scm.common.llm.VisionSettings;
+import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.scope.CompanyContext;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
@@ -20,8 +25,14 @@ import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
+import com.lingmao.scm.module.settle.dto.CompareTableReq;
+import com.lingmao.scm.module.settle.dto.OcrFile;
+import com.lingmao.scm.module.settle.dto.OcrTable;
+import com.lingmao.scm.module.settle.dto.OcrTaskRow;
+import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
+import com.lingmao.scm.module.settle.dto.RecognizeReq;
 import com.lingmao.scm.module.settle.dto.StatementCreateReq;
 import com.lingmao.scm.module.settle.dto.StatementCreatedVO;
 import com.lingmao.scm.module.settle.dto.StatementDeductionReq;
@@ -31,11 +42,13 @@ import com.lingmao.scm.module.settle.dto.StatementItemsReq;
 import com.lingmao.scm.module.settle.dto.StatementQuery;
 import com.lingmao.scm.module.settle.dto.StatementRowVO;
 import com.lingmao.scm.module.settle.entity.Deduction;
+import com.lingmao.scm.module.settle.entity.OcrTask;
 import com.lingmao.scm.module.settle.entity.Statement;
 import com.lingmao.scm.module.settle.entity.StatementItem;
 import com.lingmao.scm.module.settle.entity.StatementSourceType;
 import com.lingmao.scm.module.settle.entity.StatementStatus;
 import com.lingmao.scm.module.settle.mapper.DeductionMapper;
+import com.lingmao.scm.module.settle.mapper.OcrTaskMapper;
 import com.lingmao.scm.module.settle.mapper.StatementItemMapper;
 import com.lingmao.scm.module.settle.mapper.StatementMapper;
 import com.lingmao.scm.module.settle.service.StatementService;
@@ -44,6 +57,7 @@ import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.dto.FileVO;
 import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.FileService;
+import com.lingmao.scm.module.system.service.OcrSettingsService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.DataScope;
 import com.lingmao.scm.security.LineScope;
@@ -128,6 +142,10 @@ public class StatementServiceImpl implements StatementService {
     private final AttachmentService attachmentService;
     private final FileService fileService;
     private final SerialNoGenerator serialNoGenerator;
+    private final OcrSettingsService ocrSettingsService;
+    private final StatementRecognizer recognizer;
+    private final OcrTaskMapper ocrTaskMapper;
+    private final FileUrlSigner fileUrlSigner;
     private final JsonMapper jsonMapper;
     private final Clock clock;
 
@@ -154,6 +172,7 @@ public class StatementServiceImpl implements StatementService {
         List<StatementItemVO> items = itemMapper.selectViews(id);
         v.setItems(items);
         v.setCompare(s.getCompareResult());
+        v.setRecognizable(ocrSettingsService.current().isPresent());
         SupplierRef partner = supplierService.refs(List.of(s.getPartnerId())).get(s.getPartnerId());
         if (partner != null) {
             v.setPartnerSettleMethod(partner.settleMethod());
@@ -439,7 +458,7 @@ public class StatementServiceImpl implements StatementService {
         String name = file.getOriginalFilename() == null ? "对方对账单.xlsx" : file.getOriginalFilename();
         String lower = name.toLowerCase(Locale.ROOT);
         if (!lower.endsWith(".xlsx") && !lower.endsWith(".xls")) {
-            throw new BizException("现在只能读 Excel（.xls、.xlsx）；照片、PDF 要等识别服务开通（RFC 019 §5.4）");
+            throw new BizException("这里只收 Excel（.xls、.xlsx）；照片、PDF 点「识别照片、PDF」");
         }
         if (file.getSize() > Excel.MAX_IMPORT_BYTES) {
             throw new BizException("文件超过 " + Excel.MAX_IMPORT_BYTES / 1024 / 1024 + "MB 了");
@@ -456,6 +475,17 @@ public class StatementServiceImpl implements StatementService {
         } catch (IOException e) {
             throw new BizException("文件读不出来，请重新上传");
         }
+        FileVO saved = fileService.save(name, bytes);
+        AttachmentReq original = new AttachmentReq();
+        original.setUrl(saved.url());
+        original.setName(saved.name());
+        original.setSize(saved.size());
+        return saveCompare(s, version, name, parsed, List.of(original));
+    }
+
+    /** 比对、存结果和原件、记日志：Excel 和识别核对过的表共用 */
+    private CompareResult saveCompare(Statement s, int version, String name, TheirSheetReader.Parsed parsed, List<AttachmentReq> originals) {
+        long id = s.getId();
         if (parsed.rows().isEmpty()) {
             throw new BizException("对方的对账单（" + parsed.sheetName() + "）里没读到有金额的行");
         }
@@ -468,16 +498,103 @@ public class StatementServiceImpl implements StatementService {
         if (statementMapper.saveCompare(id, version, theirTotal, jsonMapper.writeValueAsString(result), me) == 0) {
             throw new BizException(ErrorCodes.STATE_CHANGED, "对账单 " + s.getNo() + " 刚被别人改过，请刷新后再试");
         }
-        FileVO saved = fileService.save(name, bytes);
-        AttachmentReq original = new AttachmentReq();
-        original.setUrl(saved.url());
-        original.setName(saved.name());
-        original.setSize(saved.size());
-        attachmentService.replace(BizType.STATEMENT, id, THEIR_FILES, List.of(original));
+        attachmentService.replace(BizType.STATEMENT, id, THEIR_FILES, originals);
         long differs = c.rows().stream().filter(CompareResult.Row::differs).count();
         docLogService.add(BizType.STATEMENT, id, "compare", "比对 " + name + "：一致 " + (c.rows().size() - differs) + " 处，不一致 "
                 + differs + " 处；对方合计 " + theirTotal.toPlainString() + "，我方 " + s.getPayableAmount().toPlainString());
         return result;
+    }
+
+    // ---------------------------------------------------------------- 识别照片、PDF（RFC 022 §4）
+
+    /** 不开事务：调模型要几十秒，不能一直占着连接、锁着对账单。只读对账单查状态，识别完记一条识别 */
+    @Override
+    public OcrTaskVO recognize(long id, RecognizeReq req) {
+        Statement s = visible(id);
+        CompanyContext.target(s.getCompanyId());
+        if (!FLOW.allows("compare", s.getStatus()) || !req.version().equals(s.getVersion())) {
+            throw new BizException(ErrorCodes.STATE_CHANGED, "对账单 " + s.getNo() + " 刚被别人改过，请刷新后再试");
+        }
+        VisionSettings settings = ocrSettingsService.current()
+                .orElseThrow(() -> new BizException("识别服务还没配：请管理员在 管理后台 › 识别服务 里填好"));
+        List<OcrFile> files = req.files().stream()
+                .map(f -> new OcrFile(fileUrlSigner.strip(f.getUrl()), f.getName(), f.getSize())).toList();
+        List<StatementRecognizer.Page> pages = recognizer.pages(files);
+        OcrTask task = new OcrTask();
+        task.setStatementId(id);
+        task.setFiles(files);
+        task.setPages(pages.size());
+        task.setModel(settings.model());
+        task.setCreateBy(LoginUser.currentUserId());
+        long t0 = System.nanoTime();
+        StatementRecognizer.Recognized r;
+        try {
+            r = recognizer.recognize(settings, pages);
+        } catch (VisionClient.VisionException e) {
+            task.setStatus(OcrTask.FAILED);
+            task.setError(e.getMessage().length() > 500 ? e.getMessage().substring(0, 500) : e.getMessage());
+            task.setDurationMs((int) ((System.nanoTime() - t0) / 1_000_000));
+            ocrTaskMapper.insert(task);
+            throw new BizException("识别失败：" + e.getMessage());
+        }
+        task.setStatus(OcrTask.DONE);
+        task.setResult(r.table());
+        task.setInputTokens(r.inputTokens());
+        task.setOutputTokens(r.outputTokens());
+        task.setDurationMs((int) ((System.nanoTime() - t0) / 1_000_000));
+        ocrTaskMapper.insert(task);
+        if (r.table().rows().isEmpty()) {
+            throw new BizException("照片里没认出表格：拍清楚、拍全一点再试（PDF 是扫描件的，换清楚点的）");
+        }
+        return new OcrTaskVO(task.getId(), signed(files), pages.size(), settings.model(), r.table().rows(), r.table().unclear(),
+                r.inputTokens(), r.outputTokens(), task.getDurationMs());
+    }
+
+    private List<OcrFile> signed(List<OcrFile> files) {
+        return files.stream().map(f -> new OcrFile(fileUrlSigner.sign(f.url()), f.name(), f.size())).toList();
+    }
+
+    @Override
+    @Transactional
+    public CompareResult compareTable(long id, CompareTableReq req) {
+        Statement s = lockFor(id, "compare", req.version());
+        OcrTask task = ocrTaskMapper.selectById(req.taskId());
+        if (task == null || task.getStatementId() != id || OcrTask.FAILED.equals(task.getStatus())) {
+            throw new BizException(404, "没有这次识别，重新识别一下");
+        }
+        List<List<String>> rows = req.rows().stream()
+                .map(r -> r.stream().map(c -> c == null ? "" : c.strip()).toList()).toList();
+        TheirSheetReader.Parsed parsed;
+        try (Workbook workbook = StatementRecognizer.toWorkbook(rows)) {
+            parsed = TheirSheetReader.read(workbook, s.getPeriodEnd());
+        } catch (IOException e) {
+            throw new IllegalStateException(e);
+        }
+        List<AttachmentReq> originals = task.getFiles().stream().map(f -> {
+            AttachmentReq a = new AttachmentReq();
+            a.setUrl(f.url());
+            a.setName(f.name());
+            a.setSize(f.size());
+            return a;
+        }).toList();
+        String first = task.getFiles().getFirst().name();
+        String name = "识别：" + first + (task.getPages() > 1 ? " 等 " + task.getPages() + " 页" : "");
+        CompareResult result = saveCompare(s, req.version(), name, parsed, originals);
+        ocrTaskMapper.update(null, new LambdaUpdateWrapper<OcrTask>()
+                .eq(OcrTask::getId, task.getId())
+                .set(OcrTask::getStatus, OcrTask.COMPARED)
+                .set(OcrTask::getConfirmed, new OcrTable(rows, null), "typeHandler=com.lingmao.scm.common.mybatis.JsonbTypeHandler")
+                .set(OcrTask::getEditedCells, StatementRecognizer.editedCells(task.getResult().rows(), rows))
+                .set(OcrTask::getCompareTime, OffsetDateTime.now(clock)));
+        return result;
+    }
+
+    @Override
+    public PageResult<OcrTaskRow> ocrTasks(PageQuery query) {
+        long size = Math.min(Math.max(query.getSize(), 1), 100);
+        long page = Math.max(query.getPage(), 1);
+        List<OcrTaskRow> rows = ocrTaskMapper.selectRows((int) size, (page - 1) * size);
+        return new PageResult<>(rows, ocrTaskMapper.selectCount(null));
     }
 
     @Override

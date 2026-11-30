@@ -2,7 +2,8 @@ import { readStorage, writeStorage } from './safeStorage.ts'
 export const DRAFT_TTL = 24 * 60 * 60 * 1000
 export const DRAFT_LIMIT = 512 * 1024
 export interface Draft { at: number; baseline: string; data: unknown }
-const secretKey = /password|token|secret|bank|accountNo|accountNumber/i
+// 带密钥的表单不存草稿（管理后台填的钉钉 clientSecret、识别服务 apiKey）
+const secretKey = /password|token|secret|apiKey|bank|accountNo|accountNumber/i
 export function containsSecrets(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false
   return Object.entries(value).some(([key, entry]) => secretKey.test(key) || containsSecrets(entry))

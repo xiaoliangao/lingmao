@@ -5,6 +5,8 @@ import com.lingmao.scm.TestColors;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
+import com.lingmao.scm.common.page.PageQuery;
+import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
 import com.lingmao.scm.module.biz.dto.DocRef;
 import com.lingmao.scm.module.biz.entity.BizType;
@@ -12,11 +14,14 @@ import com.lingmao.scm.module.biz.service.ReferenceService;
 import com.lingmao.scm.module.inventory.service.InvDocService;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
+import com.lingmao.scm.module.settle.dto.CompareTableReq;
 import com.lingmao.scm.module.settle.dto.DeductionQuery;
 import com.lingmao.scm.module.settle.dto.DeductionReq;
 import com.lingmao.scm.module.settle.dto.DeductionRowVO;
+import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
+import com.lingmao.scm.module.settle.dto.RecognizeReq;
 import com.lingmao.scm.module.settle.dto.StatementCreateReq;
 import com.lingmao.scm.module.settle.dto.StatementCreatedVO;
 import com.lingmao.scm.module.settle.dto.StatementDetailVO;
@@ -28,6 +33,10 @@ import com.lingmao.scm.module.settle.entity.StatementSourceType;
 import com.lingmao.scm.module.settle.entity.StatementStatus;
 import com.lingmao.scm.module.settle.service.DeductionService;
 import com.lingmao.scm.module.settle.service.StatementService;
+import com.lingmao.scm.module.system.dto.FileVO;
+import com.lingmao.scm.module.system.dto.OcrConfigReq;
+import com.lingmao.scm.module.system.service.FileService;
+import com.lingmao.scm.module.system.service.OcrSettingsService;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -36,6 +45,7 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockMultipartFile;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
@@ -74,6 +84,12 @@ class SettleIT {
     private ReferenceService referenceService;
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private FileService fileService;
+    @Autowired
+    private OcrSettingsService ocrSettingsService;
+    @Autowired
+    private JsonMapper jsonMapper;
 
     @AfterEach
     void logout() {
@@ -182,6 +198,103 @@ class SettleIT {
                 .filteredOn(p -> p.getCompanyId() == f.company && p.getPartnerId() == f.factory && p.getPeriodStart().equals(from))
                 .extracting(PendingStatementRow::getDocCount).containsExactly(2);
         assertThat(ret).isPositive();
+    }
+
+    /**
+     * 照片识别（RFC 022 §4）在真库上：没配识别服务报 1000 → 管理后台配好（Key 加密存）→ 识别一张照片（本机假的看图模型，
+     * 认错了一格）→ 人改回来再比，全部一致、原件挂成附件、识别记成"已比对"、改了 1 格 → 管理后台列表看得到用量 →
+     * 模型报错：记一条失败的
+     */
+    @Test
+    void recognizePhoto_compareCheckedTable() throws Exception {
+        Fixture f = fixture();
+        LocalDate from = LocalDate.now().withDayOfMonth(1).minusMonths(1);
+        LocalDate to = from.plusMonths(1).minusDays(1);
+        String s = f.tag;
+        purchaseDoc(f, "PURCHASE_IN", "RK" + s, from.plusDays(4), "SH" + s, new String[][]{{"10", "20", "200"}, {"5", "30", "150"}});
+        purchaseDoc(f, "PURCHASE_RETURN", "TH" + s, from.plusDays(19), null, new String[][]{{"2", "20", "40"}});
+        StatementCreatedVO sup = statementService.create(new StatementCreateReq(f.company, f.supplier, from, to, null));
+
+        String table = jsonMapper.writeValueAsString(java.util.Map.of("rows", List.of(
+                List.of("送货日期", "送货单号", "品名", "数量", "单价", "金额"),
+                List.of(from.plusDays(4).toString(), "SH" + s, "面料", "10", "20", "200"),
+                List.of(from.plusDays(4).toString(), "SH" + s, "面料", "5", "30", "105"),
+                List.of(from.plusDays(19).toString(), "TH" + s, "面料 退货", "2", "20", "40"),
+                List.of("合计", "", "", "", "", "265")), "unclear", List.of("第 3 行金额：可能是 105 或 150")));
+        String reply = jsonMapper.writeValueAsString(java.util.Map.of("choices", List.of(java.util.Map.of("message",
+                java.util.Map.of("content", table))), "usage", java.util.Map.of("prompt_tokens", 900, "completion_tokens", 120)));
+        java.util.concurrent.atomic.AtomicReference<String> auth = new java.util.concurrent.atomic.AtomicReference<>();
+        int[] status = {200};
+        com.sun.net.httpserver.HttpServer fake = com.sun.net.httpserver.HttpServer.create(new java.net.InetSocketAddress("127.0.0.1", 0), 0);
+        fake.createContext("/v1/chat/completions", ex -> {
+            auth.set(ex.getRequestHeaders().getFirst("Authorization"));
+            ex.getRequestBody().readAllBytes();
+            byte[] b = (status[0] == 200 ? reply : "{\"error\":{\"message\":\"Incorrect API key provided.\"}}")
+                    .getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(status[0], b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+        });
+        fake.start();
+        try {
+            StatementDetailVO d = statementService.detail(sup.id());
+            assertThat(d.isRecognizable()).isFalse();
+            java.awt.image.BufferedImage img = new java.awt.image.BufferedImage(60, 40, java.awt.image.BufferedImage.TYPE_INT_RGB);
+            ByteArrayOutputStream png = new ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(img, "png", png);
+            FileVO photo = fileService.save("对方10月.png", png.toByteArray());
+            AttachmentReq att = new AttachmentReq();
+            att.setUrl(photo.url());
+            att.setName(photo.name());
+            att.setSize(photo.size());
+            RecognizeReq req = new RecognizeReq(d.getVersion(), List.of(att));
+            assertThatThrownBy(() -> statementService.recognize(sup.id(), req)).hasMessageContaining("识别服务还没配");
+
+            ocrSettingsService.save(new OcrConfigReq("http://127.0.0.1:" + fake.getAddress().getPort() + "/v1/", "sk-it-123456", "qwen-vl-max"),
+                    f.user);
+            assertThat(jdbc.queryForObject("SELECT secret FROM sys_integration WHERE code = 'OCR'", String.class))
+                    .startsWith("v1:").doesNotContain("sk-it");
+            assertThat(statementService.detail(sup.id()).isRecognizable()).isTrue();
+
+            OcrTaskVO task = statementService.recognize(sup.id(), req);
+            assertThat(auth.get()).isEqualTo("Bearer sk-it-123456");
+            assertThat(task.rows()).hasSize(5);
+            assertThat(task.unclear()).containsExactly("第 3 行金额：可能是 105 或 150");
+            assertThat(task.files()).singleElement().satisfies(file -> assertThat(file.url()).contains("?e="));
+
+            // 人对着照片把认错的 105 改成 150，再比
+            List<List<String>> fixed = new ArrayList<>(task.rows());
+            List<String> third = new ArrayList<>(fixed.get(2));
+            third.set(5, "150");
+            fixed.set(2, third);
+            CompareResult c = statementService.compareTable(sup.id(), new CompareTableReq(d.getVersion(), task.id(), fixed));
+            assertThat(c.rows()).extracting(CompareResult.Row::outcome).containsOnly(CompareResult.Outcome.MATCH);
+            assertThat(c.diff()).isEqualByComparingTo("0");
+            assertThat(c.fileName()).isEqualTo("识别：对方10月.png");
+            assertThat(statementService.theirFiles(sup.id())).extracting(a -> a.name()).containsExactly("对方10月.png");
+            java.util.Map<String, Object> saved = jdbc.queryForMap("SELECT status, edited_cells, confirmed -> 'rows' -> 2 ->> 5 AS fixed, "
+                    + "result -> 'rows' -> 2 ->> 5 AS raw FROM stl_ocr_task WHERE id = ?", task.id());
+            assertThat(saved).containsEntry("status", "COMPARED").containsEntry("edited_cells", 1)
+                    .containsEntry("fixed", "150").containsEntry("raw", "105");
+            assertThat(statementService.ocrTasks(new PageQuery()).getList()).filteredOn(r -> r.id() == task.id()).singleElement()
+                    .satisfies(r -> {
+                        assertThat(r.statementNo()).isEqualTo(sup.no());
+                        assertThat(r.partnerName()).isNotBlank();
+                        assertThat(r.inputTokens()).isEqualTo(900);
+                        assertThat(r.editedCells()).isEqualTo(1);
+                    });
+
+            // 模型报错：记一条失败的，报 1000 说原因
+            status[0] = 401;
+            int v = statementService.detail(sup.id()).getVersion();
+            assertThatThrownBy(() -> statementService.recognize(sup.id(), new RecognizeReq(v, List.of(att))))
+                    .isInstanceOf(BizException.class).hasMessageContaining("识别失败").hasMessageContaining("Key 不对");
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM stl_ocr_task WHERE statement_id = ? AND status = 'FAILED'",
+                    Integer.class, sup.id())).isEqualTo(1);
+        } finally {
+            ocrSettingsService.clear();
+            fake.stop(0);
+        }
     }
 
     /**

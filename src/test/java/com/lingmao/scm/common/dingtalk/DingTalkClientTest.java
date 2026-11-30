@@ -20,13 +20,17 @@ import java.util.concurrent.atomic.AtomicInteger;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
-/** 钉钉三个接口（RFC 019 §4）：本机起一个假的钉钉，看请求发得对不对、错误怎么报 */
+/** 钉钉的几个接口（RFC 019 §4、RFC 022 §3）：本机起一个假的钉钉，看请求发得对不对、错误怎么报 */
 class DingTalkClientTest {
 
     private HttpServer server;
     private final AtomicInteger tokenCalls = new AtomicInteger();
     private final List<String> bodies = new CopyOnWriteArrayList<>();
     private volatile String sendReply = "{\"errcode\":0,\"task_id\":1}";
+    private final List<String> robotBodies = new CopyOnWriteArrayList<>();
+    private volatile int robotStatus = 200;
+    private volatile String robotReply = "{\"processQueryKey\":\"q1\",\"invalidStaffIdList\":[],\"flowControlledStaffIdList\":[]}";
+    private volatile DingTalkSettings settings = new DingTalkSettings("key", "secret", 123L, null);
 
     @BeforeEach
     void start() throws IOException {
@@ -44,6 +48,14 @@ class DingTalkClientTest {
             bodies.add(ex.getRequestURI().getQuery() + " " + new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             reply(ex, sendReply);
         });
+        server.createContext("/v1.0/robot/oToMessages/batchSend", ex -> {
+            robotBodies.add(ex.getRequestHeaders().getFirst("x-acs-dingtalk-access-token") + " "
+                    + new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
+            byte[] b = robotReply.getBytes(StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(robotStatus, b.length);
+            ex.getResponseBody().write(b);
+            ex.close();
+        });
         server.start();
     }
 
@@ -59,23 +71,28 @@ class DingTalkClientTest {
         ex.close();
     }
 
-    private DingTalkClient client(String agentId) {
-        return new DingTalkClient("http://127.0.0.1:" + server.getAddress().getPort() + "/", "key", "secret", agentId, JsonMapper.builder().build(),
+    private DingTalkClient client(Long agentId) {
+        settings = new DingTalkSettings("key", "secret", agentId, null);
+        String base = "http://127.0.0.1:" + server.getAddress().getPort() + "/";
+        return new DingTalkClient(base, base, () -> settings, JsonMapper.builder().build(),
                 Clock.fixed(Instant.parse("2026-11-27T01:00:00Z"), ZoneId.of("Asia/Shanghai")));
     }
 
-    /** 规则：三个参数都有才算配好；AgentId 不是数字当没配，不让应用起不来 */
+    /** 规则：Client ID、Secret 都有就算配好（没 AgentId 用机器人发）；参数每次现取，改了立刻生效 */
     @Test
-    void configuredNeedsAllThree() {
-        assertThat(client("123").configured()).isTrue();
-        assertThat(client("").configured()).isFalse();
-        assertThat(client("abc").configured()).isFalse();
+    void configuredNeedsIdAndSecret() {
+        DingTalkClient c = client(null);
+        assertThat(c.configured()).isTrue();
+        settings = new DingTalkSettings("key", "", null, null);
+        assertThat(c.configured()).isFalse();
+        settings = new DingTalkSettings(null, "secret", 1L, null);
+        assertThat(c.configured()).isFalse();
     }
 
     /** 规则：按手机号查到 userid；钉钉里没这个人（60121）返回 null，不当错误；token 取一次缓存着 */
     @Test
     void lookupByMobile_tokenCached() {
-        DingTalkClient c = client("123");
+        DingTalkClient c = client(123L);
         assertThat(c.userIdByMobile("13800000000")).isEqualTo("u1");
         assertThat(c.userIdByMobile("13900000000")).isNull();
         assertThat(tokenCalls.get()).isEqualTo(1);
@@ -84,7 +101,7 @@ class DingTalkClientTest {
     /** 规则：带链接发卡片（按钮打开链接），带 token 和 agent_id；钉钉报错带上 errcode */
     @Test
     void send_actionCard_andErrors() {
-        DingTalkClient c = client("123");
+        DingTalkClient c = client(123L);
         c.send("u1", "需求订单被驳回", "#### 需求订单 DD1 被驳回", "打开", "https://scm.example.com/mobile-todo/1?type=ORDER");
         assertThat(bodies).singleElement().satisfies(b -> {
             assertThat(b).startsWith("access_token=tk1 ");
@@ -110,8 +127,47 @@ class DingTalkClientTest {
     /** 规则：连不上是 errcode -1（发件箱按临时问题重试） */
     @Test
     void unreachable_isMinusOne() {
-        DingTalkClient c = new DingTalkClient("http://127.0.0.1:1", "key", "secret", "1", JsonMapper.builder().build(), Clock.systemUTC());
+        DingTalkClient c = new DingTalkClient("http://127.0.0.1:1", "http://127.0.0.1:1", () -> settings, JsonMapper.builder().build(),
+                Clock.systemUTC());
         assertThatThrownBy(() -> c.userIdByMobile("13800000000"))
                 .isInstanceOfSatisfying(DingTalkException.class, e -> assertThat(e.errcode()).isEqualTo(-1));
+    }
+
+    /** 规则（RFC 022 §3）：没填 AgentId 用机器人单聊：token 放请求头，robotCode 默认是 Client ID，卡片带按钮；钉钉拒了带原话，限流算临时问题 */
+    @Test
+    void robot_send_andErrors() {
+        DingTalkClient c = client(null);
+        c.send("u1", "需求订单被驳回", "#### DD1 被驳回", "打开", "https://scm.example.com/mobile-todo");
+        assertThat(robotBodies).singleElement().satisfies(b -> {
+            assertThat(b).startsWith("tk1 ");
+            assertThat(b).contains("\"robotCode\":\"key\"", "\"userIds\":[\"u1\"]", "\"msgKey\":\"sampleActionCard\"", "singleURL");
+        });
+        assertThat(bodies).isEmpty();
+
+        c.send("u1", "测试", "正文", "打开", null);
+        assertThat(robotBodies.get(1)).contains("\"msgKey\":\"sampleMarkdown\"").doesNotContain("singleURL");
+
+        robotReply = "{\"processQueryKey\":\"q\",\"invalidStaffIdList\":[\"u1\"]}";
+        assertThatThrownBy(() -> c.send("u1", "t", "m", "打开", null))
+                .isInstanceOfSatisfying(DingTalkException.class, e -> assertThat(e.errcode()).isEqualTo(400));
+
+        robotReply = "{\"processQueryKey\":\"q\",\"flowControlledStaffIdList\":[\"u1\"]}";
+        assertThatThrownBy(() -> c.send("u1", "t", "m", "打开", null))
+                .isInstanceOfSatisfying(DingTalkException.class, e -> assertThat(e.errcode()).isEqualTo(-1));
+
+        robotStatus = 403;
+        robotReply = "{\"code\":\"Forbidden.AccessDenied.AccessTokenPermissionDenied\",\"message\":\"没有调用该接口的权限\"}";
+        assertThatThrownBy(() -> c.send("u1", "t", "m", "打开", null))
+                .isInstanceOfSatisfying(DingTalkException.class, e -> {
+                    assertThat(e.errcode()).isEqualTo(400);
+                    assertThat(e.getMessage()).contains("没有调用该接口的权限");
+                });
+
+        // 换了一对 Client ID、Secret：重新取 token
+        robotStatus = 200;
+        robotReply = "{\"processQueryKey\":\"q\"}";
+        settings = new DingTalkSettings("key2", "secret2", null, "robot9");
+        c.send("u1", "t", "m", "打开", null);
+        assertThat(robotBodies.getLast()).startsWith("tk2 ").contains("\"robotCode\":\"robot9\"");
     }
 }

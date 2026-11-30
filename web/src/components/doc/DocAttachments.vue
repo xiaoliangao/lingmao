@@ -30,8 +30,10 @@ const props = withDefaults(
     modelValue?: FileVO[]
     disabled?: boolean
     max?: number
+    /** 能选的文件类型（文件选择框的 accept）；不传是图片、PDF、Word、Excel */
+    accept?: string
   }>(),
-  { disabled: false, max: 20 },
+  { disabled: false, max: 20, accept: 'image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv' },
 )
 
 const emit = defineEmits<{
@@ -147,7 +149,7 @@ defineExpose({ reload })
       :show-file-list="false"
       :http-request="handleUpload"
       :before-upload="beforeUpload"
-      accept="image/*,.pdf,.doc,.docx,.xls,.xlsx,.csv"
+      :accept="accept"
       :disabled="full"
       multiple
     >

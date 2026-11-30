@@ -3,6 +3,8 @@ package com.lingmao.scm.module.system.controller;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.result.R;
+import com.lingmao.scm.module.system.dto.DingTalkConfigReq;
+import com.lingmao.scm.module.system.dto.DingTalkConfigVO;
 import com.lingmao.scm.module.system.dto.NotifyEventsReq;
 import com.lingmao.scm.module.system.dto.NotifyMessageQuery;
 import com.lingmao.scm.module.system.dto.NotifyMessageRow;
@@ -15,6 +17,7 @@ import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
@@ -61,6 +64,29 @@ public class NotifyController {
     public R<Void> retry(@PathVariable("id") Long id) {
         notifyService.retry(id);
         return R.ok();
+    }
+
+    @Operation(summary = "钉钉应用现在用的参数：管理后台填的优先，没填用部署配置；Secret 只回后 4 位（只给超级管理员）")
+    @GetMapping("/dingtalk")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    public R<DingTalkConfigVO> dingTalk() {
+        return R.ok(notifyService.dingTalkConfig());
+    }
+
+    @Operation(summary = "保存钉钉应用的参数（只给超级管理员）：先去钉钉取一次 token，不认的报 1000；立刻生效")
+    @PutMapping("/dingtalk")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    @OperLog(module = "消息推送", action = "改钉钉参数")
+    public R<DingTalkConfigVO> saveDingTalk(@Valid @RequestBody DingTalkConfigReq req, @AuthenticationPrincipal LoginUser loginUser) {
+        return R.ok(notifyService.saveDingTalk(req, loginUser.userId()));
+    }
+
+    @Operation(summary = "清掉管理后台填的钉钉参数，回到部署配置里的（只给超级管理员）")
+    @DeleteMapping("/dingtalk")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    @OperLog(module = "消息推送", action = "清钉钉参数")
+    public R<DingTalkConfigVO> clearDingTalk() {
+        return R.ok(notifyService.clearDingTalk());
     }
 
     @Operation(summary = "给自己发一条测试消息（只给超级管理员）：当场发，不通的报钉钉的原话（1000）")

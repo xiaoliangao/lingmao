@@ -11,8 +11,11 @@ import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.DocCommonService;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
+import com.lingmao.scm.module.settle.dto.CompareTableReq;
+import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
+import com.lingmao.scm.module.settle.dto.RecognizeReq;
 import com.lingmao.scm.module.settle.dto.StatementCreateReq;
 import com.lingmao.scm.module.settle.dto.StatementCreatedVO;
 import com.lingmao.scm.module.settle.dto.StatementDeductionReq;
@@ -146,6 +149,23 @@ public class StatementController {
     public R<CompareResult> compare(@PathVariable("id") long id, @RequestParam("version") int version,
                                     @RequestParam("file") MultipartFile file) {
         return R.ok(statementService.compare(id, version, file));
+    }
+
+    @Operation(summary = "识别对方的照片、PDF 对账单（草稿、已发送）：文件先传 /api/files，认出一张表给人核对，不改对账单；"
+            + "识别服务没配、识别失败报 1000。要等几十秒")
+    @PostMapping("/{id:\\d+}/recognize")
+    @PreAuthorize("hasAuthority('settle:statement:edit')")
+    @OperLog(module = "供应商对账", action = "识别对方对账单")
+    public R<OcrTaskVO> recognize(@PathVariable("id") long id, @Valid @RequestBody RecognizeReq req) {
+        return R.ok(statementService.recognize(id, req));
+    }
+
+    @Operation(summary = "用核对过的识别结果比对：读表、比对规则同上传 Excel，结果存在对账单上，原件存附件")
+    @PostMapping("/{id:\\d+}/compare-table")
+    @PreAuthorize("hasAuthority('settle:statement:edit')")
+    @OperLog(module = "供应商对账", action = "比对")
+    public R<CompareResult> compareTable(@PathVariable("id") long id, @Valid @RequestBody CompareTableReq req) {
+        return R.ok(statementService.compareTable(id, req));
     }
 
     @Operation(summary = "写差异说明（和对方谈的结果）：只改传了的几处；返回新的 version")

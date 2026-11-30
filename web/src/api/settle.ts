@@ -1,5 +1,6 @@
 import { download, http, snapshotRequestBody, upload, type RequestOptions } from '@/utils/request'
-import type { PageResult } from '@/types/system'
+import type { OcrTask } from '@/types/ocr'
+import type { FileVO, PageResult } from '@/types/system'
 import type { Attachment, DocActionReq, DocLog } from '@/types/biz'
 import type {
   CompareResult, DeductionForm, DeductionQuery, DeductionRow, PendingStatementRow, StatementCreated, StatementCreateForm,
@@ -37,6 +38,18 @@ export const statementApi = {
   /** 上传对方的 Excel 比对；认不出表头报 1000 */
   compare: (id: string, version: number, file: File, options?: { silent?: boolean }) =>
     upload<CompareResult>(`${base}/${id}/compare`, file, { fields: { version: String(version) }, silent: options?.silent }),
+  /**
+   * 识别对方的照片、PDF（RFC 022 §4）：文件先传好，认出一张表给人核对，不改对账单。一页十几秒，最多 20 页；
+   * 识别服务没配、识别失败报 1000
+   */
+  recognize: (id: string, body: { version: number; files: FileVO[] }, options?: RequestOptions) =>
+    http.post<OcrTask>(`${base}/${id}/recognize`, {
+      version: body.version,
+      files: body.files.map((f) => ({ url: f.url, name: f.name, size: f.size })),
+    }, { timeout: 300_000, ...options }),
+  /** 用核对过的表比对：规则同上传 Excel，结果存在对账单上 */
+  compareTable: (id: string, body: { version: number; taskId: string; rows: string[][] }, options?: RequestOptions) =>
+    http.post<CompareResult>(`${base}/${id}/compare-table`, snapshotRequestBody(body), options),
   /** 写差异说明，只改传了的几处；note 传空串是清掉。返回新的 version */
   saveNotes: (id: string, body: { version: number; notes: { key: string; note: string | null }[] }, options?: RequestOptions) =>
     http.put<number>(`${base}/${id}/compare/notes`, snapshotRequestBody(body), options),

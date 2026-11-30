@@ -181,6 +181,8 @@ export interface StatementDetail extends StatementRow {
   partnerCreditDays: number | null
   items: StatementItem[]
   compare: CompareResult | null
+  /** 管理员配好了识别服务：对方的照片、PDF 能识别后比对（RFC 022 §4） */
+  recognizable: boolean
   sentBy: string | null
   sentByName: string | null
   sentTime: string | null

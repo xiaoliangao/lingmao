@@ -1,8 +1,12 @@
 package com.lingmao.scm.module.system.service.impl;
 
 import com.lingmao.scm.common.dingtalk.DingTalkClient;
+import com.lingmao.scm.common.dingtalk.DingTalkClient.DingTalkException;
+import com.lingmao.scm.common.dingtalk.DingTalkSettings;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.scope.DeploymentNamespace;
+import com.lingmao.scm.module.system.dto.DingTalkConfigReq;
+import com.lingmao.scm.module.system.dto.DingTalkConfigVO;
 import com.lingmao.scm.module.system.dto.NotifyEvent;
 import com.lingmao.scm.module.system.service.OutboxService;
 import com.lingmao.scm.module.system.service.SysConfigService;
@@ -17,12 +21,15 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.util.List;
+import java.util.Optional;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doNothing;
+import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -43,6 +50,10 @@ class NotifyServiceImplTest {
     @Mock
     private DingTalkRecipients recipients;
     @Mock
+    private DingTalkSettingsProvider dingTalkSettings;
+    @Mock
+    private IntegrationStore store;
+    @Mock
     private JdbcTemplate jdbc;
     @Mock
     private DeploymentNamespace namespace;
@@ -52,7 +63,8 @@ class NotifyServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new NotifyServiceImpl(outbox, config, userService, client, recipients, jdbc, namespace, json, "https://scm.example.com/");
+        service = new NotifyServiceImpl(outbox, config, userService, client, recipients, dingTalkSettings, store, jdbc, namespace, json,
+                "https://scm.example.com/");
         lenient().when(namespace.tenant()).thenReturn("t");
     }
 
@@ -101,10 +113,42 @@ class NotifyServiceImplTest {
     @Test
     void test_reportsReason() {
         when(client.configured()).thenReturn(false);
-        assertThatThrownBy(() -> service.test(1)).isInstanceOf(BizException.class).hasMessageContaining("SCM_DINGTALK_APP_KEY");
+        assertThatThrownBy(() -> service.test(1)).isInstanceOf(BizException.class).hasMessageContaining("Client Secret");
 
         when(client.configured()).thenReturn(true);
         when(recipients.resolve(1)).thenThrow(new DingTalkRecipients.NoRecipient("admin 的账号上没有手机号"));
         assertThatThrownBy(() -> service.test(1)).isInstanceOf(BizException.class).hasMessageContaining("没有手机号");
+    }
+
+    /**
+     * 规则（RFC 022 §3）：管理后台存钉钉参数前先去钉钉验一下，不认的不存；没重填 Secret 用上次存的，换了 Client ID 必须重填
+     */
+    @Test
+    void saveDingTalk_checksAndKeepsSecret() {
+        IntegrationStore.Row old = new IntegrationStore.Row(json.readTree("{\"clientId\":\"dingA\"}"), "old-secret", false, "****cret", 1L, null);
+        when(store.find(IntegrationStore.DINGTALK)).thenReturn(Optional.of(old));
+        lenient().when(dingTalkSettings.env()).thenReturn(new DingTalkSettings("", "", null, null));
+        lenient().when(dingTalkSettings.admin()).thenReturn(Optional.of(new DingTalkSettings("dingA", "old-secret", null, null)));
+
+        // 换了 Client ID 又没填 Secret：不存
+        assertThatThrownBy(() -> service.saveDingTalk(new DingTalkConfigReq("dingB", null, null, null), 1))
+                .isInstanceOf(BizException.class).hasMessageContaining("Client Secret");
+
+        // 钉钉不认：不存，带上钉钉的原话
+        doThrow(new DingTalkException(40089, "不合法的corpid或corpsecret")).when(client).check(any());
+        assertThatThrownBy(() -> service.saveDingTalk(new DingTalkConfigReq("dingA", "wrong", null, null), 1))
+                .isInstanceOf(BizException.class).hasMessageContaining("40089");
+        verify(store, never()).save(any(), any(), any(), any());
+
+        // 没重填 Secret：拿上次存的去验、去存
+        doNothing().when(client).check(any());
+        DingTalkConfigVO vo = service.saveDingTalk(new DingTalkConfigReq(" dingA ", "", "", null), 1);
+        ArgumentCaptor<DingTalkSettings> checked = ArgumentCaptor.forClass(DingTalkSettings.class);
+        verify(client, org.mockito.Mockito.times(2)).check(checked.capture());
+        assertThat(checked.getValue().clientSecret()).isEqualTo("old-secret");
+        assertThat(checked.getValue().robotCode()).isEqualTo("dingA");
+        verify(store).save(eq(IntegrationStore.DINGTALK), any(), eq("old-secret"), eq(1L));
+        assertThat(vo.source()).isEqualTo("ADMIN");
+        assertThat(vo.mode()).isEqualTo("ROBOT");
     }
 }

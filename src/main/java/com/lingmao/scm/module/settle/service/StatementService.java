@@ -1,12 +1,17 @@
 package com.lingmao.scm.module.settle.service;
 
+import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
+import com.lingmao.scm.module.settle.dto.CompareTableReq;
+import com.lingmao.scm.module.settle.dto.OcrTaskRow;
+import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
+import com.lingmao.scm.module.settle.dto.RecognizeReq;
 import com.lingmao.scm.module.settle.dto.StatementCreateReq;
 import com.lingmao.scm.module.settle.dto.StatementCreatedVO;
 import com.lingmao.scm.module.settle.dto.StatementDeductionReq;
@@ -48,6 +53,18 @@ public interface StatementService {
 
     /** 上传对方的 Excel 对账单比对，结果存在对账单上 */
     CompareResult compare(long id, int version, MultipartFile file);
+
+    /**
+     * 识别对方的照片、PDF 对账单（RFC 022 §4）：交给管理员配的看图模型，认出一张表给人核对，不改对账单。
+     * 识别服务没配、识别失败报 1000；失败的也记一条（管理后台看得到原因）
+     */
+    OcrTaskVO recognize(long id, RecognizeReq req);
+
+    /** 用核对过的识别结果比对：和上传 Excel 一样读表、比对，结果存在对账单上，原件（照片、PDF）存附件 */
+    CompareResult compareTable(long id, CompareTableReq req);
+
+    /** 管理后台 › 识别服务：最近的识别，新的在前 */
+    PageResult<OcrTaskRow> ocrTasks(PageQuery query);
 
     /** 写差异说明，返回新的 version */
     int saveNotes(long id, CompareNotesReq req);

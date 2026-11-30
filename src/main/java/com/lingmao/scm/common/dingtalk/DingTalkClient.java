@@ -1,6 +1,5 @@
 package com.lingmao.scm.common.dingtalk;
 
-import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -17,64 +16,58 @@ import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 /**
- * 钉钉企业内部应用的三个接口（RFC 019 §4）：取 access_token、按手机号查 userid、发工作通知。
+ * 钉钉企业内部应用的几个接口（RFC 019 §4、RFC 022 §3）：取 access_token、按手机号查 userid、给一个人发消息。
  * <p>
- * 配置在部署的环境变量里（密钥不进库、不进页面）：{@code SCM_DINGTALK_APP_KEY}、{@code SCM_DINGTALK_APP_SECRET}、
- * {@code SCM_DINGTALK_AGENT_ID}，三个都有才算配好；没配好时什么都不发（{@link #configured()}）。
- * access_token 两小时有效，缓存着，剩不到 5 分钟时重新取。
+ * 参数每次从 {@link DingTalkSettingsSource} 取（管理后台填的优先，没填用部署配置的 {@code SCM_DINGTALK_*}），改了立刻生效。
+ * 发消息两种：填了 AgentId 发"工作通知"（旧接口 asyncsend_v2）；没填用应用的机器人单聊发（新接口 oToMessages/batchSend，
+ * robotCode 默认就是 Client ID）。Client ID、Client Secret 都有才算配好，没配好时什么都不发（{@link #configured()}）。
+ * access_token 两小时有效，缓存着（换了 Client ID 或 Secret 重新取），剩不到 5 分钟时重新取；新旧接口用同一个 token。
  * <p>
- * 出错一律抛 {@link DingTalkException}：网络不通是 errcode -1，钉钉返回的 errcode、errmsg 原样带上（不含密钥）
+ * 出错一律抛 {@link DingTalkException}：网络不通、钉钉限流、钉钉自己 5xx 是 errcode -1（发件箱会重试）；
+ * 钉钉拒了的带上它的返回码和原话（不含密钥）
  */
 @Component
 public class DingTalkClient {
 
     /** 按手机号查不到人（不在这个企业、已离职） */
     private static final int USER_NOT_FOUND = 60121;
+    /** 新接口（api.dingtalk.com）拒了：没有数字返回码，用 HTTP 状态 */
+    private static final int REJECTED = 400;
 
     private final String baseUrl;
-    private final String appKey;
-    private final String appSecret;
-    private final Long agentId;
+    private final String apiBaseUrl;
+    private final DingTalkSettingsSource source;
     private final JsonMapper json;
     private final Clock clock;
     private final HttpClient http;
 
     private String token;
+    private String tokenOwner;
     private Instant tokenUntil = Instant.EPOCH;
 
     public DingTalkClient(@Value("${scm.dingtalk.base-url:https://oapi.dingtalk.com}") String baseUrl,
-                          @Value("${scm.dingtalk.app-key:}") String appKey,
-                          @Value("${scm.dingtalk.app-secret:}") String appSecret,
-                          @Value("${scm.dingtalk.agent-id:}") String agentId,
-                          JsonMapper json, Clock clock) {
+                          @Value("${scm.dingtalk.api-base-url:https://api.dingtalk.com}") String apiBaseUrl,
+                          DingTalkSettingsSource source, JsonMapper json, Clock clock) {
         this.baseUrl = baseUrl.replaceAll("/+$", "");
-        this.appKey = appKey.strip();
-        this.appSecret = appSecret.strip();
-        this.agentId = parseAgentId(agentId);
+        this.apiBaseUrl = apiBaseUrl.replaceAll("/+$", "");
+        this.source = source;
         this.json = json;
         this.clock = clock;
         this.http = HttpClient.newBuilder().connectTimeout(Duration.ofSeconds(3)).build();
     }
 
-    /** AgentId 是一串数字；填错了不让应用起不来，当没配，日志里说一声 */
-    private static Long parseAgentId(String raw) {
-        if (raw.isBlank()) {
-            return null;
-        }
-        try {
-            return Long.valueOf(raw.strip());
-        } catch (NumberFormatException e) {
-            LoggerFactory.getLogger(DingTalkClient.class).warn("dingtalk_agent_id_invalid：SCM_DINGTALK_AGENT_ID 应该是一串数字，钉钉推送先不开");
-            return null;
-        }
+    /** Client ID、Client Secret 都有 */
+    public boolean configured() {
+        return source.current().usable();
     }
 
-    /** 三个配置都有 */
-    public boolean configured() {
-        return !appKey.isEmpty() && !appSecret.isEmpty() && agentId != null;
+    /** 管理后台保存前试一下这对 Client ID、Secret 钉钉认不认：取一个 token，不缓存 */
+    public void check(DingTalkSettings settings) {
+        fetchToken(settings);
     }
 
     /** 按手机号查钉钉 userid；钉钉里没这个人返回 null */
@@ -84,35 +77,101 @@ public class DingTalkClient {
     }
 
     /**
-     * 发一条工作通知给一个人。url 不是 null 时是卡片（下面一个按钮，点了打开 url），否则是一段 markdown。
+     * 发一条消息给一个人。url 不是 null 时是卡片（下面一个按钮，点了打开 url），否则是一段 markdown。
      * 钉钉收了就算成功（它是异步发的，送没送到另查，一期不查）
      */
     public void send(String userId, String title, String markdown, String buttonTitle, String url) {
-        Map<String, Object> msg = new LinkedHashMap<>();
-        if (url != null) {
-            msg.put("msgtype", "action_card");
-            msg.put("action_card", Map.of("title", title, "markdown", markdown, "single_title", buttonTitle, "single_url", url));
-        } else {
-            msg.put("msgtype", "markdown");
-            msg.put("markdown", Map.of("title", title, "text", markdown));
+        DingTalkSettings s = source.current();
+        if (s.workNotice()) {
+            Map<String, Object> msg = new LinkedHashMap<>();
+            if (url != null) {
+                msg.put("msgtype", "action_card");
+                msg.put("action_card", Map.of("title", title, "markdown", markdown, "single_title", buttonTitle, "single_url", url));
+            } else {
+                msg.put("msgtype", "markdown");
+                msg.put("markdown", Map.of("title", title, "text", markdown));
+            }
+            post("/topapi/message/corpconversation/asyncsend_v2", Map.of("agent_id", s.agentId(), "userid_list", userId, "msg", msg), false);
+            return;
         }
-        post("/topapi/message/corpconversation/asyncsend_v2", Map.of("agent_id", agentId, "userid_list", userId, "msg", msg), false);
+        Map<String, Object> param = new LinkedHashMap<>();
+        param.put("title", title);
+        param.put("text", markdown);
+        if (url != null) {
+            param.put("singleTitle", buttonTitle);
+            param.put("singleURL", url);
+        }
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("robotCode", s.robotCode());
+        payload.put("userIds", List.of(userId));
+        payload.put("msgKey", url != null ? "sampleActionCard" : "sampleMarkdown");
+        payload.put("msgParam", json.writeValueAsString(param));
+        JsonNode body = postApi("/v1.0/robot/oToMessages/batchSend", payload);
+        if (contains(body.path("invalidStaffIdList"), userId)) {
+            throw new DingTalkException(REJECTED, "钉钉说这个人收不到机器人的消息：不在应用的可见范围里，或者已经离职");
+        }
+        if (contains(body.path("flowControlledStaffIdList"), userId)) {
+            throw new DingTalkException(-1, "钉钉限流了，稍后重发");
+        }
+    }
+
+    private static boolean contains(JsonNode list, String userId) {
+        for (JsonNode n : list) {
+            if (userId.equals(n.asString(""))) {
+                return true;
+            }
+        }
+        return false;
     }
 
     private synchronized String token() {
+        DingTalkSettings s = source.current();
+        String owner = s.clientId() + ":" + Integer.toHexString(s.clientSecret().hashCode());
         Instant now = clock.instant();
-        if (token != null && now.isBefore(tokenUntil.minus(Duration.ofMinutes(5)))) {
+        if (token != null && owner.equals(tokenOwner) && now.isBefore(tokenUntil.minus(Duration.ofMinutes(5)))) {
             return token;
         }
-        String url = baseUrl + "/gettoken?appkey=" + enc(appKey) + "&appsecret=" + enc(appSecret);
-        JsonNode body = call(HttpRequest.newBuilder(URI.create(url)).GET());
-        String got = body.path("access_token").asString("");
-        if (got.isBlank()) {
-            throw new DingTalkException(-1, "钉钉没给 access_token");   // 不缓存空的（agy T-e19e38 #12）
-        }
-        token = got;
+        JsonNode body = fetchToken(s);
+        token = body.path("access_token").asString();
+        tokenOwner = owner;
         tokenUntil = now.plusSeconds(body.path("expires_in").asLong(7200));
         return token;
+    }
+
+    private JsonNode fetchToken(DingTalkSettings s) {
+        String url = baseUrl + "/gettoken?appkey=" + enc(s.clientId()) + "&appsecret=" + enc(s.clientSecret());
+        JsonNode body = call(HttpRequest.newBuilder(URI.create(url)).GET());
+        if (body.path("access_token").asString("").isBlank()) {
+            throw new DingTalkException(-1, "钉钉没给 access_token");   // 不缓存空的（agy T-e19e38 #12）
+        }
+        return body;
+    }
+
+    private synchronized void dropToken() {
+        token = null;
+    }
+
+    /** 新接口（api.dingtalk.com）：token 放请求头；出错回 HTTP 4xx/5xx + {code, message} */
+    private JsonNode postApi(String path, Map<String, ?> payload) {
+        HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(apiBaseUrl + path))
+                .header("Content-Type", "application/json;charset=utf-8")
+                .header("x-acs-dingtalk-access-token", token())
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
+        HttpResponse<String> res = exchange(req);
+        JsonNode body = parse(res.body());
+        int status = res.statusCode();
+        if (status == 200) {
+            return body;
+        }
+        String said = body.path("code").asString("") + (body.path("message").asString("").isEmpty() ? "" : "：" + body.path("message").asString(""));
+        if (status == 401) {
+            dropToken();
+            throw new DingTalkException(-1, "钉钉的 token 失效了，下次重新取");
+        }
+        if (status == 429 || status >= 500) {
+            throw new DingTalkException(-1, "钉钉暂时不可用（HTTP " + status + "）" + said);
+        }
+        throw new DingTalkException(REJECTED, said.isEmpty() ? "HTTP " + status : said);
     }
 
     private JsonNode post(String path, Map<String, ?> payload, boolean notFoundIsEmpty) {
@@ -127,39 +186,43 @@ public class DingTalkClient {
             }
             if (e.errcode() == 40014 || e.errcode() == 42001) {
                 // token 失效了（被别处重新取过）：下次重新取
-                synchronized (this) {
-                    token = null;
-                }
+                dropToken();
             }
             throw e;
         }
     }
 
     private JsonNode call(HttpRequest.Builder req) {
-        HttpResponse<String> res;
+        HttpResponse<String> res = exchange(req);
+        if (res.statusCode() != 200) {
+            throw new DingTalkException(-1, "钉钉返回 HTTP " + res.statusCode());
+        }
+        JsonNode body = parse(res.body());
+        int errcode = body.path("errcode").asInt(0);
+        if (errcode != 0) {
+            throw new DingTalkException(errcode, body.path("errmsg").asString(""));
+        }
+        return body;
+    }
+
+    private HttpResponse<String> exchange(HttpRequest.Builder req) {
         try {
-            res = http.send(req.timeout(Duration.ofSeconds(8)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return http.send(req.timeout(Duration.ofSeconds(8)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
         } catch (IOException e) {
             throw new DingTalkException(-1, "连不上钉钉：" + e.getClass().getSimpleName());
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new DingTalkException(-1, "发送被中断");
         }
-        if (res.statusCode() != 200) {
-            throw new DingTalkException(-1, "钉钉返回 HTTP " + res.statusCode());
-        }
-        JsonNode body;
+    }
+
+    private JsonNode parse(String text) {
         try {
-            body = json.readTree(res.body());
+            return json.readTree(text);
         } catch (RuntimeException e) {
             // 代理、防火墙拦了钉钉的域名会回 200 的网页：按发送失败算，不成 500（#12）
             throw new DingTalkException(-1, "钉钉返回的不是 JSON");
         }
-        int errcode = body.path("errcode").asInt(0);
-        if (errcode != 0) {
-            throw new DingTalkException(errcode, body.path("errmsg").asString(""));
-        }
-        return body;
     }
 
     private static String enc(String v) {

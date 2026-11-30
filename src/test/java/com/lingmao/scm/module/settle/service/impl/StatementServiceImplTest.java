@@ -4,6 +4,7 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.file.FileUrlSigner;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
 import com.lingmao.scm.module.basic.service.CompanyService;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
@@ -17,12 +18,14 @@ import com.lingmao.scm.module.settle.entity.StatementItem;
 import com.lingmao.scm.module.settle.entity.StatementSourceType;
 import com.lingmao.scm.module.settle.entity.StatementStatus;
 import com.lingmao.scm.module.settle.mapper.DeductionMapper;
+import com.lingmao.scm.module.settle.mapper.OcrTaskMapper;
 import com.lingmao.scm.module.settle.mapper.StatementItemMapper;
 import com.lingmao.scm.module.settle.mapper.StatementMapper;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.FileService;
+import com.lingmao.scm.module.system.service.OcrSettingsService;
 import com.lingmao.scm.module.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
@@ -82,6 +85,14 @@ class StatementServiceImplTest {
     private FileService fileService;
     @Mock
     private SerialNoGenerator serialNoGenerator;
+    @Mock
+    private OcrSettingsService ocrSettingsService;
+    @Mock
+    private StatementRecognizer recognizer;
+    @Mock
+    private OcrTaskMapper ocrTaskMapper;
+    @Mock
+    private FileUrlSigner fileUrlSigner;
 
     private StatementServiceImpl service;
 
@@ -94,7 +105,8 @@ class StatementServiceImplTest {
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-11-28T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
         service = new StatementServiceImpl(statementMapper, itemMapper, deductionMapper, companyService, supplierService, userService,
-                dictDataService, docLogService, attachmentService, fileService, serialNoGenerator, JsonMapper.builder().build(), clock);
+                dictDataService, docLogService, attachmentService, fileService, serialNoGenerator, ocrSettingsService, recognizer, ocrTaskMapper,
+                fileUrlSigner, JsonMapper.builder().build(), clock);
         TestIdentity.login(USER, List.of(StatementServiceImpl.EDIT));
     }
 

@@ -1,6 +1,8 @@
 package com.lingmao.scm.module.system.service;
 
 import com.lingmao.scm.common.page.PageResult;
+import com.lingmao.scm.module.system.dto.DingTalkConfigReq;
+import com.lingmao.scm.module.system.dto.DingTalkConfigVO;
 import com.lingmao.scm.module.system.dto.NotifyEvent;
 import com.lingmao.scm.module.system.dto.NotifyMessageQuery;
 import com.lingmao.scm.module.system.dto.NotifyMessageRow;
@@ -35,6 +37,15 @@ public interface NotifyService {
 
     /** 发失败的那条重发（重试次数清零） */
     void retry(long id);
+
+    /** 钉钉应用现在用的参数（RFC 022 §3）：Secret 只回后 4 位 */
+    DingTalkConfigVO dingTalkConfig();
+
+    /** 管理后台保存钉钉应用的参数：先拿去钉钉取一次 token，不认的报 1000（钉钉的原话）；立刻生效 */
+    DingTalkConfigVO saveDingTalk(DingTalkConfigReq req, long userId);
+
+    /** 清掉管理后台填的，回到部署配置里的（没有就是没配） */
+    DingTalkConfigVO clearDingTalk();
 
     /** 给自己发一条测试消息，当场发、不进发件箱：配好以后试一下通不通。不通的报钉钉的原话；返回"已发到 xx 的钉钉" */
     String test(long userId);

@@ -85,8 +85,7 @@ final class TheirSheetReader {
                 }
             }
         }
-        throw new BizException("认不出对方对账单的表头：要有一行写着\"金额\"（或小计、货款），再有单号、日期、品名、数量里的一个。"
-                + "照片、PDF 现在还不能识别");
+        throw new BizException("认不出对方对账单的表头：要有一行写着\"金额\"（或小计、货款），再有单号、日期、品名、数量里的一个");
     }
 
     private static boolean isHeader(Map<Field, List<Integer>> columns) {

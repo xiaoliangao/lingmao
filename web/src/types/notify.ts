@@ -12,7 +12,7 @@ export interface NotifyEventOption {
 
 /** GET /api/admin/notify */
 export interface NotifySettings {
-  /** 部署配置里钉钉的 AppKey、AppSecret、AgentId 都有了 */
+  /** 钉钉应用的 Client ID、Client Secret 都有了（管理后台填的或部署配置里的） */
   configured: boolean
   /** 配了系统的外网地址（SCM_PUBLIC_URL）：消息里才带"打开"按钮 */
   linkConfigured: boolean
@@ -61,4 +61,34 @@ export interface NotifyMessageRow {
 export interface NotifyMessageQuery {
   /** 只看发失败的 */
   failed?: boolean
+}
+
+/** GET /api/admin/notify/dingtalk：钉钉应用现在用的参数（RFC 022 §3），Secret 只回后 4 位 */
+export interface DingTalkConfig {
+  /** ADMIN 管理后台填的 / ENV 部署配置（.env）里的 / NONE 都没有 */
+  source: 'ADMIN' | 'ENV' | 'NONE'
+  clientId: string | null
+  /** 如 ****abcd */
+  secretHint: string | null
+  /** 管理后台存的 Secret 解不开（换了服务器或 JWT_SECRET），要重填 */
+  secretUnreadable: boolean
+  /** 填了发"工作通知"，空着用机器人单聊 */
+  agentId: string | null
+  robotCode: string | null
+  mode: 'ROBOT' | 'WORK_NOTICE'
+  updateTime: string | null
+  updateByName: string | null
+  /** 部署配置里也有一套：清掉管理后台的以后用它 */
+  envConfigured: boolean
+}
+
+/** PUT /api/admin/notify/dingtalk */
+export interface DingTalkConfigForm {
+  clientId: string
+  /** 空着是不改 */
+  clientSecret: string
+  /** 空着用机器人单聊 */
+  agentId: string
+  /** 空着取 Client ID */
+  robotCode: string
 }

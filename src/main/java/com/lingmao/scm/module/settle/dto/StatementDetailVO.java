@@ -18,6 +18,8 @@ public class StatementDetailVO extends StatementRowVO {
     private List<StatementItemVO> items;
     /** 和对方对账单的比对结果；没比对过、明细变了以后是空 */
     private CompareResult compare;
+    /** 管理员配好了识别服务：对方的对账单是照片、PDF 时能识别后比对（RFC 022 §4）；没配只能传 Excel */
+    private boolean recognizable;
     private Long sentBy;
     private String sentByName;
     @JsonFormat(pattern = "yyyy-MM-dd'T'HH:mm:ssXXX", timezone = "Asia/Shanghai")

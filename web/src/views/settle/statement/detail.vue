@@ -7,15 +7,17 @@ import BlankState from '@/components/BlankState.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import RecognizeDialog from './RecognizeDialog.vue'
 import { promptReason, showSilentError, todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import type { Attachment } from '@/types/biz'
+import type { FileVO } from '@/types/system'
 import {
   COMPARE_OUTCOME, STATEMENT_LOG_ACTION, STATEMENT_SOURCE, STATEMENT_STATUS,
-  type CompareRow, type StatementAction, type StatementDetail, type StatementItem,
+  type CompareResult, type CompareRow, type StatementAction, type StatementDetail, type StatementItem,
 } from '@/types/settle'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { docRoute } from '@/utils/docRoute'
@@ -249,6 +251,18 @@ async function onFile(event: Event) {
   }
 }
 
+// ---------- 识别照片、PDF（RFC 022 §4） ----------
+const recognizeVisible = ref(false)
+const recognizeFiles = (files: FileVO[]) => statementApi.recognize(id, { version: detail.value!.version, files })
+const compareChecked = (taskId: string, rows: string[][]) =>
+  guarded(() => statementApi.compareTable(id, { version: detail.value!.version, taskId, rows }, SILENT))
+async function onCompared(r: CompareResult) {
+  const differs = r.rows.filter((x) => x.outcome !== 'MATCH').length
+  ElMessage.success(differs ? `比对完了：${differs} 处不一致，逐条写说明` : '比对完了：全部一致')
+  onlyDiff.value = differs > 0
+  await refreshAll()
+}
+
 const compareRows = computed(() => {
   const rows = detail.value?.compare?.rows ?? []
   return onlyDiff.value ? rows.filter((r) => r.outcome !== 'MATCH') : rows
@@ -325,6 +339,7 @@ const loadLogs = () => statementApiBase.logs(id)
         <el-button v-if="can('refresh')" @click="refreshItems">刷新</el-button>
         <el-button v-if="can('addDeduction')" @click="openDeduction">加扣款</el-button>
         <el-button icon="Download" @click="exportFile">导出</el-button>
+        <el-button v-if="can('compare') && detail.recognizable" icon="Camera" @click="recognizeVisible = true">识别照片、PDF</el-button>
         <el-button v-if="can('compare')" icon="Upload" :loading="comparing" @click="pickFile">上传对方对账单</el-button>
         <el-button v-if="can('send')" type="primary" @click="act('send')">发送</el-button>
         <el-button v-if="can('confirm')" type="primary" @click="act('confirm')">确认</el-button>
@@ -462,7 +477,8 @@ const loadLogs = () => statementApiBase.logs(id)
           </el-table>
         </section>
         <p v-else-if="can('compare')" class="dim small hint">
-          对方发来 Excel 的对账单，点「上传对方对账单」自动比对（按单号、送货单号对，对不上的按日期和数量、金额找）。照片、PDF 暂时要人工核对。
+          对方发来 Excel 的对账单，点「上传对方对账单」自动比对（按单号、送货单号对，对不上的按日期和数量、金额找）。
+          {{ detail.recognizable ? '照片、PDF 点「识别照片、PDF」，认成表格、核对后一样比对。' : '照片、PDF 要管理员先在 管理后台 › 识别服务 配好才能识别。' }}
         </p>
       </div>
 
@@ -538,6 +554,8 @@ const loadLogs = () => statementApiBase.logs(id)
         <el-button type="primary" :loading="dedSaving" @click="saveDeduction">加上</el-button>
       </template>
     </el-dialog>
+    <RecognizeDialog v-if="detail" v-model="recognizeVisible" :title="detail.no" :recognize="recognizeFiles" :compare="compareChecked"
+      @compared="onCompared" />
   </div>
 </template>
 
