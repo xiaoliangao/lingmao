@@ -11,4 +11,6 @@ public class LookupRow {
     private Long id;
     private String code;
     private String name;
+    /** 物料的领猫编码（只有按编码查物料时有） */
+    private String legacyCode;
 }

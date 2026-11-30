@@ -6,7 +6,9 @@ import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportError;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.module.basic.dto.ColorOption;
+import com.lingmao.scm.module.basic.dto.MaterialRef;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
+import com.lingmao.scm.module.style.dto.LookupRow;
 import com.lingmao.scm.module.style.entity.Style;
 import com.lingmao.scm.module.style.entity.StyleSku;
 import com.lingmao.scm.module.style.entity.StyleStatus;
@@ -142,6 +144,44 @@ class StyleImportTest extends StyleTestBase {
                 .anySatisfy(m -> assertThat(m).contains("没有颜色，生成不了 SKU，导成了草稿"))
                 .anySatisfy(m -> assertThat(m).contains("设计师「查无此人」对不上用户"));
         verify(styleSkuMapper, never()).insertMissing(any(), any(), any());
+    }
+
+    /**
+     * 规则：主力面料填领猫编码也认——物料导进来按分类重新编码了，甲方手上只有领猫的；
+     * 一个物料的领猫编码碰巧等于另一个物料的系统编码时，按系统编码对
+     */
+    @Test
+    void importFile_mainMaterialByLegacyCode_systemCodeWins() throws IOException {
+        LookupRow imported = new LookupRow();
+        imported.setId(31L);
+        imported.setCode("26ML01-001");
+        imported.setName("测试斜纹棉");
+        imported.setLegacyCode("ML0001");
+        LookupRow clash = new LookupRow();
+        clash.setId(32L);
+        clash.setCode("ML0002");
+        clash.setName("测试府绸");
+        LookupRow clashLegacy = new LookupRow();
+        clashLegacy.setId(33L);
+        clashLegacy.setCode("26ML01-002");
+        clashLegacy.setName("测试牛津布");
+        clashLegacy.setLegacyCode("ML0002");
+        lenient().when(styleMapper.selectMaterialsByCodes(any())).thenReturn(List.of(clashLegacy, imported, clash));
+        lenient().when(materialService.materialRefs(any())).thenReturn(List.of(enabledMaterial(31L), enabledMaterial(32L),
+                enabledMaterial(33L)));
+        String[] headers = {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "主力面料"};
+
+        styleExcel.importFile(xlsx(new Object[][]{headers,
+                {"27CF021", "测试风衣", "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "测试字母码", "ML0001"},
+                {"27CF022", "测试衬衫", "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "测试字母码", "ML0002"}}));
+
+        ArgumentCaptor<Style> style = ArgumentCaptor.captor();
+        verify(styleMapper, org.mockito.Mockito.times(2)).insert(style.capture());
+        assertThat(style.getAllValues()).extracting(Style::getMainMaterialId).containsExactly(31L, 32L);
+    }
+
+    private static MaterialRef enabledMaterial(long id) {
+        return new MaterialRef(id, null, null, null, null, null, null, null, null, null, null, null, 1);
     }
 
     private static MockMultipartFile xlsx(Object[][] rows) throws IOException {

@@ -413,8 +413,11 @@ public class StyleExcel {
         l.colorsByName = colors.stream().collect(Collectors.toMap(ColorOption::name, Function.identity(), (a, b) -> a));
         l.colorEntities = colorService.byIds(colors.stream().map(ColorOption::id).toList());
         List<String> materialCodes = lines.stream().map(x -> x.data().getMainMaterial()).filter(Objects::nonNull).distinct().toList();
-        l.materialsByCode = chunkedText(materialCodes, styleMapper::selectMaterialsByCodes).stream()
-                .collect(Collectors.toMap(LookupRow::getCode, Function.identity(), (a, b) -> a));
+        // 系统编码优先：领猫编码碰巧等于另一个物料的系统编码时按系统编码对（和 MaterialServiceImpl.skuIdsByCodes 一样）
+        List<LookupRow> materials = chunkedText(materialCodes, styleMapper::selectMaterialsByCodes);
+        l.materialsByCode = new HashMap<>();
+        materials.forEach(m -> l.materialsByCode.put(m.getCode(), m));
+        materials.stream().filter(m -> m.getLegacyCode() != null).forEach(m -> l.materialsByCode.putIfAbsent(m.getLegacyCode(), m));
         l.materialStatus = materialService.materialRefs(l.materialsByCode.values().stream().map(LookupRow::getId).toList())
                 .stream().collect(Collectors.toMap(MaterialRef::id, m -> Objects.requireNonNullElse(m.status(), 0)));
         List<String> factoryKeys = lines.stream().map(x -> x.data().getDefaultFactory()).filter(Objects::nonNull).distinct().toList();
@@ -622,7 +625,7 @@ public class StyleExcel {
                 ExcelColumn.text("颜色", StyleRow::getColors, StyleRow::setColors).maxLength(500)
                         .example("KQ,黑色").note("颜色编码或名称，多个用逗号隔开；有颜色的导完按 颜色 × 尺码组 生成 SKU"),
                 ExcelColumn.text("主力面料", StyleRow::getMainMaterial, StyleRow::setMainMaterial).code().maxLength(32)
-                        .note("物料编码，物料要先导入"),
+                        .note("物料编码，领猫的编码也认；物料要先导入"),
                 ExcelColumn.text("默认加工厂", StyleRow::getDefaultFactory, StyleRow::setDefaultFactory).maxLength(100)
                         .note("供应商编码或简称，供应商要先导入"),
                 ExcelColumn.decimal("吊牌价", 2, StyleRow::getTagPrice, StyleRow::setTagPrice).nonNegative().note("元"),

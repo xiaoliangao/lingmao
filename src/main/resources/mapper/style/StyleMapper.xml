@@ -110,10 +110,12 @@
         ORDER BY s.code
     </select>
 
-    <!-- 导入导出按编码对主力面料、默认加工厂：只读、只取编码和名称（架构 §3.2 规则 4） -->
+    <!-- 导入导出按编码对主力面料、默认加工厂：只读、只取编码和名称（架构 §3.2 规则 4）。
+         主力面料系统编码、领猫编码都认：物料导进来按分类重新编码，甲方手上只有领猫的（数据库设计 §5.9 legacy_code） -->
     <select id="selectMaterialsByCodes" resultType="com.lingmao.scm.module.style.dto.LookupRow">
-        SELECT id, code, name FROM bas_material
+        SELECT id, code, name, legacy_code FROM bas_material
         WHERE code IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+           OR legacy_code IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
     </select>
 
     <select id="selectMaterialsByIds" resultType="com.lingmao.scm.module.style.dto.LookupRow">
