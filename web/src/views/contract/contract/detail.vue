@@ -168,7 +168,7 @@ const futureDate = (date: Date) => date.getTime() > Date.now()
         </section>
       </div>
 
-      <div class="panels">
+      <aside class="doc-aside">
         <section class="panel">
           <div class="panel-head">合同信息</div>
           <div class="panel-body">
@@ -212,7 +212,7 @@ const futureDate = (date: Date) => date.getTime() > Date.now()
               :statuses="{ WAIT_SIGN: '待签回', SIGNED: '已签回', VOIDED: '已作废' }" />
           </div>
         </section>
-      </div>
+      </aside>
     </div>
 
     <ExcelPreviewDialog v-if="detail" v-model="previewing" :title="`${detail.no} ${detail.templateName}`" :load="loadExcel" :download-url="detail.fileUrl" />
@@ -235,6 +235,23 @@ const futureDate = (date: Date) => date.getTime() > Date.now()
 </template>
 
 <style scoped>
+.detail {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 300px;
+  gap: 20px;
+  align-items: start;
+}
+
+@media (max-width: 1200px) {
+  .detail {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.body {
+  min-width: 0;
+}
+
 .banner {
   margin-bottom: 12px;
 }
