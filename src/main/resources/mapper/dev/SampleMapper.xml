@@ -1,0 +1,61 @@
+<?xml version="1.0" encoding="UTF-8" ?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "http://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<mapper namespace="com.lingmao.scm.module.dev.mapper.SampleMapper">
+
+    <sql id="rowColumns">
+        s.id, s.code, s.name, s.brand, s.category_id, cat.name AS category_name, s.year, s.season, s.wave,
+        s.designer_id, d.nickname AS designer_name, s.pattern_maker_id, pm.nickname AS pattern_maker_name, s.source,
+        s.size_group_id, g.name AS size_group_name, s.sample_factory_id, COALESCE(f.short_name, f.name) AS sample_factory_name,
+        s.fabric_desc, s.sample_date, s.status, s.eliminate_reason, s.remark, s.version, s.create_by, cu.nickname AS create_by_name, s.create_time,
+        (SELECT count(*) FROM dev_sample_style ss WHERE ss.sample_id = s.id) AS style_count
+    </sql>
+
+    <sql id="rowJoins">
+        FROM dev_sample s
+        JOIN bas_category cat ON cat.id = s.category_id
+        LEFT JOIN sys_user d ON d.id = s.designer_id
+        LEFT JOIN sys_user pm ON pm.id = s.pattern_maker_id
+        LEFT JOIN sys_user cu ON cu.id = s.create_by
+        LEFT JOIN bas_size_group g ON g.id = s.size_group_id
+        LEFT JOIN sup_supplier f ON f.id = s.sample_factory_id
+    </sql>
+
+    <select id="selectRowPage" resultType="com.lingmao.scm.module.dev.dto.SampleRowVO">
+        <bind name="kw" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword)"/>
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE true
+        <if test="scope.self">AND (s.create_by = #{scope.userId} OR s.designer_id = #{scope.userId})</if>
+        <if test="q.status != null and q.status.size() > 0">
+            AND s.status IN <foreach collection="q.status" item="st" open="(" separator="," close=")">#{st}</foreach>
+        </if>
+        <if test="q.categoryId != null">
+            AND s.category_id IN (WITH RECURSIVE sub AS (SELECT id FROM bas_category WHERE id = #{q.categoryId}
+                UNION ALL SELECT c.id FROM bas_category c JOIN sub ON c.parent_id = sub.id) SELECT id FROM sub)
+        </if>
+        <if test="q.year != null">AND s.year = #{q.year}</if>
+        <if test="q.season != null and q.season != ''">AND s.season = #{q.season}</if>
+        <if test="q.designerId != null">AND s.designer_id = #{q.designerId}</if>
+        <if test="kw != null">
+            AND (s.code ILIKE #{kw} OR s.name LIKE #{kw} OR s.fabric_desc LIKE #{kw}
+                 OR EXISTS (SELECT 1 FROM dev_sample_style ss JOIN sty_style st ON st.id = ss.style_id
+                            WHERE ss.sample_id = s.id AND st.code ILIKE #{kw}))
+        </if>
+        ORDER BY s.id DESC
+    </select>
+
+    <select id="selectRow" resultType="com.lingmao.scm.module.dev.dto.SampleRowVO">
+        SELECT <include refid="rowColumns"/>
+        <include refid="rowJoins"/>
+        WHERE s.id = #{id}
+    </select>
+
+    <select id="selectStyles" resultType="com.lingmao.scm.module.dev.dto.SampleStyleVO">
+        SELECT st.id AS style_id, st.code, st.name, st.status, ss.create_time, u.nickname AS create_by_name
+        FROM dev_sample_style ss
+        JOIN sty_style st ON st.id = ss.style_id
+        LEFT JOIN sys_user u ON u.id = ss.create_by
+        WHERE ss.sample_id = #{sampleId}
+        ORDER BY ss.id
+    </select>
+</mapper>

@@ -397,7 +397,10 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(STYLE_STATUS).map(([k, v]
             <dl class="props info">
               <template v-for="p in infoRows" :key="p.label">
                 <dt>{{ p.label }}</dt>
-                <dd>{{ p.value }}</dd>
+                <dd v-if="p.label === '样衣编号' && s?.sampleNo && user.hasPerm('dev:sample:list')">
+                  <router-link class="link code" :to="{ path: '/samples', query: { keyword: s.sampleNo } }">{{ p.value }}</router-link>
+                </dd>
+                <dd v-else>{{ p.value }}</dd>
               </template>
               <template v-if="canSeePack && canSeeCost">
                 <dt>资料包核价</dt>

@@ -237,6 +237,13 @@ public class StyleServiceImpl implements StyleService {
 
     @Override
     @Transactional
+    public void linkSample(long id, String sampleNo) {
+        styleMapper.update(null, new LambdaUpdateWrapper<Style>()
+                .set(Style::getSampleNo, sampleNo).eq(Style::getId, id));
+    }
+
+    @Override
+    @Transactional
     public void update(long id, StyleSaveReq req) {
         lock(id);
         Style s = getEntity(id);

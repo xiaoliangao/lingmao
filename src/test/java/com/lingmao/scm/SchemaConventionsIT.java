@@ -409,6 +409,13 @@ class SchemaConventionsIT {
         for (String code : List.of("prod_manager", "manager")) {
             ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("contract:template:edit")));
         }
+        // V72：样衣（RFC 021 §6），开发、开发主管管、转款；业务主管、生产经理、管理层看
+        for (String code : List.of("dev", "dev_lead", "sales_lead", "prod_manager", "manager")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("dev:sample:list")));
+        }
+        for (String code : List.of("dev", "dev_lead")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("dev:sample:edit", "dev:sample:convert")));
+        }
     }
 
     /** 各角色的侧边栏：目录 → 下面看得到的页面（按 sort）。"价格档案""资料包"是 visible = false 的，不出现（"工艺标准" V39 去掉了） */
@@ -426,18 +433,18 @@ class SchemaConventionsIT {
         return java.util.stream.Stream.concat(make.stream(), java.util.stream.Stream.of("质检")).toList();
     }
     private static final Map<String, Map<String, List<String>>> ROLE_SIDEBARS = Map.ofEntries(
-            Map.entry("dev", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
-            Map.entry("dev_lead", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
+            Map.entry("dev", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
+            Map.entry("dev_lead", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
             Map.entry("sales", Map.of("开发", List.of("款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
-            Map.entry("sales_lead", Map.of("开发", List.of("款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "在做件数", "手机待办"))),
+            Map.entry("sales_lead", Map.of("开发", List.of("样衣", "款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "在做件数", "手机待办"))),
             Map.entry("merchandiser", Map.of("开发", List.of("款式"), "订单", ORDERS,
                     "物料", List.of("算料", "采购", "物料入库单", "物料出库单", "库存"),
                     "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "手机待办"), "对账结算", List.of("扣款登记"))),
             Map.entry("buyer", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "呆滞料", "手机待办"))),
             Map.entry("warehouse", Map.of("开发", List.of("款式"), "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER, "报表", List.of("预警中心", "呆滞料", "手机待办"))),
             Map.entry("finance", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
-            Map.entry("manager", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_CAPACITY), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
-            Map.entry("prod_manager", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
+            Map.entry("manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_CAPACITY), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+            Map.entry("prod_manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
                     "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("order_clerk", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
                     "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
@@ -474,7 +481,7 @@ class SchemaConventionsIT {
                     userId, role.getKey());
 
             Set<String> perms = permissionService.loadPermissions(userId);
-            assertThat(perms.stream().filter(p -> p.matches("(basic|supplier|style|price|techpack|order|purchase|inventory|production|fg|biz|report|settle|quality|contract):.*"))
+            assertThat(perms.stream().filter(p -> p.matches("(basic|supplier|style|price|techpack|order|purchase|inventory|production|fg|biz|report|settle|quality|contract|dev):.*"))
                     .collect(Collectors.toSet()))
                     .as(role.getKey() + " 的权限码").isEqualTo(role.getValue());
             assertThat(perms.contains(RoleDataScope.ALL_AUTHORITY))

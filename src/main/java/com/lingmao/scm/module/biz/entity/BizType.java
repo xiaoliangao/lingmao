@@ -25,6 +25,7 @@ public enum BizType {
     MATERIAL("物料", null),
     MATERIAL_SKU("物料 SKU", null),
     STYLE("款式", null),
+    SAMPLE("样衣", null),
     TECH_PACK("资料包", null),
     ORDER("需求订单", "DD"),
     ORDER_CHANGE("订单变更单", "BG"),

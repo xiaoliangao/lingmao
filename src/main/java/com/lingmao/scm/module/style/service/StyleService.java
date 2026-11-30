@@ -48,6 +48,9 @@ public interface StyleService {
     /** 新建，状态是草稿。带了颜色的同时生成 SKU。返回实际的款号 */
     StyleCreateResult create(StyleCreateReq req);
 
+    /** 样衣转成的款式记下样衣编号（RFC 021 §4，研发打样在同一个事务里调）；款式详情的「样衣编号」显示它 */
+    void linkSample(long id, String sampleNo);
+
     /** 只改款式自己的列，不收款号、状态。已经有 SKU 的换尺码组 → 1000 */
     void update(long id, StyleSaveReq req);
 

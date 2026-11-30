@@ -6,6 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { categoryApi, sizeGroupApi } from '@/api/basic'
 import { styleApi, type StyleCreateForm } from '@/api/style'
+import { sampleApi } from '@/api/sample'
 import type { MaterialPickRow, SizeGroup, TreeNode } from '@/types/basic'
 import type { StyleDetail, StylePickRow } from '@/types/style'
 import PageHeader from '@/components/PageHeader.vue'
@@ -42,6 +43,9 @@ const id = route.params.id ? routeId(route.params.id) : null
 const editing = id !== null
 /** 复制成新款（RFC 012 §5.4）：从这个款带资料、颜色、图片过来，尺码组能换、款号重新发；保存时连生效的资料包一起复制 */
 const copyFrom = !editing && typeof route.query.copyFrom === 'string' && /^[1-9]\d*$/.test(route.query.copyFrom) ? route.query.copyFrom : null
+/** 样衣转成款式（RFC 021 §4）：样衣的信息预填好，保存走样衣的转款接口（款式记下样衣编号，样衣变已转款） */
+const fromSample = !editing && !copyFrom && typeof route.query.fromSample === 'string' && /^[1-9]\d*$/.test(route.query.fromSample)
+  ? route.query.fromSample : null
 
 const classes = useDict('style_class')
 const sources = useDict('style_source')
@@ -93,6 +97,8 @@ const names = reactive({
   categoryName: null as string | null,
   /** 复制成新款时老款的款号 */
   copyCode: null as string | null,
+  /** 样衣转款时的样衣编号 */
+  sampleCode: null as string | null,
 })
 const skuCount = ref(0)
 const loaded = ref(!editing)
@@ -142,6 +148,22 @@ async function load() {
     })
     names.copyCode = d.code
     tabs.rename(path, `复制 ${d.code}`)
+    guard.markSaved()
+    return
+  }
+  if (fromSample) {
+    const [d] = await Promise.all([sampleApi.styleDraft(fromSample), loadOptions()])
+    Object.assign(form, {
+      name: d.name, brand: d.brand, categoryId: d.categoryId, year: d.year, season: d.season, wave: d.wave, designerId: d.designerId,
+      patternMakerId: d.patternMakerId, source: d.source, sizeGroupId: d.sizeGroupId ?? sizeGroups.value[0]?.id ?? null,
+      defaultFactoryId: d.defaultFactoryId, remark: d.remark, colorIds: d.colorIds,
+      images: d.images.map(({ url, thumbUrl, name, size }) => ({ url, thumbUrl, name, size })),
+    })
+    Object.assign(names, { designer: d.designerName, patternMaker: d.patternMakerName, factory: d.defaultFactoryName,
+      categoryName: d.categoryName, sampleCode: d.sampleCode })
+    const firstClass = classes.enabled.value[0]?.value
+    if (firstClass && !form.styleClass) form.styleClass = firstClass
+    tabs.rename(path, `转款 ${d.sampleCode}`)
     guard.markSaved()
     return
   }
@@ -308,9 +330,11 @@ async function save() {
       ElMessage.success(`${names.code} 已保存`)
       await leave(`/styles/${id}`)
     } else {
-      const result = copyFrom ? await styleApi.copy(copyFrom, body()) : await styleApi.create(body())
+      const result = fromSample ? await sampleApi.convert(fromSample, body())
+        : copyFrom ? await styleApi.copy(copyFrom, body()) : await styleApi.create(body())
       guard.markSaved()
-      const made = copyFrom ? `从 ${names.copyCode} 复制出 ${result.code}，生效的资料包带成了草稿` : `${result.code} 已建好`
+      const made = fromSample ? `样衣 ${names.sampleCode} 转成了 ${result.code}`
+        : copyFrom ? `从 ${names.copyCode} 复制出 ${result.code}，生效的资料包带成了草稿` : `${result.code} 已建好`
       ElMessage.success(result.skuCount ? `${made}，生成了 ${result.skuCount} 个 SKU` : made)
       await leave(`/styles/${result.id}`)
     }
@@ -327,13 +351,14 @@ async function leave(to: string) {
   tabs.close(path, to)
 }
 
-const backTo = editing ? `/styles/${id}` : copyFrom ? `/styles/${copyFrom}` : '/styles'
-const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom ? `复制成新款（从 ${names.copyCode ?? ''}）` : '新建款式'))
+const backTo = editing ? `/styles/${id}` : copyFrom ? `/styles/${copyFrom}` : fromSample ? `/samples/${fromSample}` : '/styles'
+const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom ? `复制成新款（从 ${names.copyCode ?? ''}）`
+  : fromSample ? `转成款式（样衣 ${names.sampleCode ?? ''}）` : '新建款式'))
 </script>
 
 <template>
   <div>
-    <PageHeader :title="title" :back="{ label: editing ? names.code || '款式' : '款式', to: backTo }">
+    <PageHeader :title="title" :back="{ label: editing ? names.code || '款式' : fromSample ? '样衣' : '款式', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ editing ? '保存' : '建款式' }}</el-button>
