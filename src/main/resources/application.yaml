@@ -83,6 +83,9 @@ scm:
   # 系统给用户打开的地址（如 https://scm.example.com），钉钉消息里的"打开"按钮用它拼链接；空着消息不带按钮
   public-url: ${SCM_PUBLIC_URL:}
   # 钉钉推送（RFC 019 §4）：企业内部应用的 AppKey、AppSecret、AgentId，三个都有才发；开发环境不配，什么都不发
+  # 助手服务来取模型参数时带的 Key（RFC 022 §7）：部署包的 .env 里 ASSISTANT_INTERNAL_KEY，安装、升级脚本生成；空着这个接口当不存在
+  assistant:
+    internal-key: ${ASSISTANT_INTERNAL_KEY:}
   dingtalk:
     app-key: ${SCM_DINGTALK_APP_KEY:}
     app-secret: ${SCM_DINGTALK_APP_SECRET:}

@@ -10,7 +10,7 @@
 # .env 是这些配置的唯一来源。docker compose 会优先用 shell 里的同名环境变量，先清掉，免得被 root 的环境悄悄覆盖
 unset SCM_VERSION SCM_HTTP_PORT SCM_HTTPS_PORT SCM_WEB_MODE POSTGRES_PASSWORD REDIS_PASSWORD JWT_SECRET \
       FILE_SIGN_KEY INIT_ADMIN_PASSWORD BACKUP_TIME BACKUP_KEEP_DAYS COMPOSE_FILE COMPOSE_PROJECT_NAME COMPOSE_PROFILES \
-      ASSISTANT_DB_PASSWORD ASSISTANT_LLM_BASE_URL ASSISTANT_LLM_API_KEY ASSISTANT_LLM_MODEL ASSISTANT_LLM_MODE \
+      ASSISTANT_DB_PASSWORD ASSISTANT_INTERNAL_KEY ASSISTANT_LLM_BASE_URL ASSISTANT_LLM_API_KEY ASSISTANT_LLM_MODEL ASSISTANT_LLM_MODE \
       ASSISTANT_LLM_STREAM_USAGE ASSISTANT_USER_DAILY_REQUESTS ASSISTANT_DAILY_TOKENS ASSISTANT_RETENTION_DAYS
 
 # 脚本在服务器上写的时间（backup.log、屏幕上显示的备份文件时间）按北京时间，和 backup 容器里写的一致。
@@ -143,6 +143,7 @@ initial_value() {
     POSTGRES_PASSWORD | REDIS_PASSWORD | ASSISTANT_DB_PASSWORD) random_hex 16 ;;
     JWT_SECRET) random_base64 48 ;;                  # 应用要求 Base64、解码后至少 32 字节
     FILE_SIGN_KEY) random_hex 32 ;;                  # 只有字母和数字：原样写进 Nginx 配置，不用转义
+    ASSISTANT_INTERNAL_KEY) random_hex 32 ;;         # 助手去 app 取模型参数时带的（RFC 022 §7）；升级时 merge_env 也按这里补
     INIT_ADMIN_PASSWORD) random_password 16 ;;
     *) printf '%s' "$2" ;;
   esac
@@ -249,7 +250,7 @@ check_env() {
   profiles=$(env_get "$TARGET"/.env COMPOSE_PROFILES)
   case $profiles in
     '' | assistant) ;;
-    *) die "COMPOSE_PROFILES 只能空着（不起助手）或者写 assistant，.env 里现在是 \"${profiles}\"。见部署手册第 10 节" ;;
+    *) die "COMPOSE_PROFILES 只能空着或者写 assistant（助手现在装好就起，两种都一样），.env 里现在是 \"${profiles}\"。见部署手册第 10 节" ;;
   esac
   # 没有这一项的不管：升级前检查时旧的 .env 还没有，升级脚本随后补上。有这一项、值却空着的要报：
   # 升级脚本不会替它补（merge_env 只补没有的项），放过去就到建库账号那一步才停，那时文件已经换成新版本的了
@@ -281,11 +282,6 @@ assistant_password_problem() {
   elif ! [[ $pw =~ $re ]]; then
     printf '%s' "ASSISTANT_DB_PASSWORD 只能用字母、数字、- 和 _，至少 16 位"
   fi
-}
-
-# 助手开着没有（.env 里 COMPOSE_PROFILES=assistant）
-assistant_enabled() {
-  [ "$(env_get "$TARGET"/.env COMPOSE_PROFILES)" = assistant ]
 }
 
 # 智能助手的库账号和 schema（RFC 017 §3.4）：账号 scm_assistant 只拥有 assistant 这个 schema，app 的表没给它授权。
@@ -359,12 +355,9 @@ assistant_psql() {
   fi
 }
 
-# 开着助手时从 Nginx 走一遍 /assistant/health。只警告：应用已经好了，助手的问题单独查（最多等 60 秒，它要先执行自己的迁移）
+# 从 Nginx 走一遍 /assistant/health（助手装好就起，RFC 022 §7）。只警告：应用已经好了，助手的问题单独查（最多等 60 秒，它要先执行自己的迁移）
 check_assistant() {
   local waited=0 url=http://127.0.0.1/assistant/health got=''
-  if ! assistant_enabled; then
-    return 0
-  fi
   if [ "$(env_get "$TARGET"/.env SCM_WEB_MODE)" = https ]; then
     url=https://127.0.0.1/assistant/health
   fi
@@ -373,7 +366,7 @@ check_assistant() {
     case $got in
       *'"status":"UP"'*)
         case $got in
-          *'"model":"none"'*) warn "智能助手起来了，但还没配模型（.env 里的 ASSISTANT_LLM_*），问话会回\"还没有配置模型\"" ;;
+          *'"model":"none"'*) info "  智能助手起来了，还没配模型：管理员在 管理后台 › 系统管理 › AI 功能 里填（填好前问话回\"还没有配置模型\"）" ;;
           *) info "  智能助手也正常" ;;
         esac
         return 0 ;;
@@ -381,7 +374,7 @@ check_assistant() {
     sleep 5
     waited=$((waited + 5))
   done
-  warn "开着智能助手，但它 1 分钟内没起来。看一下：docker compose logs --tail 50 assistant"
+  warn "智能助手 1 分钟内没起来（应用不受影响）。看一下：docker compose logs --tail 50 assistant"
 }
 
 # 这台机器上已经有一套装在别的目录、compose 项目名一样（默认都是 scm）时停下来：接着 up 的话，

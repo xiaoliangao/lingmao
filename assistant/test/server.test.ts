@@ -74,7 +74,13 @@ async function until(cond: () => boolean, ms = 2000) {
 
 async function start(llm: LlmProvider | null) {
   const store = new MemoryStore()
-  const s: AssistantServer = buildServer({ chat: { llm, app, store: store.asStore(), tools: TOOLS, limits: LIMITS, systemName: '服装 SCM' }, app, store: store.asStore(), llmConfig: llm ? LLM_CONFIG : null, retentionDays: 7 })
+  const s: AssistantServer = buildServer({
+    chat: { app, store: store.asStore(), tools: TOOLS, limits: LIMITS, systemName: '服装 SCM' },
+    llm: async () => (llm ? { config: LLM_CONFIG, provider: llm } : null),
+    app,
+    store: store.asStore(),
+    retentionDays: 7,
+  })
   await new Promise<void>((resolve) => s.server.listen(0, '127.0.0.1', resolve))
   const base = `http://127.0.0.1:${(s.server.address() as AddressInfo).port}`
   const chat = (token: string | null, payload: unknown, init: RequestInit = {}) =>

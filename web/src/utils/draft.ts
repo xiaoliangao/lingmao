@@ -2,7 +2,7 @@ import { readStorage, writeStorage } from './safeStorage.ts'
 export const DRAFT_TTL = 24 * 60 * 60 * 1000
 export const DRAFT_LIMIT = 512 * 1024
 export interface Draft { at: number; baseline: string; data: unknown }
-// 带密钥的表单不存草稿（管理后台填的钉钉 clientSecret、识别服务 apiKey）
+// 带密钥的表单不存草稿（管理后台填的钉钉 clientSecret、AI 功能模型服务的 apiKey）
 const secretKey = /password|token|secret|apiKey|bank|accountNo|accountNumber/i
 export function containsSecrets(value: unknown): boolean {
   if (!value || typeof value !== 'object') return false

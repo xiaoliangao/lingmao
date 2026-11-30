@@ -1,6 +1,7 @@
 /**
  * 配置全从环境变量读（部署包的 .env），见 deploy/package/部署手册.md 的智能助手一节。
- * 模型没配（地址或模型名空着）时 llm 是 null：服务照样起，问话回"还没有配置模型"。
+ * 模型优先用管理后台 › AI 功能 里填的（llmSource.ts 去 app 取，RFC 022 §7）；这里的 llm 是 .env 里的 ASSISTANT_LLM_*，
+ * 管理后台没填时用。都没配时服务照样起，问话回"还没有配置模型"。
  * 读配置是纯函数，测试里直接传一个对象进来
  */
 
@@ -50,7 +51,13 @@ export interface Config {
   systemName: string
   /** 对话留几天：超过这么多天没再问的整个删掉（启动时和之后每小时查一次） */
   retentionDays: number
+  /** .env 里的模型（ASSISTANT_LLM_*）；没配是 null */
   llm: LlmConfig | null
+  /** 去 app 取管理后台配的模型时带的 Key（ASSISTANT_INTERNAL_KEY）；空着只用 .env 里的 */
+  internalKey: string
+  /** 有的接口不认 stream_options（ASSISTANT_LLM_STREAM_USAGE=false），管理后台配的模型也照这个 */
+  llmStreamUsage: boolean
+  llmTimeoutMs: number
   limits: Limits
 }
 
@@ -72,6 +79,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
   if (Boolean(baseUrl) !== Boolean(model)) {
     throw new Error('ASSISTANT_LLM_BASE_URL 和 ASSISTANT_LLM_MODEL 要一起填（都不填就是不用模型）')
   }
+  const streamUsage = env.ASSISTANT_LLM_STREAM_USAGE !== 'false'
+  const timeoutMs = int(env, 'ASSISTANT_LLM_TIMEOUT_SECONDS', 90) * 1000
   let llm: LlmConfig | null = null
   if (baseUrl && model) {
     let url: URL
@@ -87,8 +96,8 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
       apiKey: env.ASSISTANT_LLM_API_KEY ?? '',
       model,
       mode,
-      streamUsage: env.ASSISTANT_LLM_STREAM_USAGE !== 'false',
-      timeoutMs: int(env, 'ASSISTANT_LLM_TIMEOUT_SECONDS', 90) * 1000,
+      streamUsage,
+      timeoutMs,
     }
   }
   const databaseUrl = env.ASSISTANT_DATABASE_URL ?? ''
@@ -104,6 +113,9 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     // 问数、问进度用不着长留，默认 7 天（用户 11-22 定）；最多留一年
     retentionDays: Math.min(int(env, 'ASSISTANT_RETENTION_DAYS', 7), 365),
     llm,
+    internalKey: (env.ASSISTANT_INTERNAL_KEY ?? '').trim(),
+    llmStreamUsage: streamUsage,
+    llmTimeoutMs: timeoutMs,
     limits: {
       userDailyRequests: int(env, 'ASSISTANT_USER_DAILY_REQUESTS', 200),
       // 实测一轮的固定开销约 8 千 token（36 个工具的说明 + 系统提示），一句话一般两轮，约 2 万；500 万够全公司一天问 250 句左右

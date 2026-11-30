@@ -3,7 +3,7 @@ import { dirname, join } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { AppClient } from './appClient.ts'
 import { loadConfig } from './config.ts'
-import { OpenAiCompatible } from './llm.ts'
+import { LlmSource } from './llmSource.ts'
 import { buildServer } from './server.ts'
 import { Store } from './store.ts'
 import { buildTools, parseWhitelist, type OpenApiDoc } from './tools.ts'
@@ -32,13 +32,21 @@ async function main(): Promise<void> {
   const doc = JSON.parse(await readFile(config.openapiPath, 'utf8')) as OpenApiDoc
   const tools = buildTools(doc, parseWhitelist(await readFile(config.toolsPath, 'utf8')))
   const app = new AppClient(config.appBaseUrl)
-  const llm = config.llm ? new OpenAiCompatible(config.llm) : null
+  // 模型优先用管理后台 › AI 功能 里填的（去 app 取，几秒跟上），没填用 .env 的（RFC 022 §7）
+  const llm = new LlmSource({
+    appBaseUrl: config.appBaseUrl,
+    internalKey: config.internalKey,
+    envConfig: config.llm,
+    streamUsage: config.llmStreamUsage,
+    timeoutMs: config.llmTimeoutMs,
+    log,
+  })
 
   const { server, shutdown } = buildServer({
-    chat: { llm, app, store, tools, limits: config.limits, systemName: config.systemName },
+    chat: { app, store, tools, limits: config.limits, systemName: config.systemName },
+    llm: () => llm.resolve(),
     app,
     store,
-    llmConfig: config.llm,
     retentionDays: config.retentionDays,
   })
   // requestTimeout 只管"收完请求"（请求头 + 请求体）的时间，不管往外推回答：一句答多久都不受它限制；
@@ -51,7 +59,9 @@ async function main(): Promise<void> {
       host: config.host,
       port: config.port,
       tools: tools.length,
-      model: config.llm ? { mode: config.llm.mode, host: new URL(config.llm.baseUrl).hostname, model: config.llm.model } : null,
+      // 管理后台配的模型问的时候才去取；这里只记 .env 里有没有、能不能去 app 取
+      envModel: config.llm ? { mode: config.llm.mode, host: new URL(config.llm.baseUrl).hostname, model: config.llm.model } : null,
+      modelFromApp: config.internalKey !== '',
       retentionDays: config.retentionDays,
     })
   })

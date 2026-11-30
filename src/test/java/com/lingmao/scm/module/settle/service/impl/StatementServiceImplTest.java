@@ -25,7 +25,8 @@ import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.FileService;
-import com.lingmao.scm.module.system.service.OcrSettingsService;
+import com.lingmao.scm.module.system.service.AiModelService;
+import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
@@ -86,7 +87,9 @@ class StatementServiceImplTest {
     @Mock
     private SerialNoGenerator serialNoGenerator;
     @Mock
-    private OcrSettingsService ocrSettingsService;
+    private AiModelService aiModelService;
+    @Mock
+    private AiSwitchService aiSwitchService;
     @Mock
     private StatementRecognizer recognizer;
     @Mock
@@ -105,8 +108,8 @@ class StatementServiceImplTest {
     void setUp() {
         Clock clock = Clock.fixed(Instant.parse("2026-11-28T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
         service = new StatementServiceImpl(statementMapper, itemMapper, deductionMapper, companyService, supplierService, userService,
-                dictDataService, docLogService, attachmentService, fileService, serialNoGenerator, ocrSettingsService, recognizer, ocrTaskMapper,
-                fileUrlSigner, JsonMapper.builder().build(), clock);
+                dictDataService, docLogService, attachmentService, fileService, serialNoGenerator, aiModelService, aiSwitchService, recognizer,
+                ocrTaskMapper, fileUrlSigner, JsonMapper.builder().build(), clock);
         TestIdentity.login(USER, List.of(StatementServiceImpl.EDIT));
     }
 

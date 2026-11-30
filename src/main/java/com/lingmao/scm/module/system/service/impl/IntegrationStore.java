@@ -21,7 +21,8 @@ import java.util.Optional;
 class IntegrationStore {
 
     static final String DINGTALK = "DINGTALK";
-    static final String OCR = "OCR";
+    /** AI 功能用的模型服务：助手和对账单识别共用（V75 前叫 OCR） */
+    static final String AI = "AI";
 
     private final JdbcTemplate jdbc;
     private final SecretBox box;

@@ -152,7 +152,7 @@ public class StatementController {
     }
 
     @Operation(summary = "识别对方的照片、PDF 对账单（草稿、已发送）：文件先传 /api/files，认出一张表给人核对，不改对账单；"
-            + "识别服务没配、识别失败报 1000。要等几十秒")
+            + "AI 功能关着、识别的模型没配、识别失败报 1000。要等几十秒")
     @PostMapping("/{id:\\d+}/recognize")
     @PreAuthorize("hasAuthority('settle:statement:edit')")
     @OperLog(module = "供应商对账", action = "识别对方对账单")

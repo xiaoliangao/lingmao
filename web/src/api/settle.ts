@@ -40,7 +40,7 @@ export const statementApi = {
     upload<CompareResult>(`${base}/${id}/compare`, file, { fields: { version: String(version) }, silent: options?.silent }),
   /**
    * 识别对方的照片、PDF（RFC 022 §4）：文件先传好，认出一张表给人核对，不改对账单。一页十几秒，最多 20 页；
-   * 识别服务没配、识别失败报 1000
+   * AI 功能关着、识别的模型没配、识别失败报 1000
    */
   recognize: (id: string, body: { version: number; files: FileVO[] }, options?: RequestOptions) =>
     http.post<OcrTask>(`${base}/${id}/recognize`, {

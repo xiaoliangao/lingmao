@@ -61,10 +61,7 @@ if ! bash "$TARGET"/scripts/backup.sh pre-restore; then
   answer=''
   read -r answer || true
   if [ "$answer" != 继续 ]; then
-    docker compose up -d app backup
-    if assistant_enabled; then
-      docker compose up -d assistant
-    fi
+    docker compose up -d app backup assistant
     die "取消了，库没动，应用已经重新启动"
   fi
 fi
@@ -93,10 +90,7 @@ if ! ensure_assistant_db; then
 fi
 # Redis 里的登录状态、字典缓存还是恢复前的，清掉。Redis 不落盘，重启一下就清空了
 docker compose restart redis
-docker compose up -d app backup
-if assistant_enabled; then
-  docker compose up -d assistant
-fi
+docker compose up -d app backup assistant
 version=$(env_get .env SCM_VERSION)
 if ! wait_for_version "$version" 180; then
   docker compose logs --tail 100 app

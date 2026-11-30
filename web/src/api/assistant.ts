@@ -58,8 +58,8 @@ async function getJson<T>(path: string, token?: string, signal?: AbortSignal, me
 
 export const assistantApi = {
   /** 服务好不好、配没配模型。库连不上、容器没起都是 AssistantError（503） */
-  health: () => getJson<AssistantHealth>('/assistant/health'),
-  /** 模型是外部的还是内网的（打开 AI 开关前的提醒）。signal 中止时抛 AbortError */
+  health: (signal?: AbortSignal) => getJson<AssistantHealth>('/assistant/health', undefined, signal),
+  /** 模型是外部的还是内网的（助手卡片上告诉用户数据去哪）。signal 中止时抛 AbortError */
   info: (signal?: AbortSignal) => getJson<AssistantInfo>('/assistant/info', undefined, signal),
   /** 自己最近的对话，最多 20 个 */
   conversations: (token: string) => getJson<AssistantConversation[]>('/assistant/conversations', token),

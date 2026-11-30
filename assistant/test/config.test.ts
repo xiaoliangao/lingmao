@@ -36,3 +36,12 @@ test('对话留几天：默认 7，最多 365，0 和小数起不来', () => {
   assert.throws(() => loadConfig({ ...DB, ASSISTANT_RETENTION_DAYS: '0' }), /ASSISTANT_RETENTION_DAYS/)
   assert.throws(() => loadConfig({ ...DB, ASSISTANT_RETENTION_DAYS: '1.5' }), /ASSISTANT_RETENTION_DAYS/)
 })
+
+test('去 app 取管理后台配的模型（RFC 022 §7）：Key 去掉首尾空白，没有就是空；.env 没配模型时超时、stream_options 也照样读', () => {
+  assert.equal(loadConfig({ ...DB, ASSISTANT_INTERNAL_KEY: ' k-1 ' }).internalKey, 'k-1')
+  assert.equal(loadConfig({ ...DB }).internalKey, '')
+  const c = loadConfig({ ...DB, ASSISTANT_LLM_STREAM_USAGE: 'false', ASSISTANT_LLM_TIMEOUT_SECONDS: '30' })
+  assert.equal(c.llm, null)
+  assert.equal(c.llmStreamUsage, false)
+  assert.equal(c.llmTimeoutMs, 30_000)
+})

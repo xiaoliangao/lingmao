@@ -20,7 +20,7 @@ import java.util.Map;
 /**
  * 看图的模型（RFC 022 §4）：OpenAI 兼容的 {@code POST <地址>/chat/completions}，图片用 data URL 放进 user 消息。
  * 国内的通义千问（百炼按量付费）、智谱、Kimi，自己部署的 vLLM、Ollama 都认这个格式；地址、Key、模型名由调用方给
- * （管理后台 › 识别服务配的）。
+ * （管理后台 › AI 功能 配的）。
  * <p>
  * 出错抛 {@link VisionException}，message 是给人看的一句话（不含 Key）：连不上、超时、Key 不对、模型名不对、服务方的原话
  */
@@ -44,15 +44,17 @@ public class VisionClient {
     }
 
     /**
-     * 问一次：system 是角色说明，prompt 是这次要做的事，images 跟在 prompt 前面。temperature 0（抄表不要发挥）
+     * 问一次：system 是角色说明，prompt 是这次要做的事，images 跟在 prompt 前面。temperature 0（抄表不要发挥）。
+     * 没有图时 content 直接是字符串：只认文字的模型（助手的"试一下"）有的不收分段的写法
      */
     public Reply ask(VisionSettings s, String system, String prompt, List<Image> images, Duration timeout) {
-        List<Object> content = new ArrayList<>();
+        List<Object> parts = new ArrayList<>();
         for (Image img : images) {
             String url = "data:" + img.mime() + ";base64," + Base64.getEncoder().encodeToString(img.bytes());
-            content.add(Map.of("type", "image_url", "image_url", Map.of("url", url)));
+            parts.add(Map.of("type", "image_url", "image_url", Map.of("url", url)));
         }
-        content.add(Map.of("type", "text", "text", prompt));
+        parts.add(Map.of("type", "text", "text", prompt));
+        Object content = images.isEmpty() ? prompt : parts;
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("model", s.model());
         body.put("temperature", 0);

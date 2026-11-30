@@ -34,9 +34,10 @@ import com.lingmao.scm.module.settle.entity.StatementStatus;
 import com.lingmao.scm.module.settle.service.DeductionService;
 import com.lingmao.scm.module.settle.service.StatementService;
 import com.lingmao.scm.module.system.dto.FileVO;
-import com.lingmao.scm.module.system.dto.OcrConfigReq;
+import com.lingmao.scm.module.system.dto.AiModelReq;
 import com.lingmao.scm.module.system.service.FileService;
-import com.lingmao.scm.module.system.service.OcrSettingsService;
+import com.lingmao.scm.module.system.service.AiModelService;
+import com.lingmao.scm.module.system.service.AiSwitchService;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -87,7 +88,9 @@ class SettleIT {
     @Autowired
     private FileService fileService;
     @Autowired
-    private OcrSettingsService ocrSettingsService;
+    private AiModelService aiModelService;
+    @Autowired
+    private AiSwitchService aiSwitchService;
     @Autowired
     private JsonMapper jsonMapper;
 
@@ -201,7 +204,8 @@ class SettleIT {
     }
 
     /**
-     * 照片识别（RFC 022 §4）在真库上：没配识别服务报 1000 → 管理后台配好（Key 加密存）→ 识别一张照片（本机假的看图模型，
+     * 照片识别（RFC 022 §4、§7）在真库上：AI 功能关着报 1000 → 打开了、没配识别的模型报 1000 → 管理后台配好（Key 加密存，
+     * 和助手共用一行）→ AI 功能一关就不能识别 → 识别一张照片（本机假的看图模型，
      * 认错了一格）→ 人改回来再比，全部一致、原件挂成附件、识别记成"已比对"、改了 1 格 → 管理后台列表看得到用量 →
      * 模型报错：记一条失败的
      */
@@ -248,13 +252,22 @@ class SettleIT {
             att.setName(photo.name());
             att.setSize(photo.size());
             RecognizeReq req = new RecognizeReq(d.getVersion(), List.of(att));
-            assertThatThrownBy(() -> statementService.recognize(sup.id(), req)).hasMessageContaining("识别服务还没配");
+            assertThatThrownBy(() -> statementService.recognize(sup.id(), req)).hasMessageContaining("AI 功能关着");
+            aiSwitchService.set(true, f.user);
+            assertThatThrownBy(() -> statementService.recognize(sup.id(), req)).hasMessageContaining("识别用的模型还没配");
 
-            ocrSettingsService.save(new OcrConfigReq("http://127.0.0.1:" + fake.getAddress().getPort() + "/v1/", "sk-it-123456", "qwen-vl-max"),
-                    f.user);
-            assertThat(jdbc.queryForObject("SELECT secret FROM sys_integration WHERE code = 'OCR'", String.class))
+            aiModelService.save(new AiModelReq("http://127.0.0.1:" + fake.getAddress().getPort() + "/v1/", "sk-it-123456", "qwen-plus",
+                    "qwen-vl-max"), f.user);
+            assertThat(jdbc.queryForObject("SELECT secret FROM sys_integration WHERE code = 'AI'", String.class))
                     .startsWith("v1:").doesNotContain("sk-it");
+            assertThat(aiModelService.assistant()).get().satisfies(a -> {
+                assertThat(a.apiKey()).isEqualTo("sk-it-123456");
+                assertThat(a.model()).isEqualTo("qwen-plus");
+            });
             assertThat(statementService.detail(sup.id()).isRecognizable()).isTrue();
+            aiSwitchService.set(false, f.user);
+            assertThat(statementService.detail(sup.id()).isRecognizable()).isFalse();
+            aiSwitchService.set(true, f.user);
 
             OcrTaskVO task = statementService.recognize(sup.id(), req);
             assertThat(auth.get()).isEqualTo("Bearer sk-it-123456");
@@ -292,7 +305,8 @@ class SettleIT {
             assertThat(jdbc.queryForObject("SELECT count(*) FROM stl_ocr_task WHERE statement_id = ? AND status = 'FAILED'",
                     Integer.class, sup.id())).isEqualTo(1);
         } finally {
-            ocrSettingsService.clear();
+            aiModelService.clear();
+            aiSwitchService.set(false, f.user);
             fake.stop(0);
         }
     }

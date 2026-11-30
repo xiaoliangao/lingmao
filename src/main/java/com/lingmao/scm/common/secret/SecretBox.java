@@ -15,7 +15,7 @@ import java.util.Base64;
 import java.util.Optional;
 
 /**
- * 存进库里的密钥（钉钉的 Client Secret、识别服务的 API Key，RFC 022 §2）加密、解密：AES-256-GCM。
+ * 存进库里的密钥（钉钉的 Client Secret、模型服务的 API Key，RFC 022 §2）加密、解密：AES-256-GCM。
  * <p>
  * 钥匙由 {@code JWT_SECRET} 用 HMAC-SHA256 派生（加了用途标签，和签 JWT 的不是同一把），不另加环境变量：
  * 库和备份里只有密文；换了 JWT_SECRET（迁到新服务器时 .env 不带过去）解不开，{@link #open} 返回空，管理后台提示重填。

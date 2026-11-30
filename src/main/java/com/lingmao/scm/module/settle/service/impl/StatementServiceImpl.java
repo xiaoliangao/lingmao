@@ -57,7 +57,8 @@ import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.dto.FileVO;
 import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.FileService;
-import com.lingmao.scm.module.system.service.OcrSettingsService;
+import com.lingmao.scm.module.system.service.AiModelService;
+import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.DataScope;
 import com.lingmao.scm.security.LineScope;
@@ -142,7 +143,8 @@ public class StatementServiceImpl implements StatementService {
     private final AttachmentService attachmentService;
     private final FileService fileService;
     private final SerialNoGenerator serialNoGenerator;
-    private final OcrSettingsService ocrSettingsService;
+    private final AiModelService aiModelService;
+    private final AiSwitchService aiSwitchService;
     private final StatementRecognizer recognizer;
     private final OcrTaskMapper ocrTaskMapper;
     private final FileUrlSigner fileUrlSigner;
@@ -172,7 +174,7 @@ public class StatementServiceImpl implements StatementService {
         List<StatementItemVO> items = itemMapper.selectViews(id);
         v.setItems(items);
         v.setCompare(s.getCompareResult());
-        v.setRecognizable(ocrSettingsService.current().isPresent());
+        v.setRecognizable(aiSwitchService.enabled() && aiModelService.vision().isPresent());
         SupplierRef partner = supplierService.refs(List.of(s.getPartnerId())).get(s.getPartnerId());
         if (partner != null) {
             v.setPartnerSettleMethod(partner.settleMethod());
@@ -515,8 +517,12 @@ public class StatementServiceImpl implements StatementService {
         if (!FLOW.allows("compare", s.getStatus()) || !req.version().equals(s.getVersion())) {
             throw new BizException(ErrorCodes.STATE_CHANGED, "对账单 " + s.getNo() + " 刚被别人改过，请刷新后再试");
         }
-        VisionSettings settings = ocrSettingsService.current()
-                .orElseThrow(() -> new BizException("识别服务还没配：请管理员在 管理后台 › 识别服务 里填好"));
+        // AI 功能的总开关也管识别（RFC 022 §7）：关着不调模型
+        if (!aiSwitchService.enabled()) {
+            throw new BizException("AI 功能关着：请管理员在 管理后台 › AI 功能 里打开");
+        }
+        VisionSettings settings = aiModelService.vision()
+                .orElseThrow(() -> new BizException("识别用的模型还没配：请管理员在 管理后台 › AI 功能 里填好"));
         List<OcrFile> files = req.files().stream()
                 .map(f -> new OcrFile(fileUrlSigner.strip(f.getUrl()), f.getName(), f.getSize())).toList();
         List<StatementRecognizer.Page> pages = recognizer.pages(files);

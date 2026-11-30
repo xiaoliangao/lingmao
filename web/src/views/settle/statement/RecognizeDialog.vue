@@ -106,7 +106,7 @@ const usage = computed(() => {
     :before-close="guard.beforeClose" :close-on-click-modal="false" top="4vh">
     <template v-if="!task">
       <DocAttachments v-model="files" :max="10" accept="image/jpeg,image/png,image/webp,.pdf" />
-      <p class="dim small">拍清楚、拍全，几页一起传（按页的顺序）。照片会发给管理员配的识别服务，一页大概十几秒</p>
+      <p class="dim small">拍清楚、拍全，几页一起传（按页的顺序）。照片会发给管理员配的模型服务，一页大概十几秒</p>
     </template>
 
     <div v-else class="check">
@@ -117,7 +117,7 @@ const usage = computed(() => {
       </div>
       <div class="table-side">
         <el-alert v-if="task.unclear.length" type="warning" :closable="false" show-icon class="unclear"
-          :title="`识别服务拿不准的地方（${task.unclear.length} 处），对着原件看一下`">
+          :title="`模型拿不准的地方（${task.unclear.length} 处），对着原件看一下`">
           <ul>
             <li v-for="(u, i) in task.unclear" :key="i">{{ u }}</li>
           </ul>

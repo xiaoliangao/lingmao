@@ -478,7 +478,7 @@ const loadLogs = () => statementApiBase.logs(id)
         </section>
         <p v-else-if="can('compare')" class="dim small hint">
           对方发来 Excel 的对账单，点「上传对方对账单」自动比对（按单号、送货单号对，对不上的按日期和数量、金额找）。
-          {{ detail.recognizable ? '照片、PDF 点「识别照片、PDF」，认成表格、核对后一样比对。' : '照片、PDF 要管理员先在 管理后台 › 识别服务 配好才能识别。' }}
+          {{ detail.recognizable ? '照片、PDF 点「识别照片、PDF」，认成表格、核对后一样比对。' : '照片、PDF 要管理员在 管理后台 › AI 功能 打开开关、填好识别用的模型才能识别。' }}
         </p>
       </div>
 

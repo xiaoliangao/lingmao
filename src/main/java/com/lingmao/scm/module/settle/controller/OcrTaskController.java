@@ -14,8 +14,8 @@ import org.springframework.web.bind.annotation.GetMapping;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
-/** 管理后台 › 识别服务的"最近的识别"（RFC 022 §2）：识别记在对账单这边，所以接口放在这里。只给超级管理员 */
-@Tag(name = "识别服务")
+/** 管理后台 › AI 功能 的"最近的识别"（RFC 022 §4.6、§7）：识别记在对账单这边，所以接口放在这里。只给超级管理员 */
+@Tag(name = "AI 功能")
 @RestController
 @RequestMapping("/api/admin/ocr/tasks")
 @RequiredArgsConstructor

@@ -1,10 +1,10 @@
 package com.lingmao.scm.module.system.controller;
 
 import com.lingmao.scm.config.SecurityConfig;
-import com.lingmao.scm.module.system.dto.OcrConfigReq;
-import com.lingmao.scm.module.system.dto.OcrConfigVO;
+import com.lingmao.scm.module.system.dto.AiModelReq;
+import com.lingmao.scm.module.system.dto.AiModelVO;
 import com.lingmao.scm.module.system.service.AiSwitchService;
-import com.lingmao.scm.module.system.service.OcrSettingsService;
+import com.lingmao.scm.module.system.service.AiModelService;
 import com.lingmao.scm.module.system.service.PermissionService;
 import com.lingmao.scm.security.JwtUtil;
 import com.lingmao.scm.security.LoginSessionStore;
@@ -33,15 +33,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 /** 识别服务只给超级管理员（RFC 022 §2）：Key 不回原文；地址不是 http(s) 的 400 */
-@WebMvcTest(OcrSettingsController.class)
+@WebMvcTest(AiModelController.class)
 @Import({SecurityConfig.class, SuperAdminCheck.class})
-class OcrSettingsControllerTest {
+class AiModelControllerTest {
 
     @Autowired
     private MockMvc mockMvc;
 
     @MockitoBean
-    private OcrSettingsService ocrSettingsService;
+    private AiModelService aiModelService;
 
     @MockitoBean
     private PermissionService permissionService;
@@ -60,27 +60,30 @@ class OcrSettingsControllerTest {
     void superAdminOnly_andValidates() throws Exception {
         when(permissionService.loadRoleCodes(1L)).thenReturn(List.of("admin"));
         when(permissionService.loadRoleCodes(2L)).thenReturn(List.of("finance"));
-        OcrConfigVO vo = new OcrConfigVO(true, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-vl-max", "****abcd", false, null, null);
-        when(ocrSettingsService.config()).thenReturn(vo);
-        when(ocrSettingsService.save(any(), anyLong())).thenReturn(vo);
+        AiModelVO vo = new AiModelVO(true, true, "https://dashscope.aliyuncs.com/compatible-mode/v1", "qwen-plus", "qwen-vl-max", "external",
+                "****abcd", false, null, null);
+        when(aiModelService.config()).thenReturn(vo);
+        when(aiModelService.save(any(), anyLong())).thenReturn(vo);
 
-        mockMvc.perform(get("/api/admin/ocr").with(loginAs(1L)))
+        mockMvc.perform(get("/api/admin/ai-model").with(loginAs(1L)))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.keyHint").value("****abcd"))
+                .andExpect(jsonPath("$.data.assistantModel").value("qwen-plus"))
                 .andExpect(jsonPath("$.data.apiKey").doesNotExist());
-        String ok = "{\"baseUrl\": \"https://dashscope.aliyuncs.com/compatible-mode/v1\", \"apiKey\": \"sk-new\", \"model\": \"qwen-vl-max\"}";
-        mockMvc.perform(put("/api/admin/ocr").with(loginAs(1L)).contentType(MediaType.APPLICATION_JSON).content(ok))
+        String ok = "{\"baseUrl\": \"https://dashscope.aliyuncs.com/compatible-mode/v1\", \"apiKey\": \"sk-new\", "
+                + "\"assistantModel\": \"qwen-plus\", \"visionModel\": \"qwen-vl-max\"}";
+        mockMvc.perform(put("/api/admin/ai-model").with(loginAs(1L)).contentType(MediaType.APPLICATION_JSON).content(ok))
                 .andExpect(jsonPath("$.code").value(0));
-        verify(ocrSettingsService).save(new OcrConfigReq("https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-new", "qwen-vl-max"), 1L);
+        verify(aiModelService).save(new AiModelReq("https://dashscope.aliyuncs.com/compatible-mode/v1", "sk-new", "qwen-plus", "qwen-vl-max"), 1L);
 
-        mockMvc.perform(put("/api/admin/ocr").with(loginAs(1L)).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"baseUrl\": \"dashscope.aliyuncs.com\", \"model\": \"m\"}"))
+        mockMvc.perform(put("/api/admin/ai-model").with(loginAs(1L)).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"baseUrl\": \"dashscope.aliyuncs.com\", \"visionModel\": \"m\"}"))
                 .andExpect(jsonPath("$.code").value(400));
 
-        mockMvc.perform(get("/api/admin/ocr").with(loginAs(2L))).andExpect(jsonPath("$.code").value(403));
-        mockMvc.perform(put("/api/admin/ocr").with(loginAs(2L)).contentType(MediaType.APPLICATION_JSON).content(ok))
+        mockMvc.perform(get("/api/admin/ai-model").with(loginAs(2L))).andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(put("/api/admin/ai-model").with(loginAs(2L)).contentType(MediaType.APPLICATION_JSON).content(ok))
                 .andExpect(jsonPath("$.code").value(403));
-        verify(ocrSettingsService, never()).save(any(), org.mockito.ArgumentMatchers.eq(2L));
+        verify(aiModelService, never()).save(any(), org.mockito.ArgumentMatchers.eq(2L));
     }
 
     private static RequestPostProcessor loginAs(Long userId) {

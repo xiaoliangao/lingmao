@@ -2,15 +2,15 @@ import { randomUUID } from 'node:crypto'
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from 'node:http'
 import { tokenScope, type AppClient, type Me } from './appClient.ts'
 import { answer, ChatRejected, cleanMessage, conversationIdOf, prepare, SHUTDOWN, type ChatDeps } from './chat.ts'
-import type { LlmConfig } from './config.ts'
+import type { ResolvedLlm } from './llmSource.ts'
 import type { Store } from './store.ts'
 import { suggestionsFor, todoGroups, type TodoGroup } from './suggest.ts'
 
 /**
  * 助手服务的接口，Nginx 把 /assistant/ 原样转过来（RFC 009 §3.1）。返回体和 app 一样是 { code, msg, data }，问话是 SSE。
  *
- *   GET  /assistant/health                 不用登录：活着没有、库连得上没有、模型配了没有
- *   GET  /assistant/info                   不用登录：模型是外部的还是自部署的（打开 AI 开关前的弹窗要显示，RFC 017 §3.7）、对话留几天
+ *   GET  /assistant/health                 不用登录：活着没有、库连得上没有、模型配了没有（管理后台 › AI 功能 或 .env 里，RFC 022 §7）
+ *   GET  /assistant/info                   不用登录：模型是外部的还是自部署的（助手卡片上说给用户听，RFC 017 §3.7）、对话留几天
  *   POST /assistant/chat                   问一句：{ conversationId?, message }，回 SSE（meta / tool / delta / done / error）
  *   GET  /assistant/conversations          我最近的 20 个对话
  *   GET  /assistant/conversations/{id}     一个对话的全部问答（只有本人能看）
@@ -23,10 +23,11 @@ import { suggestionsFor, todoGroups, type TodoGroup } from './suggest.ts'
  */
 
 export interface ServerDeps {
-  chat: Omit<ChatDeps, 'llm'> & { llm: ChatDeps['llm'] | null }
+  chat: Omit<ChatDeps, 'llm'>
+  /** 现在用的模型（管理后台改了几秒后跟上）；没配是 null */
+  llm: () => Promise<ResolvedLlm | null>
   app: AppClient
   store: Store
-  llmConfig: LlmConfig | null
   /** 对话留几天（/assistant/info 告诉前端，最近的对话下面写一句） */
   retentionDays: number
 }
@@ -90,16 +91,17 @@ async function route(deps: ServerDeps, req: IncomingMessage, res: ServerResponse
   res.setHeader('Cache-Control', 'no-store')
 
   if (req.method === 'GET' && path === '/assistant/health') {
+    const model = (await deps.llm()) ? 'configured' : 'none'
     try {
       await deps.store.ping()
     } catch {
-      return json(res, 503, 503, '连不上助手的数据库', { status: 'DOWN', db: 'down', model: deps.llmConfig ? 'configured' : 'none' })
+      return json(res, 503, 503, '连不上助手的数据库', { status: 'DOWN', db: 'down', model })
     }
-    return json(res, 200, 0, 'ok', { status: 'UP', db: 'up', model: deps.llmConfig ? 'configured' : 'none' })
+    return json(res, 200, 0, 'ok', { status: 'UP', db: 'up', model })
   }
   if (req.method === 'GET' && path === '/assistant/info') {
     // 不给地址和主机名：这个接口不用登录，自部署模型的内网地址不往外说
-    return json(res, 200, 0, 'ok', { model: { mode: deps.llmConfig?.mode ?? 'none' }, retentionDays: deps.retentionDays })
+    return json(res, 200, 0, 'ok', { model: { mode: (await deps.llm())?.config.mode ?? 'none' }, retentionDays: deps.retentionDays })
   }
 
   const conv = /^\/assistant\/conversations(?:\/([^/]+))?$/.exec(path)
@@ -159,7 +161,7 @@ async function route(deps: ServerDeps, req: IncomingMessage, res: ServerResponse
   }
 
   // 问话
-  const llm = deps.chat.llm
+  const llm = (await deps.llm())?.provider
   if (!llm) return json(res, 503, 503, '还没有配置模型，请联系管理员')
   if (rt.stopping()) return json(res, 503, 503, '助手正在重启，过一会儿再问')
   const body = await readJson(req)

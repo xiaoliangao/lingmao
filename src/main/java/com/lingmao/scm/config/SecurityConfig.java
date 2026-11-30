@@ -45,6 +45,8 @@ public class SecurityConfig {
                         // 版本号：升级脚本、登录页在登录之前就要用
                         .requestMatchers(HttpMethod.GET, "/api/version").permitAll()
                         .requestMatchers(HttpMethod.GET, "/health/live", "/health/ready").permitAll()
+                        // 助手服务取模型参数（RFC 022 §7）：不走登录，靠 X-Internal-Key；Nginx 不转这个地址，外面打不进来
+                        .requestMatchers(HttpMethod.GET, "/internal/assistant/llm").permitAll()
                         .requestMatchers("/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         // 上传的文件：<img> 标签不会带 token，所以不要求登录，靠地址上的签名（FileUrlSigner）：
                         // 没签名、签名不对、过期的，生产由 Nginx 拦，开发由 SignedFileFilter 拦

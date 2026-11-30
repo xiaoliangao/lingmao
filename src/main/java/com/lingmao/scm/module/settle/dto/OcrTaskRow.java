@@ -3,7 +3,7 @@ package com.lingmao.scm.module.settle.dto;
 import java.time.OffsetDateTime;
 
 /**
- * 管理后台 › 识别服务的"最近的识别"一行（RFC 022 §2）：谁、哪张对账单、几页、用量、成没成
+ * 管理后台 › AI 功能 的"最近的识别"一行（RFC 022 §4.6、§7）：谁、哪张对账单、几页、用量、成没成
  *
  * @param id           识别 id
  * @param statementId  对账单 id

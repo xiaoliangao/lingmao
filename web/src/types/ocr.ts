@@ -1,11 +1,18 @@
-// 识别服务（RFC 022，docs/api/09-对账.md §5），和后端 module/system/dto/OcrConfig*、module/settle/dto/Ocr* 一一对应
+// AI 功能的模型服务、对账单识别（RFC 022 §4、§7，docs/api/09-对账.md §5），和后端 module/system/dto/AiModel*、module/settle/dto/Ocr* 一一对应
 
-/** GET /api/admin/ocr：看图模型的参数，Key 只回后 4 位 */
-export interface OcrConfig {
-  /** 地址、Key、模型名都有、Key 解得开：对账单上能识别照片、PDF */
-  configured: boolean
+/** GET /api/admin/ai-model：AI 功能用的模型服务（RFC 022 §7），助手和对账单识别共用地址、Key，Key 只回后 4 位 */
+export interface AiModelConfig {
+  /** 地址、Key、助手的模型都有、Key 解得开（还要开着 AI 功能助手才能用） */
+  assistantReady: boolean
+  /** 地址、Key、识别的模型都有、Key 解得开（还要开着 AI 功能对账单上才能识别） */
+  visionReady: boolean
   baseUrl: string | null
-  model: string | null
+  /** 助手用的模型（问答、替人查系统） */
+  assistantModel: string | null
+  /** 对账单识别用的模型（要能看图） */
+  visionModel: string | null
+  /** 数据去哪：external 外部的模型服务 / self-hosted 内网自己部署的（按地址判断）；没填地址是 null */
+  mode: 'external' | 'self-hosted' | null
   /** 如 ****abcd */
   keyHint: string | null
   /** 存的 Key 解不开（换了服务器或 JWT_SECRET），要重填 */
@@ -14,12 +21,13 @@ export interface OcrConfig {
   updateByName: string | null
 }
 
-/** PUT /api/admin/ocr */
-export interface OcrConfigForm {
+/** PUT /api/admin/ai-model：两个模型名至少填一个 */
+export interface AiModelForm {
   baseUrl: string
   /** 空着是不改 */
   apiKey: string
-  model: string
+  assistantModel: string
+  visionModel: string
 }
 
 export type OcrTaskStatus = 'DONE' | 'FAILED' | 'COMPARED'
