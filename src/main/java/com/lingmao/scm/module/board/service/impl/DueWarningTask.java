@@ -5,6 +5,7 @@ import com.lingmao.scm.module.board.mapper.DueWarningMapper;
 import com.lingmao.scm.module.board.mapper.DueWarningMapper.ArrivalDigest;
 import com.lingmao.scm.module.board.mapper.DueWarningMapper.ProductionDigest;
 import com.lingmao.scm.module.system.dto.NotifyEvent;
+import com.lingmao.scm.module.system.service.DingTalkBindingService;
 import com.lingmao.scm.module.system.service.NotifyService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -25,7 +26,8 @@ import java.util.function.BooleanSupplier;
  * 有几张逾期、临期。不逐张发：一天一条，点开到手机待办的"预警"看明细。
  * <p>
  * 挂在后台任务的定时清理上（每分钟一轮、整个部署只一个实例在跑）。同一天每人只发一次：发件箱按"人 + 日期"去重，
- * 重启了、两台机器都跑了也不会多发。8:30 前不发；应用 8:30 以后才起来的，起来就发当天的
+ * 重启了、两台机器都跑了也不会多发。8:30 前不发；应用 8:30 以后才起来的，起来就发当天的。
+ * 只发给对上了钉钉的人（RFC 022 §3.1）：发之前先把还没对上的按名字对一遍，对不上的不发、不记失败
  */
 @Component
 @RequiredArgsConstructor
@@ -38,6 +40,7 @@ public class DueWarningTask implements HousekeepingTask {
 
     private final DueWarningMapper mapper;
     private final NotifyService notifyService;
+    private final DingTalkBindingService dingTalkBinding;
     private final Clock clock;
 
     /** 这台机器上次发到哪天；重启后丢了没关系（去重兜底），只是省得每分钟都查一遍 */
@@ -55,6 +58,7 @@ public class DueWarningTask implements HousekeepingTask {
         if (today.equals(doneFor) || now.toLocalTime().isBefore(SEND_AFTER) || !notifyService.enabled(NotifyEvent.DUE_WARNING)) {
             return;
         }
+        dingTalkBinding.matchQuietly();
         for (Digest d : digests(today)) {
             if (stopping.getAsBoolean()) {
                 return;

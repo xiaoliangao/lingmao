@@ -7,6 +7,8 @@ import com.lingmao.scm.common.jobs.OutboxWork;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.util.List;
+
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.Mockito.doReturn;
@@ -56,13 +58,30 @@ class DingTalkMessageHandlerTest {
         assertFailure(JobFailure.Code.REMOTE_REJECTED, false);
     }
 
-    /** 规则：手机号去掉空格、横线和 +86；不是 11 位手机号的当没有 */
+    /**
+     * 规则（RFC 022 §3.1）：按名字对——去掉空白、不分大小写；钉钉里只有一个同名的、系统里也只有一个才对上；
+     * 钉钉里没有、钉钉里重名、系统里重名的对不上，原因里说去哪手动选
+     */
     @Test
-    void mobile_normalized() {
-        assertThat(DingTalkRecipients.mobile("+86 138-0000-0000")).isEqualTo("13800000000");
-        assertThat(DingTalkRecipients.mobile("13800000000")).isEqualTo("13800000000");
-        assertThat(DingTalkRecipients.mobile("0571-88888888")).isNull();
-        assertThat(DingTalkRecipients.mobile(null)).isNull();
+    void matchByName() {
+        List<DingTalkClient.Member> members = List.of(
+                new DingTalkClient.Member("u1", "张 三", List.of("生产部")),
+                new DingTalkClient.Member("u2", "李四", List.of()),
+                new DingTalkClient.Member("u3", "李四", List.of("采购部")),
+                new DingTalkClient.Member("u4", "Amy Wang", List.of()));
+        assertThat(DingTalkRecipients.match("张三", members, 1).member().userId()).isEqualTo("u1");
+        assertThat(DingTalkRecipients.match("amywang", members, 1).member().userId()).isEqualTo("u4");
+        assertThat(DingTalkRecipients.match("王五", members, 1)).satisfies(m -> {
+            assertThat(m.member()).isNull();
+            assertThat(m.state()).isEqualTo("NONE");
+            assertThat(m.reason()).contains("没有叫「王五」的人", "消息推送");
+        });
+        assertThat(DingTalkRecipients.match("李四", members, 1)).satisfies(m -> {
+            assertThat(m.state()).isEqualTo("MANY");
+            assertThat(m.candidates()).isEqualTo(2);
+        });
+        assertThat(DingTalkRecipients.match("张三", members, 2).state()).isEqualTo("SAME_NAME");
+        assertThat(DingTalkRecipients.match(" ", members, 1).state()).isEqualTo("NONE");
     }
 
     private void assertFailure(JobFailure.Code code, boolean permanent) {

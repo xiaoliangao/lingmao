@@ -880,7 +880,7 @@ class PurchaseIT {
         // 每天的货期预警（钉钉，RFC 019 §4）：采购员名下到料逾期的行，到齐了的（late 已收齐）不算；预计到货没有用交期（和待到料一样）
         jdbcTemplate.update("UPDATE pur_order_item SET expect_date = NULL WHERE purchase_order_id = ?", missing);
         long buyer = jdbcTemplate.queryForObject(
-                "INSERT INTO sys_user (username, password, nickname, phone) VALUES (?, 'x', '采购', '13800000000') RETURNING id",
+                "INSERT INTO sys_user (username, password, nickname, dingtalk_user_id) VALUES (?, 'x', '采购', 'it-ding') RETURNING id",
                 Long.class, "it-buyer-" + code);
         jdbcTemplate.update("UPDATE pur_order SET buyer_id = ? WHERE id IN (?, ?, ?)", buyer, onTime, late, missing);
         assertThat(dueWarningMapper.selectArrival(today)).filteredOn(d -> d.userId() == buyer).singleElement()

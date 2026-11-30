@@ -3,12 +3,16 @@ package com.lingmao.scm.module.system.controller;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.result.R;
+import com.lingmao.scm.module.system.dto.DingTalkBindReq;
 import com.lingmao.scm.module.system.dto.DingTalkConfigReq;
 import com.lingmao.scm.module.system.dto.DingTalkConfigVO;
+import com.lingmao.scm.module.system.dto.DingTalkMemberVO;
+import com.lingmao.scm.module.system.dto.DingTalkUsersVO;
 import com.lingmao.scm.module.system.dto.NotifyEventsReq;
 import com.lingmao.scm.module.system.dto.NotifyMessageQuery;
 import com.lingmao.scm.module.system.dto.NotifyMessageRow;
 import com.lingmao.scm.module.system.dto.NotifySettingsVO;
+import com.lingmao.scm.module.system.service.DingTalkBindingService;
 import com.lingmao.scm.module.system.service.NotifyService;
 import com.lingmao.scm.security.LoginUser;
 import io.swagger.v3.oas.annotations.Operation;
@@ -26,6 +30,8 @@ import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
+import java.util.List;
+
 /** 管理后台 › 消息推送（甲方 11-27 答 Q65，RFC 019 §4）：只给超级管理员 */
 @Tag(name = "消息推送")
 @RestController
@@ -34,6 +40,7 @@ import org.springframework.web.bind.annotation.RestController;
 public class NotifyController {
 
     private final NotifyService notifyService;
+    private final DingTalkBindingService bindingService;
 
     @Operation(summary = "钉钉配好没有、推哪几种消息、有几条发失败了（只给超级管理员）")
     @GetMapping
@@ -94,5 +101,45 @@ public class NotifyController {
     @PreAuthorize("@superAdmin.check(authentication)")
     public R<String> test(@AuthenticationPrincipal LoginUser loginUser) {
         return R.ok(notifyService.test(loginUser.userId()));
+    }
+
+    @Operation(summary = "各账号对上了钉钉里的谁（只给超级管理员）：按名字对，没对上的在前；钉钉通讯录取不到时原因在 directoryError")
+    @GetMapping("/dingtalk/users")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    public R<DingTalkUsersVO> dingTalkUsers() {
+        return R.ok(bindingService.users());
+    }
+
+    @Operation(summary = "还没对上的账号按名字和钉钉对一遍（只给超级管理员）：名字一样、两边都只有一个的对上；钉钉报错回 1000")
+    @PostMapping("/dingtalk/users/match")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    @OperLog(module = "消息推送", action = "按名字对应钉钉")
+    public R<DingTalkUsersVO> matchDingTalkUsers() {
+        return R.ok(bindingService.matchByName());
+    }
+
+    @Operation(summary = "钉钉应用通讯录范围里的人，手动选用（只给超级管理员）：名字、部门、已经对上了哪些账号")
+    @GetMapping("/dingtalk/members")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    public R<List<DingTalkMemberVO>> dingTalkMembers() {
+        return R.ok(bindingService.members());
+    }
+
+    @Operation(summary = "手动给一个账号选钉钉里的人（只给超级管理员）")
+    @PutMapping("/dingtalk/users/{userId}")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    @OperLog(module = "消息推送", action = "手动对应钉钉")
+    public R<Void> bindDingTalkUser(@PathVariable("userId") Long userId, @Valid @RequestBody DingTalkBindReq req) {
+        bindingService.bind(userId, req.dingUserId());
+        return R.ok();
+    }
+
+    @Operation(summary = "解除一个账号和钉钉的对应（只给超级管理员）：下次发消息时又按名字对")
+    @DeleteMapping("/dingtalk/users/{userId}")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    @OperLog(module = "消息推送", action = "解除钉钉对应")
+    public R<Void> unbindDingTalkUser(@PathVariable("userId") Long userId) {
+        bindingService.unbind(userId);
+        return R.ok();
     }
 }

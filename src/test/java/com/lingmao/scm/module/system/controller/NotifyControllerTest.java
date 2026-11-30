@@ -1,9 +1,12 @@
 package com.lingmao.scm.module.system.controller;
 
 import com.lingmao.scm.config.SecurityConfig;
+import com.lingmao.scm.module.system.dto.DingTalkUserVO;
+import com.lingmao.scm.module.system.dto.DingTalkUsersVO;
 import com.lingmao.scm.module.system.dto.NotifyEvent;
 import com.lingmao.scm.module.system.dto.NotifySettingsVO;
 import com.lingmao.scm.module.system.service.AiSwitchService;
+import com.lingmao.scm.module.system.service.DingTalkBindingService;
 import com.lingmao.scm.module.system.service.NotifyService;
 import com.lingmao.scm.module.system.service.PermissionService;
 import com.lingmao.scm.security.JwtUtil;
@@ -41,6 +44,9 @@ class NotifyControllerTest {
 
     @MockitoBean
     private NotifyService notifyService;
+
+    @MockitoBean
+    private DingTalkBindingService bindingService;
 
     @MockitoBean
     private PermissionService permissionService;
@@ -89,6 +95,37 @@ class NotifyControllerTest {
                 .andExpect(jsonPath("$.code").value(403));
         verify(notifyService, never()).settings();
         verify(notifyService, never()).setEvents(any());
+    }
+
+    /**
+     * 规则（RFC 022 §3.1）：钉钉对应列表的 id 回成字符串；手动选要带钉钉 userid，空的 400；不是超级管理员 403
+     */
+    @Test
+    void dingTalkBinding() throws Exception {
+        when(permissionService.loadRoleCodes(1L)).thenReturn(List.of("admin"));
+        when(permissionService.loadRoleCodes(2L)).thenReturn(List.of("manager"));
+        when(bindingService.users()).thenReturn(new DingTalkUsersVO(null, 12, null,
+                List.of(new DingTalkUserVO(1234567890123456789L, "zhang", "张三", null, null, null, "MANY", 2))));
+
+        mockMvc.perform(get("/api/admin/notify/dingtalk/users").with(loginAs(1L)))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.memberCount").value(12))
+                .andExpect(jsonPath("$.data.rows[0].userId").value("1234567890123456789"))
+                .andExpect(jsonPath("$.data.rows[0].state").value("MANY"));
+
+        mockMvc.perform(put("/api/admin/notify/dingtalk/users/5").with(loginAs(1L))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"dingUserId\": \"u1\"}"))
+                .andExpect(jsonPath("$.code").value(0));
+        verify(bindingService).bind(5L, "u1");
+
+        mockMvc.perform(put("/api/admin/notify/dingtalk/users/5").with(loginAs(1L))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"dingUserId\": \"\"}"))
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(put("/api/admin/notify/dingtalk/users/6").with(loginAs(2L))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"dingUserId\": \"u1\"}"))
+                .andExpect(jsonPath("$.code").value(403));
+        verify(bindingService, never()).bind(5L, "");
+        verify(bindingService, never()).bind(6L, "u1");
     }
 
     private static RequestPostProcessor loginAs(Long userId) {

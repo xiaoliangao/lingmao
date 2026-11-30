@@ -37,7 +37,7 @@ export const NOTIFY_MESSAGE_STATUS: Record<NotifyMessageStatus, { label: string;
 /** 最近一次失败的原因 */
 export const NOTIFY_ERROR: Record<string, string> = {
   NOT_CONFIGURED: '钉钉没配置',
-  NO_RECIPIENT: '找不到收件人：没手机号、钉钉里没这个人或账号停用了',
+  NO_RECIPIENT: '找不到收件人：没对上钉钉里的人（看「钉钉里是谁」），或账号停用了',
   REMOTE_REJECTED: '钉钉拒收：多半是权限没开或不在应用的可见范围，错误码在应用日志里',
   TEMPORARY_FAILURE: '网络问题，会自己重试',
   LEASE_EXPIRED: '发送中断，会自己重试',
@@ -91,4 +91,57 @@ export interface DingTalkConfigForm {
   agentId: string
   /** 空着取 Client ID */
   robotCode: string
+}
+
+/**
+ * 一个账号和钉钉里的人对上没有（RFC 022 §3.1，按名字对）：
+ * BOUND 对上了 / GONE 对上的人不在应用通讯录范围里了 / READY 能按名字对上（下次发消息时记下）/
+ * NONE 钉钉里没有同名的 / MANY 钉钉里有几个同名的 / SAME_NAME 系统里有几个账号同名 / UNKNOWN 没取到钉钉通讯录
+ */
+export type DingTalkUserState = 'BOUND' | 'GONE' | 'READY' | 'NONE' | 'MANY' | 'SAME_NAME' | 'UNKNOWN'
+
+export const DINGTALK_USER_STATE: Record<DingTalkUserState, { label: string; tone: 'done' | 'progress' | 'pending' | 'danger' | 'off' }> = {
+  BOUND: { label: '已对上', tone: 'done' },
+  READY: { label: '能对上', tone: 'progress' },
+  GONE: { label: '钉钉里没这人了', tone: 'danger' },
+  NONE: { label: '钉钉里没同名的', tone: 'pending' },
+  MANY: { label: '钉钉里有重名', tone: 'pending' },
+  SAME_NAME: { label: '系统里有重名', tone: 'pending' },
+  UNKNOWN: { label: '不知道', tone: 'off' },
+}
+
+export interface DingTalkUserRow {
+  userId: string
+  username: string
+  nickname: string
+  /** 对上的钉钉 userid；没对上是 null */
+  dingUserId: string | null
+  /** 对上时钉钉里的名字 */
+  dingName: string | null
+  /** NAME 按名字自动 / MANUAL 管理员手动选 */
+  bind: 'NAME' | 'MANUAL' | null
+  state: DingTalkUserState
+  /** 钉钉里同名的有几个 */
+  candidates: number
+}
+
+export interface DingTalkUsers {
+  /** 没取到钉钉通讯录的原因（没配钉钉、应用没开通讯录权限、连不上）；取到了是 null */
+  directoryError: string | null
+  /** 应用通讯录范围里有几个人 */
+  memberCount: number | null
+  /** "按名字对一遍"新对上了几个；只查看时是 null */
+  newlyBound: number | null
+  /** 没对上的在前 */
+  rows: DingTalkUserRow[]
+}
+
+/** 应用通讯录范围里的一个人（手动选用） */
+export interface DingTalkMember {
+  dingUserId: string
+  name: string
+  /** 在哪几个部门（根部门不写），同名的靠它分 */
+  depts: string[]
+  /** 已经对上的系统账号的名字 */
+  boundTo: string[]
 }

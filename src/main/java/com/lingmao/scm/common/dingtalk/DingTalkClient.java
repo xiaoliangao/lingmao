@@ -15,12 +15,20 @@ import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayDeque;
+import java.util.ArrayList;
+import java.util.Deque;
+import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
 
 /**
- * 钉钉企业内部应用的几个接口（RFC 019 §4、RFC 022 §3）：取 access_token、按手机号查 userid、给一个人发消息。
+ * 钉钉企业内部应用的几个接口（RFC 019 §4、RFC 022 §3）：取 access_token、列应用通讯录范围里的人、给一个人发消息。
  * <p>
  * 参数每次从 {@link DingTalkSettingsSource} 取（管理后台填的优先，没填用部署配置的 {@code SCM_DINGTALK_*}），改了立刻生效。
  * 发消息两种：填了 AgentId 发"工作通知"（旧接口 asyncsend_v2）；没填用应用的机器人单聊发（新接口 oToMessages/batchSend，
@@ -33,10 +41,21 @@ import java.util.Map;
 @Component
 public class DingTalkClient {
 
-    /** 按手机号查不到人（不在这个企业、已离职） */
+    /** 查不到这个人（已离职） */
     private static final int USER_NOT_FOUND = 60121;
+    /** 列通讯录的上限：防着部门树有环、或者企业太大一次拉不完 */
+    private static final int MAX_DEPTS = 3000;
+    private static final int MAX_MEMBERS = 20000;
+    /** 钉钉没开权限的报错里带着权限码，翻成开发者后台里的叫法 */
+    private static final Pattern SCOPE = Pattern.compile("qyapi_[a-z_]+");
+    private static final Map<String, String> SCOPE_NAMES = Map.of(
+            "qyapi_get_department_list", "通讯录部门信息读权限",
+            "qyapi_get_department_member", "通讯录部门成员读权限",
+            "qyapi_get_member", "成员信息读权限");
     /** 新接口（api.dingtalk.com）拒了：没有数字返回码，用 HTTP 状态 */
     private static final int REJECTED = 400;
+    /** 钉钉拒了、话是我们写的（没开权限、通讯录太大）：不重试，消息前面不加"钉钉报错 xx" */
+    public static final int EXPLAINED = -2;
 
     private final String baseUrl;
     private final String apiBaseUrl;
@@ -70,10 +89,94 @@ public class DingTalkClient {
         fetchToken(settings);
     }
 
-    /** 按手机号查钉钉 userid；钉钉里没这个人返回 null */
-    public String userIdByMobile(String mobile) {
-        JsonNode body = post("/topapi/v2/user/getbymobile", Map.of("mobile", mobile), true);
-        return body.path("result").path("userid").asString(null);
+    /** 应用通讯录范围里的一个人：钉钉 userid、钉钉里的名字、在哪几个部门（根部门不写） */
+    public record Member(String userId, String name, List<String> depts) {
+    }
+
+    /**
+     * 应用通讯录范围里的所有人（RFC 022 §3.1，按名字对应系统用户用）：{@code auth/scopes} 给的部门连同下面各级子部门的成员，
+     * 加上单独授权的人。一个人在几个部门只算一个。要三个权限：通讯录部门信息读（列子部门）、通讯录部门成员读（列部门成员）、
+     * 成员信息读（单独授权的人）；没开的抛 {@link DingTalkException}，话里写是哪个权限
+     */
+    public List<Member> members() {
+        try {
+            return listMembers();
+        } catch (DingTalkException e) {
+            throw explainScope(e);
+        }
+    }
+
+    private List<Member> listMembers() {
+        JsonNode org = get("/auth/scopes").path("auth_org_scopes");
+        Map<String, Member> out = new LinkedHashMap<>();
+        Map<Long, String> deptNames = new HashMap<>();
+        Set<Long> seen = new HashSet<>();
+        Deque<Long> queue = new ArrayDeque<>();
+        org.path("authed_dept").forEach(d -> queue.add(d.asLong()));
+        while (!queue.isEmpty()) {
+            long dept = queue.poll();
+            if (!seen.add(dept)) {
+                continue;
+            }
+            if (seen.size() > MAX_DEPTS) {
+                throw new DingTalkException(EXPLAINED, "应用通讯录范围里的部门超过 " + MAX_DEPTS + " 个，按名字对应只支持这么多");
+            }
+            for (JsonNode c : post("/topapi/v2/department/listsub", Map.of("dept_id", dept), false).path("result")) {
+                long id = c.path("dept_id").asLong();
+                deptNames.put(id, c.path("name").asString(""));
+                queue.add(id);
+            }
+            long cursor = 0;
+            while (cursor >= 0) {
+                JsonNode r = post("/topapi/user/listsimple", Map.of("dept_id", dept, "cursor", cursor, "size", 100), false).path("result");
+                for (JsonNode u : r.path("list")) {
+                    add(out, u.path("userid").asString(""), u.path("name").asString(""), deptNames.get(dept));
+                }
+                cursor = r.path("has_more").asBoolean(false) ? r.path("next_cursor").asLong(-1) : -1;
+                if (out.size() > MAX_MEMBERS) {
+                    throw new DingTalkException(EXPLAINED, "应用通讯录范围里的人超过 " + MAX_MEMBERS + " 个，按名字对应只支持这么多");
+                }
+            }
+        }
+        for (JsonNode u : org.path("authed_user")) {
+            String id = u.asString("");
+            if (!id.isEmpty() && !out.containsKey(id)) {
+                String name = post("/topapi/v2/user/get", Map.of("userid", id), true).path("result").path("name").asString("");
+                add(out, id, name, null);
+            }
+        }
+        return new ArrayList<>(out.values());
+    }
+
+    private static void add(Map<String, Member> out, String userId, String name, String dept) {
+        if (userId.isEmpty()) {
+            return;
+        }
+        Member had = out.get(userId);
+        List<String> depts = new ArrayList<>(had == null ? List.of() : had.depts());
+        if (dept != null && !dept.isEmpty() && !depts.contains(dept)) {
+            depts.add(dept);
+        }
+        out.put(userId, new Member(userId, had == null || had.name().isEmpty() ? name : had.name(), List.copyOf(depts)));
+    }
+
+    /** 没开权限（钉钉的 88 / 60011，话里带权限码）：说成"开发者后台 › 权限管理 开通「xx」"；别的原样 */
+    static DingTalkException explainScope(DingTalkException e) {
+        String msg = e.getMessage() == null ? "" : e.getMessage();
+        if (!msg.contains("60011") && !msg.contains("尚未开通")) {
+            return e;
+        }
+        Matcher m = SCOPE.matcher(msg);
+        List<String> need = new ArrayList<>();
+        while (m.find()) {
+            String code = m.group();
+            String named = SCOPE_NAMES.getOrDefault(code, code) + "（" + code + "）";
+            if (!need.contains(named)) {
+                need.add(named);
+            }
+        }
+        return new DingTalkException(EXPLAINED, "钉钉应用没开通" + (need.isEmpty() ? "通讯录权限" : "「" + String.join("」「", need) + "」")
+                + "：钉钉开发者后台 › 应用 › 权限管理 里开通，通讯录权限范围选要收消息的人所在的部门");
     }
 
     /**
@@ -174,6 +277,17 @@ public class DingTalkClient {
         throw new DingTalkException(REJECTED, said.isEmpty() ? "HTTP " + status : said);
     }
 
+    private JsonNode get(String path) {
+        try {
+            return call(HttpRequest.newBuilder(URI.create(baseUrl + path + "?access_token=" + enc(token()))).GET());
+        } catch (DingTalkException e) {
+            if (e.errcode() == 40014 || e.errcode() == 42001) {
+                dropToken();
+            }
+            throw e;
+        }
+    }
+
     private JsonNode post(String path, Map<String, ?> payload, boolean notFoundIsEmpty) {
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(baseUrl + path + "?access_token=" + enc(token())))
                 .header("Content-Type", "application/json;charset=utf-8")
@@ -229,12 +343,12 @@ public class DingTalkClient {
         return URLEncoder.encode(v, StandardCharsets.UTF_8);
     }
 
-    /** 钉钉报错：errcode -1 是网络、HTTP 层的；别的是钉钉的返回码 */
+    /** 钉钉报错：errcode -1 是网络、HTTP 层的（会重试），{@link #EXPLAINED} 是我们说清楚了的；别的是钉钉的返回码 */
     public static final class DingTalkException extends RuntimeException {
         private final int errcode;
 
         public DingTalkException(int errcode, String errmsg) {
-            super(errcode == -1 ? errmsg : "钉钉报错 " + errcode + "：" + errmsg);
+            super(errcode < 0 ? errmsg : "钉钉报错 " + errcode + "：" + errmsg);
             this.errcode = errcode;
         }
 

@@ -1,7 +1,9 @@
 import { http } from '@/utils/request'
 import type { PageParams } from '@/api/system'
 import type { PageResult } from '@/types/system'
-import type { DingTalkConfig, DingTalkConfigForm, NotifyEvent, NotifyMessageQuery, NotifyMessageRow, NotifySettings } from '@/types/notify'
+import type {
+  DingTalkConfig, DingTalkConfigForm, DingTalkMember, DingTalkUsers, NotifyEvent, NotifyMessageQuery, NotifyMessageRow, NotifySettings,
+} from '@/types/notify'
 
 /** 管理后台 › 消息推送（RFC 019 §4）：只给超级管理员 */
 export const notifyApi = {
@@ -24,4 +26,13 @@ export const notifyApi = {
   clearDingTalk: () => http.delete<DingTalkConfig>('/api/admin/notify/dingtalk'),
   /** 给自己发一条测试消息，返回"已发到 xx 的钉钉" */
   test: () => http.post<string>('/api/admin/notify/test'),
+  /** 各账号对上了钉钉里的谁（RFC 022 §3.1，按名字对）；钉钉通讯录取不到时照样列，原因在 directoryError */
+  dingTalkUsers: () => http.get<DingTalkUsers>('/api/admin/notify/dingtalk/users'),
+  /** 还没对上的按名字对一遍（拉最新的通讯录）；钉钉报错 1000 */
+  matchDingTalkUsers: () => http.post<DingTalkUsers>('/api/admin/notify/dingtalk/users/match'),
+  /** 应用通讯录范围里的人，手动选用 */
+  dingTalkMembers: () => http.get<DingTalkMember[]>('/api/admin/notify/dingtalk/members'),
+  bindDingTalkUser: (userId: string, dingUserId: string) => http.put<void>(`/api/admin/notify/dingtalk/users/${userId}`, { dingUserId }),
+  /** 解除；下次发消息时又按名字对 */
+  unbindDingTalkUser: (userId: string) => http.delete<void>(`/api/admin/notify/dingtalk/users/${userId}`),
 }

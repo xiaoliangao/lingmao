@@ -4,9 +4,11 @@ import com.lingmao.scm.module.board.mapper.DueWarningMapper;
 import com.lingmao.scm.module.board.mapper.DueWarningMapper.ArrivalDigest;
 import com.lingmao.scm.module.board.mapper.DueWarningMapper.ProductionDigest;
 import com.lingmao.scm.module.system.dto.NotifyEvent;
+import com.lingmao.scm.module.system.service.DingTalkBindingService;
 import com.lingmao.scm.module.system.service.NotifyService;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
+import org.mockito.InOrder;
 
 import java.time.Clock;
 import java.time.Instant;
@@ -19,6 +21,7 @@ import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.inOrder;
 import static org.mockito.Mockito.mock;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
@@ -32,9 +35,10 @@ class DueWarningTaskTest {
     private static final ZoneId CN = ZoneId.of("Asia/Shanghai");
     private final DueWarningMapper mapper = mock(DueWarningMapper.class);
     private final NotifyService notifyService = mock(NotifyService.class);
+    private final DingTalkBindingService binding = mock(DingTalkBindingService.class);
 
     private DueWarningTask at(String instant) {
-        return new DueWarningTask(mapper, notifyService, Clock.fixed(Instant.parse(instant), CN));
+        return new DueWarningTask(mapper, notifyService, binding, Clock.fixed(Instant.parse(instant), CN));
     }
 
     /** 规则：8:30 前不发；关着不发 */
@@ -49,7 +53,10 @@ class DueWarningTaskTest {
         verifyNoInteractions(mapper);
     }
 
-    /** 规则：生产单按跟单员、到料按采购员并成一人一条；全是 0 的不发；去重键是"人:日期"；同一天再跑不再查 */
+    /**
+     * 规则：生产单按跟单员、到料按采购员并成一人一条；全是 0 的不发；去重键是"人:日期"；同一天再跑不再查；
+     * 发之前先把还没对上钉钉的人按名字对一遍（RFC 022 §3.1，查询只列对上了的人）
+     */
     @Test
     void onePerPersonPerDay() {
         LocalDate day = LocalDate.of(2026, 11, 27);
@@ -70,5 +77,9 @@ class DueWarningTaskTest {
         verify(notifyService, never()).send(any(), eq(9L), anyString(), anyString(), anyString(), anyString());
         verify(notifyService, times(2)).send(any(), anyLong(), anyString(), anyString(), anyString(), anyString());
         verify(mapper, times(1)).selectArrival(day);
+        InOrder order = inOrder(binding, mapper);
+        order.verify(binding).matchQuietly();
+        order.verify(mapper).selectProduction(day, day.plusDays(7));
+        verify(binding, times(1)).matchQuietly();
     }
 }

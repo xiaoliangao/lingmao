@@ -31,6 +31,8 @@ class DingTalkClientTest {
     private volatile int robotStatus = 200;
     private volatile String robotReply = "{\"processQueryKey\":\"q1\",\"invalidStaffIdList\":[],\"flowControlledStaffIdList\":[]}";
     private volatile DingTalkSettings settings = new DingTalkSettings("key", "secret", 123L, null);
+    /** 列部门成员时钉钉回的（null 是正常列） */
+    private volatile String memberError;
 
     @BeforeEach
     void start() throws IOException {
@@ -39,11 +41,30 @@ class DingTalkClientTest {
             tokenCalls.incrementAndGet();
             reply(ex, "{\"errcode\":0,\"access_token\":\"tk" + tokenCalls.get() + "\",\"expires_in\":7200}");
         });
-        server.createContext("/topapi/v2/user/getbymobile", ex -> {
+        // 假的通讯录：根部门 1 下面生产部 2、采购部 3；张三在根部门和生产部都有（算一个），采购部还有一个同名的张三；
+        // 根部门的成员分两页；赵六是单独授权的
+        server.createContext("/auth/scopes", ex -> reply(ex,
+                "{\"errcode\":0,\"auth_org_scopes\":{\"authed_dept\":[1],\"authed_user\":[\"u9\",\"u1\"]}}"));
+        server.createContext("/topapi/v2/department/listsub", ex -> {
             String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
-            reply(ex, body.contains("13800000000") ? "{\"errcode\":0,\"result\":{\"userid\":\"u1\"}}"
-                    : "{\"errcode\":60121,\"errmsg\":\"找不到该用户\"}");
+            reply(ex, body.contains("\"dept_id\":1") ? "{\"errcode\":0,\"result\":[{\"dept_id\":2,\"name\":\"生产部\"},{\"dept_id\":3,\"name\":\"采购部\"}]}"
+                    : "{\"errcode\":0,\"result\":[]}");
         });
+        server.createContext("/topapi/user/listsimple", ex -> {
+            String body = new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8);
+            if (memberError != null) {
+                reply(ex, memberError);
+            } else if (body.contains("\"dept_id\":1") && body.contains("\"cursor\":0")) {
+                reply(ex, "{\"errcode\":0,\"result\":{\"has_more\":true,\"next_cursor\":1,\"list\":[{\"userid\":\"u1\",\"name\":\"张三\"}]}}");
+            } else if (body.contains("\"dept_id\":1")) {
+                reply(ex, "{\"errcode\":0,\"result\":{\"has_more\":false,\"list\":[{\"userid\":\"u2\",\"name\":\"李四\"}]}}");
+            } else if (body.contains("\"dept_id\":2")) {
+                reply(ex, "{\"errcode\":0,\"result\":{\"has_more\":false,\"list\":[{\"userid\":\"u1\",\"name\":\"张三\"},{\"userid\":\"u3\",\"name\":\"王五\"}]}}");
+            } else {
+                reply(ex, "{\"errcode\":0,\"result\":{\"has_more\":false,\"list\":[{\"userid\":\"u4\",\"name\":\"张三\"}]}}");
+            }
+        });
+        server.createContext("/topapi/v2/user/get", ex -> reply(ex, "{\"errcode\":0,\"result\":{\"userid\":\"u9\",\"name\":\"赵六\"}}"));
         server.createContext("/topapi/message/corpconversation/asyncsend_v2", ex -> {
             bodies.add(ex.getRequestURI().getQuery() + " " + new String(ex.getRequestBody().readAllBytes(), StandardCharsets.UTF_8));
             reply(ex, sendReply);
@@ -89,13 +110,32 @@ class DingTalkClientTest {
         assertThat(c.configured()).isFalse();
     }
 
-    /** 规则：按手机号查到 userid；钉钉里没这个人（60121）返回 null，不当错误；token 取一次缓存着 */
+    /**
+     * 规则（RFC 022 §3.1）：应用通讯录范围里的人 = 授权部门连同各级子部门的成员（分页拉完）+ 单独授权的人；
+     * 一个人在几个部门只算一个、部门合在一起（根部门不写）；token 取一次缓存着
+     */
     @Test
-    void lookupByMobile_tokenCached() {
-        DingTalkClient c = client(123L);
-        assertThat(c.userIdByMobile("13800000000")).isEqualTo("u1");
-        assertThat(c.userIdByMobile("13900000000")).isNull();
+    void members_walkDepartments() {
+        DingTalkClient c = client(null);
+        assertThat(c.members()).containsExactly(
+                new DingTalkClient.Member("u1", "张三", List.of("生产部")),
+                new DingTalkClient.Member("u2", "李四", List.of()),
+                new DingTalkClient.Member("u3", "王五", List.of("生产部")),
+                new DingTalkClient.Member("u4", "张三", List.of("采购部")),
+                new DingTalkClient.Member("u9", "赵六", List.of()));
         assertThat(tokenCalls.get()).isEqualTo(1);
+    }
+
+    /** 规则：没开通讯录权限（钉钉回 88 / 60011 带权限码）说成开发者后台里的叫法，不带"钉钉报错 88"，不算临时问题 */
+    @Test
+    void members_missingScope_explained() {
+        memberError = "{\"errcode\":88,\"errmsg\":\"ding talk error[subcode=60011,submsg=应用尚未开通所需的权限：[qyapi_get_department_member]，"
+                + "点击链接申请并开通即可, {requiredScopes=[qyapi_get_department_member]}]\"}";
+        assertThatThrownBy(() -> client(null).members()).isInstanceOfSatisfying(DingTalkException.class, e -> {
+            assertThat(e.errcode()).isEqualTo(DingTalkClient.EXPLAINED);
+            assertThat(e.getMessage()).startsWith("钉钉应用没开通「通讯录部门成员读权限（qyapi_get_department_member）」")
+                    .contains("权限管理").doesNotContain("钉钉报错");
+        });
     }
 
     /** 规则：带链接发卡片（按钮打开链接），带 token 和 agent_id；钉钉报错带上 errcode */
@@ -129,7 +169,7 @@ class DingTalkClientTest {
     void unreachable_isMinusOne() {
         DingTalkClient c = new DingTalkClient("http://127.0.0.1:1", "http://127.0.0.1:1", () -> settings, JsonMapper.builder().build(),
                 Clock.systemUTC());
-        assertThatThrownBy(() -> c.userIdByMobile("13800000000"))
+        assertThatThrownBy(c::members)
                 .isInstanceOfSatisfying(DingTalkException.class, e -> assertThat(e.errcode()).isEqualTo(-1));
     }
 
