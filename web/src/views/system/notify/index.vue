@@ -303,7 +303,7 @@ function errorText(row: NotifyMessageRow) {
                 <template v-if="row.dingName">{{ row.dingName }}<span v-if="row.bind === 'MANUAL'" class="dim">（手动选的）</span></template>
               </template>
             </el-table-column>
-            <el-table-column label="状态" width="150">
+            <el-table-column label="状态" width="180">
               <template #default="{ row }">
                 <StatusTag :tone="DINGTALK_USER_STATE[(row as DingTalkUserRow).state].tone">{{ stateText(row as DingTalkUserRow) }}</StatusTag>
               </template>
