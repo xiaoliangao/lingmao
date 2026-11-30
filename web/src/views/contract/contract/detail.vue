@@ -166,6 +166,12 @@ const futureDate = (date: Date) => date.getTime() > Date.now()
             <span v-for="(t, i) in detail.detail.total" :key="i" :class="{ num: !!detail.detail.formats[i] }">{{ t }}</span>
           </div>
         </section>
+
+        <section class="block">
+          <div class="block-head"><span>操作记录</span></div>
+        <DocLogList ref="logRef" :load="loadLogs" :actions="CONTRACT_LOG_ACTION"
+          :statuses="{ WAIT_SIGN: '待签回', SIGNED: '已签回', VOIDED: '已作废' }" />
+        </section>
       </div>
 
       <aside class="doc-aside">
@@ -205,13 +211,6 @@ const futureDate = (date: Date) => date.getTime() > Date.now()
           </div>
         </section>
 
-        <section class="panel">
-          <div class="panel-head">操作记录</div>
-          <div class="panel-body">
-            <DocLogList ref="logRef" :load="loadLogs" :actions="CONTRACT_LOG_ACTION"
-              :statuses="{ WAIT_SIGN: '待签回', SIGNED: '已签回', VOIDED: '已作废' }" />
-          </div>
-        </section>
       </aside>
     </div>
 

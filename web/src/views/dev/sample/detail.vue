@@ -188,6 +188,11 @@ const props = computed(() => {
             </el-table-column>
           </el-table>
         </section>
+
+        <section class="block">
+          <div class="block-head"><span>操作记录</span></div>
+        <DocLogList ref="logRef" :load="loadLogs" :actions="SAMPLE_LOG_ACTION" :statuses="LOG_STATUSES" />
+        </section>
       </div>
 
       <aside class="doc-aside">
@@ -200,12 +205,6 @@ const props = computed(() => {
               <dt>转出</dt>
               <dd>{{ detail.styleCount ? `${detail.styleCount} 个款` : '—' }}</dd>
             </dl>
-          </div>
-        </section>
-        <section class="panel">
-          <div class="panel-head">操作记录</div>
-          <div class="panel-body">
-            <DocLogList ref="logRef" :load="loadLogs" :actions="SAMPLE_LOG_ACTION" :statuses="LOG_STATUSES" />
           </div>
         </section>
       </aside>
