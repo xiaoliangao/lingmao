@@ -75,6 +75,8 @@ services:
       SCM_DINGTALK_APP_KEY: ${SCM_DINGTALK_APP_KEY:-}
       SCM_DINGTALK_APP_SECRET: ${SCM_DINGTALK_APP_SECRET:-}
       SCM_DINGTALK_AGENT_ID: ${SCM_DINGTALK_AGENT_ID:-}
+      # 试用环境的「切换账号」：测试账号登录名的开头（如 test_）；正式环境空着
+      SCM_TRIAL_SWITCH_PREFIX: ${SCM_TRIAL_SWITCH_PREFIX:-}
       # 助手来取模型参数时验它（RFC 022 §7）；空着那个接口当不存在，助手只用 .env 里的 ASSISTANT_LLM_*
       ASSISTANT_INTERNAL_KEY: ${ASSISTANT_INTERNAL_KEY:-}
     volumes:

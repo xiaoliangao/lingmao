@@ -177,7 +177,7 @@ async function toggle(): Promise<boolean> {
   saving.value = true
   try {
     data.value = await aiSwitchApi.set(on)
-    if (user.info) user.info.features = { ai: data.value.enabled }
+    if (user.info) user.info.features = { ...user.info.features, ai: data.value.enabled }
     ElMessage.success(on ? 'AI 功能已打开' : 'AI 功能已关闭')
   } finally {
     saving.value = false

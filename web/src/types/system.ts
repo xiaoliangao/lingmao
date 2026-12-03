@@ -18,8 +18,11 @@ export interface UserInfo {
    * 用户上设的停用了、或者没设，启用的只有一个就是那个；不止一个时是 null，单据上自己选
    */
   defaultCompany: { id: string; name: string } | null
-  /** 功能开关，只决定入口显示不显示（真正的拦截在后端）。ai：AI 功能统一开关（RFC 017 §3.7），改了要刷新页面才变 */
-  features: { ai: boolean }
+  /**
+   * 功能开关，只决定入口显示不显示（真正的拦截在后端）。ai：AI 功能统一开关（RFC 017 §3.7），改了要刷新页面才变。
+   * switchUser：出不出「切换账号」——试用环境配了测试账号的登录名开头，而且我是超级管理员或测试账号
+   */
+  features: { ai: boolean; switchUser?: boolean }
   /** 数据范围是"全部"（PRD §3.2）：只有这样的人，单据列表上才出"我的 / 全部"切换；"本人"范围的切了也只看得到自己的 */
   canSeeAll: boolean
   /**
@@ -47,6 +50,18 @@ export interface FactoryBrief {
  * 智能助手的短期只读令牌（RFC 017 §3.1）：交给助手服务，只能调返回数据的 GET 接口。
  * 30 分钟、不能刷新，过期了再换；AI 功能关掉、退出、改密码时提前失效
  */
+/** 能切换到的测试账号（试用环境的「切换账号」，GET /api/auth/trial-accounts） */
+export interface TrialAccount {
+  id: string
+  /** 登录名，以部署配置的开头（如 test_）开始 */
+  username: string
+  nickname: string
+  /** 角色名称 */
+  roles: string[]
+  /** 是不是现在登录的这个 */
+  current: boolean
+}
+
 export interface AssistantToken {
   token: string
   /** 过期时间，东八区 */

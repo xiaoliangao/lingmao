@@ -15,6 +15,7 @@ import com.lingmao.scm.module.system.service.DefaultCompanyProvider;
 import com.lingmao.scm.module.system.service.FactoryDirectory;
 import com.lingmao.scm.module.system.dto.FactoryBrief;
 import com.lingmao.scm.module.system.service.PermissionService;
+import com.lingmao.scm.module.system.service.TrialAccountService;
 import com.lingmao.scm.security.JwtUtil;
 import com.lingmao.scm.security.LoginFailCounter;
 import com.lingmao.scm.security.LoginSessionStore;
@@ -47,6 +48,7 @@ public class AuthServiceImpl implements AuthService {
     private final FactoryDirectory factoryDirectory;
     private final RefreshSessionService refreshSessions;
     private final AiSwitchService aiSwitchService;
+    private final TrialAccountService trialAccounts;
     private final Clock clock;
 
     /** 助手令牌的有效期（RFC 017 §3.1）：不能刷新，过期了浏览器再换一张 */
@@ -94,12 +96,13 @@ public class AuthServiceImpl implements AuthService {
         // 工厂账号（RFC 019 §7）：没有角色、菜单、权限码，前端看 factory 只开手机报工页
         FactoryBrief factory = user.getPartnerId() == null ? null : factoryDirectory.find(user.getPartnerId());
         boolean bare = mustChange || user.getPartnerId() != null;
+        java.util.List<String> roleCodes = user.getPartnerId() != null ? java.util.List.of() : permissionService.loadRoleCodes(userId);
         return new UserInfoVO(user.getId(), user.getUsername(), user.getNickname(),
-                user.getPartnerId() != null ? java.util.List.of() : permissionService.loadRoleCodes(userId),
+                roleCodes,
                 bare ? java.util.Set.of() : permissionService.loadPermissions(userId),
                 bare ? java.util.List.of() : permissionService.loadMenuTree(userId),
                 user.getPartnerId() != null ? null : defaultCompanyProvider.resolve(user.getDefaultCompanyId()),
-                new FeaturesVO(aiSwitchService.enabled()),
+                new FeaturesVO(aiSwitchService.enabled(), trialAccounts.canSwitch(user, roleCodes)),
                 com.lingmao.scm.security.DataScope.current(false).isAll(),
                 mustChange,
                 factory);

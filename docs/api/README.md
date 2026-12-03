@@ -59,6 +59,8 @@
 
 登录 `POST /api/auth/login` 仍返回 `R<string>` access token，同时设置 HttpOnly / SameSite=Strict 刷新和浏览器绑定 Cookie。`POST /api/auth/refresh` 与 `POST /api/auth/logout` 均发送空 JSON `{}` 及 `X-Requested-With: XMLHttpRequest`；登出在 access 过期时也撤销有效刷新会话。前端通过同会话跨标签锁与同页 SingleFlight 合并刷新，重放保留原主体、请求体、幂等键；重放后的 403/500 仍是业务失败，不能据此再次刷新或登出。改密、重置、停用或删除使既有会话失效。升级时旧无版本会话要求重新登录，精确 Cookie 和轮换窗口见 [生产加固公共契约](../architecture/production-contract.md#登录刷新与日志导出接线a2--a3)。
 
+试用环境的「切换账号」：部署配置 `SCM_TRIAL_SWITCH_PREFIX`（如 `test_`）填了才开，登录名以它开头的是测试账号；超级管理员和测试账号的 `features.switchUser` 为 true。`GET /api/auth/trial-accounts` 列启用的测试账号 `TrialAccount { id, username, nickname, roles（角色名称）, current }`；`POST /api/auth/trial-accounts/{id}/switch`（发 `{}` 和 `X-Requested-With: XMLHttpRequest`）不用密码换成它：和登录一样写 Cookie、返回新 token，当前的访问令牌和刷新会话作废，前端调完整页重新载入。没开、我不能切换、目标不是测试账号回 code 403。正式环境不填，两个接口都是 403。
+
 智能助手的令牌（RFC 017 §3.1）：`POST /api/auth/assistant-token`（发 `{}`，要 `assistant:chat:use`，没有时回 code 403）用当前登录换一张 `AssistantToken { token, expiresAt }`，30 分钟、不能刷新，交给助手服务替这个人调接口，登录令牌本身不交出去。前端用 `authApi.assistantToken()`：登录令牌过期时和普通请求一样先用 Cookie 刷新再换。
 
 - 能调的：返回数据（`R`）的 GET 接口。非 GET（含 HEAD）、导出、下载、模板、盘点表，以及工艺单 Excel 预览、供应商银行账号，一律 HTTP 403；返回里的文件地址（图片、附件）是空的，不发签名地址。
@@ -109,7 +111,7 @@
 - **受控字段**：本轮 A2 收紧为后端物理剥离。`techpack:cost:query` 控制物料、BOM、采购和库存成本；`order:price:query` 单独控制订单销售报价；`production:price:query` 单独控制生产成交/参考价及 PROCESS 加工价档案。权限不互相隐含授予。供应商联系方式由 `supplier:supplier:contact` 控制，银行信息由 `supplier:supplier:bank` 控制。无权限字段不返回掩码/null，详情、列表、嵌套快照、系统摘要、导出保持一致。编辑请求不得把省略字段清零或越权改价，详见 `docs/architecture/production-contract.md`。
 - **新建、保存的返回**：新建单据返回 `DocSaved { id, no, version }`（有的多几个字段），保存草稿返回新的 `version`。"存草稿并提交"拿它接着调 `submit`，不用再取一次详情。
 - **主体**：单据上的 `companyId` 必填。新建时默认填我的默认主体：登录信息（`GET /api/auth/me`）里的 `defaultCompany`，页面用 `user.defaultCompanyId`。它是 `null`（没设默认主体、启用的主体又不止一个）时空着，让人选。
-- **功能开关**：登录信息里的 `features`，现在只有 `ai`（AI 功能统一开关，RFC 017 §3.7）。只用来决定入口显示不显示，拦截在后端；超级管理员在管理后台改了以后，别人刷新页面才变。
+- **功能开关**：登录信息里的 `features`：`ai`（AI 功能统一开关，RFC 017 §3.7），`switchUser`（出不出「切换账号」，见 §3.1）。只用来决定入口显示不显示，拦截在后端；超级管理员在管理后台改了以后，别人刷新页面才变。
 
 ### 3.4 选数据
 
@@ -296,4 +298,5 @@ cd web && pnpm dev:mock
 | 11-30 | 加识别服务和对账单识别（[09](09-对账.md) §2.5、§5，RFC 022，V73）：管理后台配看图模型，对账单上传照片、PDF 认成表、核对后比对；钉钉参数能在消息推送页填（[06](06-首页.md) §2.7），没填 AgentId 用机器人单聊 |
 | 11-30 | 钉钉按名字找人，不按手机号（[06](06-首页.md) §2.7，RFC 022 §3.1，V74）：加"钉钉里是谁"五个接口；货期预警只发对上了钉钉的人 |
 | 11-30 | AI 功能和对账单识别一个开关、一个 Key（[09](09-对账.md) §5，RFC 022 §7，V75）：`/api/admin/ocr` 的配置改成 `/api/admin/ai-model`（加 `assistantModel`、`visionModel`、`mode`），识别要开着 AI 功能；`/api/admin/ocr/tasks` 不变 |
+| 12-03 | §3.1 加试用环境的「切换账号」：`GET /api/auth/trial-accounts`、`POST /api/auth/trial-accounts/{id}/switch`；§3.3 `features` 加 `switchUser`。部署配置 `SCM_TRIAL_SWITCH_PREFIX` 填了才开，正式环境不填 |
 | 11-27 | 工厂账号（RFC 019 §7，Q02）：05 §3.8b；`/api/auth/me` 加 `factory`；用户的新增、修改加 `partnerId`，列表行加 `partnerId`、`partnerName`；内部账号品类线至少一条的校验从注解挪到后端逻辑（工厂账号不要品类线） |

@@ -90,3 +90,7 @@ scm:
     app-key: ${SCM_DINGTALK_APP_KEY:}
     app-secret: ${SCM_DINGTALK_APP_SECRET:}
     agent-id: ${SCM_DINGTALK_AGENT_ID:}
+  # 试用环境的「切换账号」：登录名以它开头的是测试账号（如 test_），超级管理员和测试账号能直接换成任何一个测试账号、不用密码。
+  # 只在试用、测试环境填；正式环境空着，接口一律 403、页面不出入口
+  trial:
+    switch-prefix: ${SCM_TRIAL_SWITCH_PREFIX:}
