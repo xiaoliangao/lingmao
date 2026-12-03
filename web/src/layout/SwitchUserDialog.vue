@@ -14,6 +14,8 @@ const visible = defineModel<boolean>({ required: true })
 const tabs = useTabsStore()
 const list = ref<TrialAccount[]>([])
 const loading = ref(false)
+/** 列表没取到（网络断了、超时）：和"还没有测试账号"分开说，不然像是账号没建 */
+const failed = ref(false)
 const keyword = ref('')
 const switching = ref<string | null>(null)
 
@@ -27,11 +29,21 @@ watch(visible, async (open) => {
   if (!open) return
   keyword.value = ''
   loading.value = true
+  failed.value = false
   try {
     list.value = await authApi.trialAccounts()
+  } catch {
+    list.value = []
+    failed.value = true
   } finally {
     loading.value = false
   }
+})
+
+const emptyText = computed(() => {
+  if (loading.value) return ' '
+  if (failed.value) return '没取到账号列表，关掉再打开试一次'
+  return list.value.length ? '没有对得上的账号' : '还没有测试账号'
 })
 
 async function switchTo(account: TrialAccount) {
@@ -57,15 +69,15 @@ async function switchTo(account: TrialAccount) {
 </script>
 
 <template>
-  <el-dialog v-model="visible" title="切换账号" width="560px" append-to-body>
+  <el-dialog v-model="visible" title="切换账号" width="640px" append-to-body>
     <el-input v-model="keyword" placeholder="按名字、角色找" clearable class="search" />
-    <el-table v-loading="loading" :data="shown" max-height="420" :empty-text="loading ? ' ' : list.length ? '没有对得上的账号' : '还没有测试账号'">
-      <el-table-column label="名字" prop="nickname" min-width="120" />
-      <el-table-column label="角色" min-width="180">
+    <el-table v-loading="loading" :data="shown" max-height="420" :empty-text="emptyText">
+      <el-table-column label="名字" prop="nickname" min-width="160" />
+      <el-table-column label="角色" min-width="140">
         <template #default="{ row }">{{ row.roles.join('、') || '没有角色' }}</template>
       </el-table-column>
-      <el-table-column label="登录名" prop="username" class-name="code" min-width="140" />
-      <el-table-column label="" width="96" align="right">
+      <el-table-column label="登录名" prop="username" class-name="code" width="150" />
+      <el-table-column label="" width="96" align="right" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <span v-if="row.current" class="current">现在是它</span>
           <el-button v-else link type="primary" :loading="switching === row.id" :disabled="switching !== null" @click="switchTo(row as TrialAccount)">切换</el-button>
