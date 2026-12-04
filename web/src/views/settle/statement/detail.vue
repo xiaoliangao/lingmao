@@ -56,16 +56,19 @@ async function load() {
   try {
     const d = await read.run(() => statementApiBase.get(id))
     if (!read.current()) return
+    // 原件和单头一起换上：网慢时先换单头，比对区已是新文件、右边还是上一份（12-04 在测试服务器上见过）
+    const files = d.compare ? await statementApiBase.theirFiles(id) : []
+    if (!read.current()) return
     // 写了还没存的说明不丢：切页签回来、别的操作后重取，照样放回去（还算没保存）
     const mine = notesDirty.value ? { ...notes } : null
     detail.value = d
+    theirFiles.value = files
     selected.value = []
     Object.keys(notes).forEach((k) => delete notes[k])
     d.compare?.rows.forEach((r) => (notes[r.key] = r.note ?? ''))
     notesGuard.markSaved()
     if (mine) Object.entries(mine).forEach(([k, v]) => { if (k in notes) notes[k] = v })
     tabs.rename(path, `对账 ${d.no}`)
-    theirFiles.value = d.compare ? await statementApiBase.theirFiles(id) : []
   } catch (e) {
     if (!read.current()) return
     if (e instanceof ApiError && e.code === 404) notFound.value = true
