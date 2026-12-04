@@ -1,6 +1,12 @@
 package com.lingmao.scm.module.basic.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
+import com.lingmao.scm.common.excel.Excel;
+import com.lingmao.scm.common.excel.ExcelColumn;
+import com.lingmao.scm.common.excel.ExcelImport;
+import com.lingmao.scm.common.excel.ExcelSchema;
+import com.lingmao.scm.common.excel.ImportError;
+import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.mybatis.Updates;
 import com.lingmao.scm.module.basic.dto.SizeGroupCreateReq;
@@ -10,9 +16,11 @@ import com.lingmao.scm.module.basic.entity.SizeGroupItem;
 import com.lingmao.scm.module.basic.mapper.SizeGroupItemMapper;
 import com.lingmao.scm.module.basic.mapper.SizeGroupMapper;
 import com.lingmao.scm.module.basic.service.SizeGroupService;
+import com.lingmao.scm.module.system.service.FileImportService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -27,9 +35,64 @@ import java.util.stream.Collectors;
 @RequiredArgsConstructor
 public class SizeGroupServiceImpl implements SizeGroupService {
 
-    /** 尺码之间的分隔：空白、半角全角逗号、顿号 */
-    private static final String SEPARATORS = "[\\s,，、]+";
+    /** 尺码之间的分隔：空白、逗号、顿号、分号和竖线 */
+    private static final String SEPARATORS = "(?U)[\\s,，、;；|｜]+";
     static final int MAX_SIZE_LENGTH = 16;
+
+    private final FileImportService imports;
+    private static final ExcelSchema<SizeGroupCreateReq> TEMPLATE = ExcelSchema.of("尺码组", SizeGroupCreateReq::new,
+            ExcelColumn.text("尺码组名称", SizeGroupCreateReq::getName, SizeGroupCreateReq::setName).required().maxLength(50),
+            ExcelColumn.text("尺码", SizeGroupCreateReq::getSizes, SizeGroupCreateReq::setSizes).required().example("S M L XL"),
+            ExcelColumn.text("基码", SizeGroupCreateReq::getBaseSize, SizeGroupCreateReq::setBaseSize).maxLength(16));
+
+    private record ImportRow(String name, List<String> sizes, String base) {}
+
+    @Override
+    public byte[] importTemplate() {
+        return Excel.template(TEMPLATE);
+    }
+
+    @Override
+    public ImportResult importExcel(MultipartFile file) {
+        return imports.execute("size-group", "global", "basic:basics:add", file, Map.of(),
+                () -> readImport(Excel.read(TEMPLATE, file)), this::writeImport);
+    }
+
+    private List<ImportRow> readImport(ExcelImport<SizeGroupCreateReq> sheet) {
+        List<ImportRow> rows = new ArrayList<>();
+        for (var line : sheet.lines()) {
+            SizeGroupCreateReq data = line.data();
+            try {
+                List<String> sizes = parse(data.getSizes());
+                if (sizes.isEmpty()) throw new BizException(400, "至少填一个尺码");
+                rows.add(new ImportRow(data.getName(), sizes, baseSize(sizes, data.getBaseSize())));
+            } catch (BizException e) {
+                sheet.error(line.row(), e.getMessage().startsWith("基码") ? "基码" : "尺码", e.getMessage());
+            }
+        }
+        sheet.dataOrThrow();
+        return rows;
+    }
+
+    private ImportResult writeImport(List<ImportRow> rows) {
+        int created = 0, added = 0;
+        for (ImportRow row : rows) {
+            SizeGroup group = sizeGroupMapper.selectOne(new LambdaQueryWrapper<SizeGroup>()
+                    .eq(SizeGroup::getName, row.name()).last("FOR UPDATE"));
+            if (group == null) {
+                insertGroup(row.name(), row.base(), row.sizes());
+                created++;
+                added += row.sizes().size();
+            } else {
+                List<SizeGroupItem> current = items(List.of(group.getId())).getOrDefault(group.getId(), List.of());
+                Set<String> have = current.stream().map(SizeGroupItem::getSizeCode).collect(Collectors.toSet());
+                List<String> missing = row.sizes().stream().filter(s -> !have.contains(s)).toList();
+                if (!missing.isEmpty()) insertItems(group.getId(), missing, current.stream().mapToInt(SizeGroupItem::getSeq).max().orElse(0) + 1);
+                added += missing.size();
+            }
+        }
+        return ImportResult.of(rows.size(), List.of(new ImportError(0, null, "新建 " + created + " 组、加了 " + added + " 个尺码")));
+    }
 
     private final SizeGroupMapper sizeGroupMapper;
     private final SizeGroupItemMapper sizeGroupItemMapper;
@@ -72,12 +135,20 @@ public class SizeGroupServiceImpl implements SizeGroupService {
         if (sizes.isEmpty()) {
             throw new BizException(400, "至少填一个尺码");
         }
-        String base = Texts.upper(req.getBaseSize());
+        return insertGroup(name, baseSize(sizes, req.getBaseSize()), sizes);
+    }
+
+    private static String baseSize(List<String> sizes, String value) {
+        String base = Texts.upper(value);
         if (base == null) {
             base = sizes.get((sizes.size() - 1) / 2);   // 基码默认取中间那个（PRD §6.1.3），偶数个取靠前的
         } else if (!sizes.contains(base)) {
             throw new BizException("基码 " + base + " 不在这组尺码里");
         }
+        return base;
+    }
+
+    private long insertGroup(String name, String base, List<String> sizes) {
         SizeGroup group = new SizeGroup();
         group.setName(name);
         group.setBaseSize(base);
@@ -136,7 +207,7 @@ public class SizeGroupServiceImpl implements SizeGroupService {
     }
 
     /**
-     * 拆开一串尺码：按空白、逗号、顿号拆，转大写，每个 1-16 个字；这次填的互相重复报 1000。
+     * 拆开一串尺码：按统一分隔符拆，转大写，每个 1-16 个字；这次填的互相重复报 1000。
      * 保持填的顺序
      */
     static List<String> parse(String text) {
@@ -149,7 +220,7 @@ public class SizeGroupServiceImpl implements SizeGroupService {
             if (size == null) {
                 continue;
             }
-            if (size.length() > MAX_SIZE_LENGTH) {
+            if (size.codePointCount(0, size.length()) > MAX_SIZE_LENGTH) {
                 throw new BizException(400, "尺码 " + size + " 太长了，最多 " + MAX_SIZE_LENGTH + " 个字");
             }
             if (!sizes.add(size)) {

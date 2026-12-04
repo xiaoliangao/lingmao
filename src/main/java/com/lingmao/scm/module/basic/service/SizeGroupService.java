@@ -1,10 +1,12 @@
 package com.lingmao.scm.module.basic.service;
 
+import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.module.basic.dto.SizeGroupCreateReq;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
+import org.springframework.web.multipart.MultipartFile;
 
-import java.util.List;
 import java.util.Collection;
+import java.util.List;
 import java.util.Map;
 
 /**
@@ -23,6 +25,10 @@ public interface SizeGroupService {
 
     /** 款式批量展开矩阵时一次取组头、一次取尺码；缺失引用仍报 404。 */
     Map<Long, SizeGroupVO> getByIds(Collection<Long> ids);
+
+    byte[] importTemplate();
+
+    ImportResult importExcel(MultipartFile file);
 
     Long create(SizeGroupCreateReq req);
 

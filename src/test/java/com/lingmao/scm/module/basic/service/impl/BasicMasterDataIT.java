@@ -1,6 +1,8 @@
 package com.lingmao.scm.module.basic.service.impl;
 
 import com.lingmao.scm.IntegrationTest;
+import com.lingmao.scm.TestIdentity;
+import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.basic.dto.CompanySaveReq;
 import com.lingmao.scm.module.basic.dto.SizeGroupCreateReq;
@@ -10,12 +12,16 @@ import com.lingmao.scm.module.basic.dto.WarehouseVO;
 import com.lingmao.scm.module.basic.service.CompanyService;
 import com.lingmao.scm.module.basic.service.SizeGroupService;
 import com.lingmao.scm.module.basic.service.WarehouseService;
+import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.mock.web.MockMultipartFile;
 
+import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CyclicBarrier;
@@ -153,6 +159,49 @@ class BasicMasterDataIT {
         }
         assertThat(rejected).isEqualTo(1);
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM bas_company WHERE status = 1", Integer.class)).isEqualTo(1);
+    }
+
+    @Test
+    void sizeGroupImportValidatesAllRowsAndAppendsOnlyNewSizes() throws IOException {
+        long user = 900518L;
+        var permissions = List.of("basic:basics:add");
+        TestIdentity.grant(jdbcTemplate, user, permissions);
+        TestIdentity.login(user, permissions);
+        String name = "导入尺码" + System.nanoTime();
+        try {
+            var invalid = sizeSheet(name, "M L", "M", "新组" + name, "1 1", "");
+            assertThatThrownBy(() -> sizeGroupService.importExcel(invalid)).isInstanceOfSatisfying(BizException.class, e -> {
+                assertThat(e.getCode()).isEqualTo(1003);
+                assertThat(e.getData().toString()).contains("1 填了两次");
+            });
+            assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM bas_size_group WHERE name = ?", Integer.class, name)).isZero();
+            var file = sizeSheet(name, "XS　S；M|L", "", name, "L、160/64A", "L");
+            var result = sizeGroupService.importExcel(file);
+            assertThat(result.total()).isEqualTo(2);
+            assertThat(result.notes().getFirst().message()).isEqualTo("新建 1 组、加了 5 个尺码");
+            long id = jdbcTemplate.queryForObject("SELECT id FROM bas_size_group WHERE name = ?", Long.class, name);
+            var group = sizeGroupService.getById(id);
+            assertThat(group.baseSize()).isEqualTo("S");
+            assertThat(group.sizes()).containsExactly("XS", "S", "M", "L", "160/64A");
+        } finally {
+            TestIdentity.clear();
+        }
+    }
+
+    private static MockMultipartFile sizeSheet(String... values) throws IOException {
+        try (var book = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
+            var sheet = book.createSheet("尺码组");
+            var header = sheet.createRow(0);
+            header.createCell(0).setCellValue("尺码组名称");
+            header.createCell(1).setCellValue("尺码");
+            header.createCell(2).setCellValue("基码");
+            for (int i = 0; i < values.length; i += 3) {
+                var row = sheet.createRow(1 + i / 3);
+                for (int col = 0; col < 3; col++) row.createCell(col).setCellValue(values[i + col]);
+            }
+            book.write(out);
+            return new MockMultipartFile("file", "尺码组.xlsx", Excel.CONTENT_TYPE, out.toByteArray());
+        }
     }
 
     /** 规则：尺码一次批量插进去，顺序、基码对；追加接在后面；删尺码组连尺码一起删 */

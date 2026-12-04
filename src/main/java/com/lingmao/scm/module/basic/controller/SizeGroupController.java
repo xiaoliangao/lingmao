@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.controller;
 
+import com.lingmao.scm.common.excel.Excel;
+import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.basic.dto.SizeAppendReq;
@@ -11,6 +13,8 @@ import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.tags.Tag;
 import jakarta.validation.Valid;
 import lombok.RequiredArgsConstructor;
+import org.springframework.http.MediaType;
+import org.springframework.http.ResponseEntity;
 import org.springframework.security.access.prepost.PreAuthorize;
 import org.springframework.web.bind.annotation.DeleteMapping;
 import org.springframework.web.bind.annotation.GetMapping;
@@ -19,7 +23,9 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -42,6 +48,21 @@ public class SizeGroupController {
     @GetMapping("/options")
     public R<List<SizeGroupVO>> options() {
         return R.ok(sizeGroupService.options());
+    }
+
+    @Operation(summary = "下载尺码组导入模板")
+    @GetMapping("/import-template")
+    @PreAuthorize("hasAuthority('basic:basics:add')")
+    public ResponseEntity<byte[]> template() {
+        return Excel.download("尺码组导入模板.xlsx", sizeGroupService.importTemplate());
+    }
+
+    @Operation(summary = "整批导入尺码组，已有组追加新尺码")
+    @PostMapping(value = "/import", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('basic:basics:add')")
+    @OperLog(module = "尺码组", action = "导入")
+    public R<ImportResult> importExcel(@RequestParam("file") MultipartFile file) {
+        return R.ok(sizeGroupService.importExcel(file));
     }
 
     @Operation(summary = "详情")

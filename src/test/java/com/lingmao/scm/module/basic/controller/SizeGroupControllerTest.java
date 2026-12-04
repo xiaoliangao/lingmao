@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.basic.controller;
 
+import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
 import com.lingmao.scm.module.basic.service.SizeGroupService;
 import org.junit.jupiter.api.Test;
@@ -17,7 +18,9 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @WebMvcTest(SizeGroupController.class)
@@ -65,4 +68,13 @@ class SizeGroupControllerTest {
                 .andExpect(jsonPath("$.data[0].sizes[1]").value("M"))
                 .andExpect(jsonPath("$.data[0].baseSize").value("M"));
     }
+    @Test
+    void importTemplateAndUpload() throws Exception {
+        byte[] bytes = {1, 2};
+        when(sizeGroupService.importTemplate()).thenReturn(bytes);
+        mockMvc.perform(get("/api/size-groups/import-template")).andExpect(content().bytes(bytes));
+        when(sizeGroupService.importExcel(any())).thenReturn(ImportResult.of(2, List.of()));
+        mockMvc.perform(multipart("/api/size-groups/import").file("file", bytes)).andExpect(jsonPath("$.data.total").value(2));
+    }
+
 }

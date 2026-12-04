@@ -103,6 +103,14 @@ class SizeGroupServiceImplTest {
                 .hasMessageContaining("尺码 S 填了两次");
     }
 
+    @Test
+    void splitSupportsAllSeparatorsAndKeepsSlash() {
+        assertThat(SizeGroupServiceImpl.parse("s　M\nL,XL，XXL、3XL;4XL；5XL||160/64A"))
+                .containsExactly("S", "M", "L", "XL", "XXL", "3XL", "4XL", "5XL", "160/64A");
+        String tooLong = "ABCDEFGHIJKLMNOPQ";
+        assertThatThrownBy(() -> SizeGroupServiceImpl.parse(tooLong)).isInstanceOf(BizException.class).hasMessageContaining(tooLong);
+    }
+
     @SuppressWarnings("unchecked")
     private List<SizeGroupItem> capturedItems() {
         ArgumentCaptor<Collection<SizeGroupItem>> rows = ArgumentCaptor.captor();
