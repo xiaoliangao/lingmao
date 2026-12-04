@@ -118,6 +118,7 @@ class PurchaseStockHandlerTest {
     void check_doneByOffset_canStillReceive() {
         PurchaseOrderItem covered = item("95", "0");
         covered.setOffsetInQty(new BigDecimal("5"));
+        covered.setPendingQty(covered.getQty().subtract(covered.arrived()).max(BigDecimal.ZERO));
         when(poMapper.lockById(5L)).thenReturn(po(DocStatus.DONE));
         when(itemMapper.selectByOrder(5L)).thenReturn(List.of(covered), List.of(item("100", "0")));
 
@@ -132,6 +133,7 @@ class PurchaseStockHandlerTest {
     void check_doneByOffset_onlyCoveredLinesCanReceive() {
         PurchaseOrderItem covered = item("95", "0");
         covered.setOffsetInQty(new BigDecimal("5"));
+        covered.setPendingQty(covered.getQty().subtract(covered.arrived()).max(BigDecimal.ZERO));
         PurchaseOrderItem full = item("100", "0");
         full.setId(12L);
         full.setSeq(2);
@@ -150,6 +152,7 @@ class PurchaseStockHandlerTest {
     void check_offsetOnly_cannotReturn() {
         PurchaseOrderItem onlyOffset = item("0", "0");
         onlyOffset.setOffsetInQty(new BigDecimal("50"));
+        onlyOffset.setPendingQty(onlyOffset.getQty().subtract(onlyOffset.arrived()).max(BigDecimal.ZERO));
         when(poMapper.lockById(5L)).thenReturn(po(DocStatus.RUNNING));
         when(itemMapper.selectByOrder(5L)).thenReturn(List.of(onlyOffset));
 
@@ -248,6 +251,7 @@ class PurchaseStockHandlerTest {
         i.setQty(new BigDecimal("100"));
         i.setReceivedQty(new BigDecimal(received));
         i.setReturnedQty(new BigDecimal(returned));
+        i.setPendingQty(i.getQty().subtract(i.arrived()).max(BigDecimal.ZERO));
         return i;
     }
 

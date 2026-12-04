@@ -98,7 +98,7 @@ class FactoryAccountIT {
         assertThat(send(token, "GET", "/api/factory-orders/" + other.order(), null, null).code()).as("别家的单当不存在").isEqualTo(404);
 
         Map<String, Object> report = Map.of("action", "START", "actualStart", java.time.LocalDate.now().minusDays(1).toString(),
-                "doneQty", 50, "remark", "工厂自己报");
+                "doneQty", 999, "cutItems", List.of(Map.of("prdOrderItemId", mine.item(), "cutQty", 50)), "remark", "工厂自己报");
         Reply ok = send(token, "POST", "/api/production-orders/" + mine.order() + "/nodes/" + mine.node() + "/reports", report, mine.company());
         assertThat(ok.code()).as(ok.body().toString()).isZero();
         assertThat(jdbc.queryForObject("SELECT done_qty FROM prd_node WHERE id = ?", Integer.class, mine.node())).isEqualTo(50);
@@ -110,6 +110,7 @@ class FactoryAccountIT {
                 Map.of("items", List.of(Map.of("prdOrderItemId", mine.item(), "cutQty", 198))), mine.company());
         assertThat(cut.code()).as(cut.body().toString()).isZero();
         assertThat(jdbc.queryForObject("SELECT cut_qty FROM prd_order_item WHERE id = ?", Integer.class, mine.item())).isEqualTo(198);
+        assertThat(jdbc.queryForObject("SELECT done_qty FROM prd_node WHERE id = ?", Integer.class, mine.node())).isEqualTo(198);
         Reply cutOther = send(token, "PUT", "/api/production-orders/" + other.order() + "/cut-qty",
                 Map.of("items", List.of(Map.of("prdOrderItemId", other.item(), "cutQty", 198))), other.company());
         assertThat(cutOther.code()).isEqualTo(404);

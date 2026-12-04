@@ -18,6 +18,9 @@ import com.lingmao.scm.module.board.dto.OrderMarginQuery;
 import com.lingmao.scm.module.board.dto.OrderMarginRow;
 import com.lingmao.scm.module.board.dto.PerfQuery;
 import com.lingmao.scm.module.board.dto.PerfResult;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalPage;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalQuery;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalRow;
 import com.lingmao.scm.module.board.dto.PurchasePerfRow;
 import com.lingmao.scm.module.board.dto.StaleMaterialQuery;
 import com.lingmao.scm.module.board.dto.StaleMaterialRow;
@@ -34,6 +37,8 @@ import com.lingmao.scm.security.LineScope;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Isolation;
+import org.springframework.transaction.annotation.Transactional;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -82,6 +87,44 @@ public class ReportServiceImpl implements ReportService {
         if (ChronoUnit.DAYS.between(from, to) >= MAX_RANGE_DAYS) {
             throw new BizException(400, "日期范围最长一年");
         }
+    }
+
+    @Override
+    @Transactional(readOnly = true, isolation = Isolation.REPEATABLE_READ)
+    public PurchaseArrivalPage purchaseArrival(PurchaseArrivalQuery query) {
+        DataScope scope = DataScope.current(false);
+        var totals = reportMapper.arrivalTotals(query, scope);
+        var rows = reportMapper.arrivals(query, scope, query.getSize(), (query.getPage() - 1) * query.getSize());
+        return new PurchaseArrivalPage(rows, totals.stream().mapToLong(ReportMapper.ArrivalTotal::count).sum(), totals.stream()
+                .map(s -> new PurchaseArrivalPage.Sum(s.unit(), s.qty(), s.inQty(), s.pendingQty())).toList());
+    }
+
+    @Override
+    public byte[] exportArrival(PurchaseArrivalQuery query) {
+        var rows = reportMapper.arrivals(query, DataScope.current(false), Excel.MAX_EXPORT_ROWS + 1L, 0);
+        if (rows.size() > Excel.MAX_EXPORT_ROWS) throw new BizException("要导出的采购行太多，请缩小筛选范围");
+        Map<String, String> units = dictDataService.labels("unit");
+        Map<String, String> states = Map.of("NONE", "未到货", "PARTIAL", "部分到货", "DONE", "已到齐");
+        ExcelSchema<PurchaseArrivalRow> schema = ExcelSchema.of("采购到货", () -> null,
+                ExcelColumn.text("采购单号", PurchaseArrivalRow::purchaseNo, null),
+                ExcelColumn.date("下单日期", PurchaseArrivalRow::orderDate, null),
+                ExcelColumn.text("主体", PurchaseArrivalRow::companyName, null),
+                ExcelColumn.text("供应商", PurchaseArrivalRow::supplierName, null),
+                ExcelColumn.text("物料编码", PurchaseArrivalRow::materialCode, null),
+                ExcelColumn.text("物料名称", PurchaseArrivalRow::materialName, null),
+                ExcelColumn.text("颜色", PurchaseArrivalRow::colorName, null),
+                ExcelColumn.text("规格", PurchaseArrivalRow::spec, null),
+                ExcelColumn.text("采购单位", r -> units.getOrDefault(r.unit(), r.unit()), null),
+                ExcelColumn.decimal("订单数", 3, PurchaseArrivalRow::qty, null),
+                ExcelColumn.decimal("已入库", 3, PurchaseArrivalRow::inQty, null),
+                ExcelColumn.decimal("冲入", 3, PurchaseArrivalRow::offsetIn, null),
+                ExcelColumn.decimal("冲出", 3, PurchaseArrivalRow::offsetOut, null),
+                ExcelColumn.decimal("待送货", 3, PurchaseArrivalRow::pendingQty, null),
+                ExcelColumn.date("交期", PurchaseArrivalRow::deliveryDate, null),
+                ExcelColumn.date("预计到货", PurchaseArrivalRow::expectedDate, null),
+                ExcelColumn.text("到货状态", r -> states.get(r.state()), null),
+                ExcelColumn.text("采购员", PurchaseArrivalRow::buyerName, null));
+        return Excel.export(schema, rows);
     }
 
     // ---------------------------------------------------------------- 供应商绩效

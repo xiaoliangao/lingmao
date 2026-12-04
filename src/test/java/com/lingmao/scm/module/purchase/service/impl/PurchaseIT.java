@@ -1,9 +1,8 @@
 package com.lingmao.scm.module.purchase.service.impl;
 
 import com.lingmao.scm.IntegrationTest;
-import com.lingmao.scm.TestIdentity;
-import com.lingmao.scm.module.purchase.dto.OrderKittingVO;
 import com.lingmao.scm.TestColors;
+import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
@@ -11,6 +10,8 @@ import com.lingmao.scm.module.biz.dto.DocRef;
 import com.lingmao.scm.module.biz.dto.DocSaved;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.ReferenceService;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalQuery;
+import com.lingmao.scm.module.board.service.ReportService;
 import com.lingmao.scm.module.inventory.dto.InvDocFromSourceReq;
 import com.lingmao.scm.module.inventory.entity.InvDocType;
 import com.lingmao.scm.module.inventory.service.InvDocService;
@@ -23,6 +24,7 @@ import com.lingmao.scm.module.purchase.dto.FromReorderReq;
 import com.lingmao.scm.module.purchase.dto.MrpCalcDetailVO;
 import com.lingmao.scm.module.purchase.dto.MrpCreateReq;
 import com.lingmao.scm.module.purchase.dto.MrpItemVO;
+import com.lingmao.scm.module.purchase.dto.OrderKittingVO;
 import com.lingmao.scm.module.purchase.dto.PendingArrivalQuery;
 import com.lingmao.scm.module.purchase.dto.PendingArrivalRowVO;
 import com.lingmao.scm.module.purchase.dto.PurchaseCreateReq;
@@ -49,15 +51,15 @@ import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
-import javax.sql.DataSource;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
-import java.util.concurrent.ThreadLocalRandom;
-import java.util.concurrent.Executors;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.TimeUnit;
 import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
+import javax.sql.DataSource;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -665,7 +667,11 @@ class PurchaseIT {
         long po1 = approvedStockPo(f, "1000", null);
         long po2 = approvedStockPo(f, "1000", null, otherWarehouse);
 
-        receive(f, po1, "1050");
+        PurchaseArrivalQuery q = new PurchaseArrivalQuery();
+        q.setSupplierId(f.supplier);
+        assertThat(reportService.purchaseArrival(q).list()).extracting(r -> r.state()).containsExactly("NONE", "NONE");
+        receive(f, po1, "500");
+        receive(f, po1, "550");
         PurchaseItemVO line1 = purchaseOrderService.detail(po1).getItems().getFirst();
         PurchaseItemVO line2 = purchaseOrderService.detail(po2).getItems().getFirst();
         assertThat(line1.getOffsetOutQty()).isEqualByComparingTo("50");
@@ -690,6 +696,29 @@ class PurchaseIT {
         assertThat(purchaseOrderService.detail(po1).getStatus()).isEqualTo("DONE");
         assertThat(transit(f)).isEqualByComparingTo("530");
         assertThat(offsetLogs(po2)).isEqualTo(2);
+
+        var all = reportService.purchaseArrival(q);
+        assertThat(all.total()).isEqualTo(2);
+        assertThat(all.sums()).singleElement().satisfies(sum -> {
+            assertThat(sum.qty()).isEqualByComparingTo("2000");
+            assertThat(sum.inQty()).isEqualByComparingTo("1470");
+            assertThat(sum.pendingQty()).isEqualByComparingTo("530");
+        });
+        q.setState("OPEN");
+        assertThat(reportService.purchaseArrival(q).list()).singleElement().satisfies(r -> {
+            assertThat(r.purchaseOrderId()).isEqualTo(po2);
+            assertThat(r.state()).isEqualTo("PARTIAL");
+            assertThat(r.offsetIn()).isEqualByComparingTo("20");
+            assertThat(r.pendingQty()).isEqualByComparingTo(purchaseOrderService.detail(po2).getItems().getFirst().getPendingQty());
+        });
+        q.setState("DONE");
+        assertThat(reportService.purchaseArrival(q).list()).singleElement().satisfies(r -> {
+            assertThat(r.purchaseOrderId()).isEqualTo(po1);
+            assertThat(r.inQty()).isEqualByComparingTo("1020");
+            assertThat(r.offsetOut()).isEqualByComparingTo("20");
+            assertThat(r.pendingQty()).isZero();
+        });
+        assertThat(reportService.exportArrival(q)).isNotEmpty();
 
         receive(f, po2, "530");
         assertThat(transit(f)).isZero();

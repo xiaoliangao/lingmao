@@ -4,6 +4,7 @@ import com.lingmao.scm.config.SecurityConfig;
 import com.lingmao.scm.module.board.dto.FactoryPerfRow;
 import com.lingmao.scm.module.board.dto.OrderMarginPage;
 import com.lingmao.scm.module.board.dto.PerfResult;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalPage;
 import com.lingmao.scm.module.board.service.ReportService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.PermissionService;
@@ -33,6 +34,7 @@ import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 @WebMvcTest(ReportController.class)
@@ -89,6 +91,23 @@ class ReportControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"days\":120}"))
                 .andExpect(jsonPath("$.code").value(0));
         verify(reportService).setStaleDays(120);
+    }
+
+    @Test
+    void purchaseArrivalListAndWorkbookRequireArrivalPermission() throws Exception {
+        when(reportService.purchaseArrival(any())).thenReturn(new PurchaseArrivalPage(List.of(), 0, List.of()));
+        mockMvc.perform(get("/api/reports/purchase-arrival").with(loginAs("report:arrival:list")).param("state", "OPEN"))
+                .andExpect(jsonPath("$.data.sums").isArray());
+        mockMvc.perform(get("/api/reports/purchase-arrival").with(loginAs("report:arrival:list")).param("state", "NONE"))
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(get("/api/reports/purchase-arrival/export").with(loginAs("purchase:order:list")))
+                .andExpect(jsonPath("$.code").value(403));
+        when(clock.instant()).thenReturn(java.time.Instant.EPOCH);
+        when(clock.getZone()).thenReturn(java.time.ZoneOffset.UTC);
+        byte[] book = {1};
+        when(reportService.exportArrival(any())).thenReturn(book);
+        mockMvc.perform(get("/api/reports/purchase-arrival/export").with(loginAs("report:arrival:list")))
+                .andExpect(content().bytes(book));
     }
 
     private static RequestPostProcessor loginAs(String... permissions) {

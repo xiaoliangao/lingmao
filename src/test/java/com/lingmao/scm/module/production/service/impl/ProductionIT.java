@@ -146,7 +146,7 @@ class ProductionIT {
         assertThat(pre.styles()).singleElement().satisfies(s -> assertThat(s.skus()).hasSize(2));
         ScheduleQuoteVO quote = scheduleService.quote(orderId, f.style, f.factory);
         assertThat(quote.usable()).isTrue();
-        assertThat(quote.prices()).extracting(ScheduleQuoteVO.ModePrice::processMode).contains("CMT", "HALF", "FULL");
+        assertThat(quote.prices()).extracting(ScheduleQuoteVO.ModePrice::processMode).containsExactlyInAnyOrder("CMT", "FULL");
 
         // 超排：M 订单 60，最多 ⌊60 × 1.05⌋ = 63
         long lineM = orderLine(orderId, f.skuM);
@@ -798,14 +798,32 @@ class ProductionIT {
 
         assertThatThrownBy(() -> receiptService.registerCut(id, cutReq(itemM, 64))).isInstanceOf(BizException.class)
                 .extracting("code").isEqualTo(400);
+        var nodes = productionOrderService.detail(id).getNodes();
+        var cut = nodes.stream().filter(n -> "CUT".equals(n.getNodeCode())).findFirst().orElseThrow();
+        var other = nodes.stream().filter(n -> !"CUT".equals(n.getNodeCode())).findFirst().orElseThrow();
+        NodeReportReq report = nodeReport(NodeReportAction.START, LocalDate.now(), 999);
+        report.setCutItems(cutReq(itemM, 45).getItems());
+        assertThatThrownBy(() -> nodeService.report(id, other.getId(), report)).isInstanceOf(BizException.class).extracting("code").isEqualTo(400);
+        nodeService.report(id, cut.getId(), report);
+        assertThat(nodeService.reports(id, cut.getId())).singleElement().satisfies(r -> {
+            assertThat(r.doneQty()).isEqualTo(45);
+            assertThat(r.cutItems()).singleElement().satisfies(i -> {
+                assertThat(i.cutQty()).isEqualTo(45);
+                assertThat(i.sizeCode()).isEqualTo("M");
+                assertThat(i.skuCode()).isNotBlank();
+                assertThat(i.colorName()).isNotBlank();
+            });
+        });
         receiptService.registerCut(id, cutReq(itemM, 50));
+        assertThat(productionOrderService.detail(id).getNodes()).filteredOn(n -> "CUT".equals(n.getNodeCode()))
+                .singleElement().satisfies(n -> assertThat(n.getDoneQty()).isEqualTo(50));
         assertThat(productionOrderService.detail(id).getItems()).filteredOn(i -> i.getId() == itemM).singleElement().satisfies(i -> {
             assertThat(i.getCutQty()).isEqualTo(50);
             assertThat(i.getRemainQty()).isEqualTo(50);
             assertThat(i.getMaxReceiveQty()).isEqualTo(52);
         });
         assertThat(jdbcTemplate.queryForObject("SELECT remark FROM biz_doc_log WHERE doc_type = 'PRODUCTION_ORDER' AND doc_id = ? "
-                + "AND action = 'cut'", String.class, id)).contains("未登记 → 50");
+                + "AND action = 'cut'", String.class, id)).contains("45 → 50");
 
         assertThatThrownBy(() -> receiptService.receive(id, receiptReq(Map.of(itemM, 53), itemM, 0)))
                 .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.OVER_LIMIT));

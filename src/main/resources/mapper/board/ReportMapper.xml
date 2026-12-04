@@ -165,4 +165,43 @@
         WHERE order_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
         GROUP BY order_id, tech_pack_id
     </select>
+    <sql id="arrivalFrom">
+        FROM pur_order_item i JOIN pur_order o ON o.id = i.purchase_order_id
+        JOIN bas_material_sku k ON k.id = i.material_sku_id JOIN bas_material m ON m.id = k.material_id
+        JOIN bas_company co ON co.id = o.company_id JOIN sup_supplier s ON s.id = o.supplier_id
+        LEFT JOIN bas_color c ON c.id = k.color_id LEFT JOIN sys_user u ON u.id = o.buyer_id
+        WHERE o.status IN ('APPROVED','RUNNING','DONE','CLOSED')
+        <if test="scope.lines.limited">AND o.product_line = ANY(#{scope.lines.values, typeHandler=com.lingmao.scm.common.mybatis.StringArrayTypeHandler})</if>
+        <if test="scope.self">AND (o.create_by = #{scope.userId} OR o.buyer_id = #{scope.userId})</if>
+        <if test="q.supplierId != null">AND o.supplier_id = #{q.supplierId}</if>
+        <if test="q.buyerId != null">AND o.buyer_id = #{q.buyerId}</if>
+        <if test="q.companyId != null">AND o.company_id = #{q.companyId}</if>
+        <if test="q.dateFrom != null">AND o.order_date &gt;= #{q.dateFrom}</if>
+        <if test="q.dateTo != null">AND o.order_date &lt;= #{q.dateTo}</if>
+        <if test="q.state == 'OPEN'">AND i.pending_qty &gt; 0</if>
+        <if test="q.state == 'DONE'">AND i.pending_qty = 0</if>
+        <if test="q.keyword != null and !q.keyword.isBlank()">
+            <bind name="kw" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword)"/>
+            AND (o.no ILIKE #{kw} OR m.code ILIKE #{kw} OR m.name ILIKE #{kw})
+        </if>
+    </sql>
+
+    <select id="arrivals" resultType="com.lingmao.scm.module.board.dto.PurchaseArrivalRow">
+        SELECT o.id AS purchase_order_id, o.no AS purchase_no, o.order_date, co.short_name AS company_name,
+               s.id AS supplier_id, s.short_name AS supplier_name, m.code AS material_code, m.name AS material_name,
+               c.name AS color_name, k.spec, i.purchase_unit AS unit, i.qty, i.received_qty - i.returned_qty AS in_qty,
+               i.offset_in_qty AS offset_in, i.offset_out_qty AS offset_out, i.pending_qty,
+               coalesce(i.line_due_date, o.delivery_date) AS delivery_date, i.expect_date AS expected_date,
+               CASE WHEN i.pending_qty = 0 THEN 'DONE' WHEN i.pending_qty &gt;= i.qty THEN 'NONE' ELSE 'PARTIAL' END AS state,
+               u.nickname AS buyer_name
+        <include refid="arrivalFrom"/>
+        ORDER BY o.order_date DESC, o.id DESC, i.seq, i.id LIMIT #{limit} OFFSET #{offset}
+    </select>
+
+    <select id="arrivalTotals" resultType="com.lingmao.scm.module.board.mapper.ReportMapper$ArrivalTotal">
+        SELECT i.purchase_unit AS unit, sum(i.qty) AS qty, sum(i.received_qty - i.returned_qty) AS in_qty,
+               sum(i.pending_qty) AS pending_qty, count(*) AS count
+        <include refid="arrivalFrom"/>
+        GROUP BY i.purchase_unit ORDER BY i.purchase_unit
+    </select>
 </mapper>

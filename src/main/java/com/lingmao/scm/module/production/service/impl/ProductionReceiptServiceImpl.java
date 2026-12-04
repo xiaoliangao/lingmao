@@ -12,11 +12,11 @@ import com.lingmao.scm.module.basic.service.WarehouseService;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
-import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.ActionRequestService;
+import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.ReferenceService;
-import com.lingmao.scm.module.order.service.OrderService;
 import com.lingmao.scm.module.order.dto.OrderForProduction;
+import com.lingmao.scm.module.order.service.OrderService;
 import com.lingmao.scm.module.production.dto.CutQtyReq;
 import com.lingmao.scm.module.production.dto.ProductionReceiptVO;
 import com.lingmao.scm.module.production.dto.ReceiptCreated;
@@ -47,7 +47,6 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
@@ -77,6 +76,7 @@ public class ProductionReceiptServiceImpl implements ProductionReceiptService {
     private final SerialNoGenerator serialNoGenerator;
     private final ActionRequestService actionRequestService;
     private final Clock clock;
+    private final ProductionCuts cuts;
 
     @Override
     public List<ProductionReceiptVO> list(long prdOrderId) {
@@ -273,35 +273,8 @@ public class ProductionReceiptServiceImpl implements ProductionReceiptService {
             throw new BizException(ProductionSupport.label(p) + " 现在是「" + ProductionRules.STATUS.label(p.getStatus()).text()
                     + "」，已下单、生产中才能登记裁床数");
         }
-        Map<Long, ProductionOrderItem> lines = itemMapper.selectByOrder(prdOrderId).stream()
-                .collect(Collectors.toMap(ProductionOrderItem::getId, Function.identity()));
-        StyleOrderInfo style = styleService.orderInfos(List.of(p.getStyleId())).get(p.getStyleId());
-        Set<Long> seen = new HashSet<>();
-        List<String> changed = new ArrayList<>();
+        List<String> changed = cuts.write(p, req.getItems()).changes();
         boolean factory = CallerScope.factoryId() != null;
-        for (CutQtyReq.Item r : req.getItems()) {
-            ProductionOrderItem line = lines.get(r.getPrdOrderItemId());
-            if (line == null || !seen.add(r.getPrdOrderItemId())) {
-                throw new BizException(400, "明细和这张单对不上，请刷新后再登记");
-            }
-            Integer cut = r.getCutQty();
-            if (Objects.equals(cut, line.getCutQty())) {
-                continue;
-            }
-            if (factory && cut != null && cut == 0) {
-                throw new BizException(400, "实裁数不能填 0：没裁的空着，整个颜色尺码不做了找跟单改单");
-            }
-            String sku = skuCode(style, line.getStyleSkuId());
-            if (cut != null && cut > ProductionRules.maxPieces(line.getQty())) {
-                throw new BizException(400, sku + "：裁床数最多 " + ProductionRules.maxPieces(line.getQty()) + "（件数 " + line.getQty() + " 的 105%）");
-            }
-            int least = ProductionRules.minCut(ProductionRules.good(line));
-            if (cut != null && cut < least) {
-                throw new BizException(400, sku + "：已经回了良品 " + ProductionRules.good(line) + " 件，裁床数不能少于 " + least);
-            }
-            itemMapper.updateCut(line.getId(), cut);
-            changed.add(sku + " " + cutText(line.getCutQty()) + " → " + cutText(cut));
-        }
         if (changed.isEmpty()) {
             return;
         }
@@ -315,10 +288,6 @@ public class ProductionReceiptServiceImpl implements ProductionReceiptService {
         if (to != before) {
             support.syncOrder(p.getOrderId(), ProductionSupport.label(p) + " 登记裁床数");
         }
-    }
-
-    private static String cutText(Integer cut) {
-        return cut == null ? "未登记" : String.valueOf(cut);
     }
 
     @Override

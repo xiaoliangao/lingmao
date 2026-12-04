@@ -1,6 +1,8 @@
 package com.lingmao.scm.module.board.mapper;
 
 import com.lingmao.scm.module.board.dto.OrderMarginRow;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalQuery;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalRow;
 import com.lingmao.scm.security.DataScope;
 import com.lingmao.scm.security.LineScope;
 import org.apache.ibatis.annotations.Mapper;
@@ -17,6 +19,11 @@ import java.util.List;
  */
 @Mapper
 public interface ReportMapper {
+
+    List<PurchaseArrivalRow> arrivals(@Param("q") PurchaseArrivalQuery query, @Param("scope") DataScope scope,
+                                      @Param("limit") long limit, @Param("offset") long offset);
+    record ArrivalTotal(String unit, BigDecimal qty, BigDecimal inQty, BigDecimal pendingQty, long count) {}
+    List<ArrivalTotal> arrivalTotals(@Param("q") PurchaseArrivalQuery query, @Param("scope") DataScope scope);
 
     /** 采购行：交期在 from ~ to、单子审核过没作废；到齐日 = 入库累计够了的那天，lastDate 是最后一次入库 */
     List<PurchaseLineFact> selectPurchaseLines(@Param("from") LocalDate from, @Param("to") LocalDate to, @Param("lines") LineScope lines);

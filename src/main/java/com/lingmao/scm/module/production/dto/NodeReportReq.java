@@ -1,9 +1,9 @@
 package com.lingmao.scm.module.production.dto;
 
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
+import com.lingmao.scm.module.production.dto.CutQtyReq.Item;
 import com.lingmao.scm.module.production.entity.NodeReportAction;
 import jakarta.validation.Valid;
-import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
@@ -21,8 +21,10 @@ public class NodeReportReq {
     private NodeReportAction action;
     private LocalDate actualStart;
     private LocalDate actualFinish;
-    @Min(value = 0, message = "数量不能是负数")
     private Integer doneQty;
+    /** CUT 节点上按生产明细填的累计裁床数；null 件数表示清空。 */
+    @Size(max = 2000, message = "明细太多了")
+    private List<@Valid @NotNull(message = "裁床明细不能为空") Item> cutItems;
     @Size(max = 500, message = "备注最长 500 个字")
     private String remark;
     @Valid

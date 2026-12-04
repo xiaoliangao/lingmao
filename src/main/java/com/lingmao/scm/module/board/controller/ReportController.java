@@ -9,6 +9,8 @@ import com.lingmao.scm.module.board.dto.OrderMarginPage;
 import com.lingmao.scm.module.board.dto.OrderMarginQuery;
 import com.lingmao.scm.module.board.dto.PerfQuery;
 import com.lingmao.scm.module.board.dto.PerfResult;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalPage;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalQuery;
 import com.lingmao.scm.module.board.dto.PurchasePerfRow;
 import com.lingmao.scm.module.board.dto.StaleDaysReq;
 import com.lingmao.scm.module.board.dto.StaleMaterialQuery;
@@ -40,6 +42,20 @@ public class ReportController {
 
     private final ReportService reportService;
     private final Clock clock;
+
+    @Operation(summary = "采购到货明细及分单位合计")
+    @GetMapping("/purchase-arrival")
+    @PreAuthorize("hasAuthority('report:arrival:list')")
+    public R<PurchaseArrivalPage> purchaseArrival(@Valid PurchaseArrivalQuery query) {
+        return R.ok(reportService.purchaseArrival(query));
+    }
+
+    @Operation(summary = "导出采购到货明细")
+    @GetMapping("/purchase-arrival/export")
+    @PreAuthorize("hasAuthority('report:arrival:list')")
+    public ResponseEntity<byte[]> exportArrival(@Valid PurchaseArrivalQuery query) {
+        return Excel.download(Excel.exportFileName("采购到货", LocalDate.now(clock)), reportService.exportArrival(query));
+    }
 
     @Operation(summary = "物料供应商的采购到货及时率：按采购行，交期在这段时间里的")
     @GetMapping("/supplier-performance/materials")

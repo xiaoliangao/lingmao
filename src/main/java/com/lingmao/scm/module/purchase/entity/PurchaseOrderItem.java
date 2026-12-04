@@ -62,6 +62,10 @@ public class PurchaseOrderItem {
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private BigDecimal offsetOutQty;
 
+    /** 数据库根据采购数、收退和冲抵随行生成，所有读口共用。 */
+    @TableField(insertStrategy = FieldStrategy.NEVER, updateStrategy = FieldStrategy.NEVER)
+    private BigDecimal pendingQty;
+
     private LocalDate expectDate;
 
     private String followNote;
@@ -76,9 +80,9 @@ public class PurchaseOrderItem {
         return netReceived().add(nz(offsetInQty)).subtract(nz(offsetOutQty));
     }
 
-    /** 未入库 = 数量 − 到货，不小于 0（多收了也是 0） */
+    /** 待送货数量，含退货、冲入和冲出，读取数据库行上的合计 */
     public BigDecimal pending() {
-        return qty.subtract(arrived()).max(BigDecimal.ZERO);
+        return pendingQty;
     }
 
     private static BigDecimal nz(BigDecimal v) {

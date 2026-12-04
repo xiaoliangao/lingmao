@@ -7,6 +7,8 @@ import com.lingmao.scm.module.board.dto.OrderMarginPage;
 import com.lingmao.scm.module.board.dto.OrderMarginQuery;
 import com.lingmao.scm.module.board.dto.PerfQuery;
 import com.lingmao.scm.module.board.dto.PerfResult;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalPage;
+import com.lingmao.scm.module.board.dto.PurchaseArrivalQuery;
 import com.lingmao.scm.module.board.dto.PurchasePerfRow;
 import com.lingmao.scm.module.board.dto.StaleMaterialQuery;
 import com.lingmao.scm.module.board.dto.StaleMaterialRow;
@@ -15,6 +17,10 @@ import java.util.List;
 
 /** 报表（甲方 11-27 答 Q66、Q67、Q53，RFC 019 §3）：只读，现算 */
 public interface ReportService {
+
+    PurchaseArrivalPage purchaseArrival(PurchaseArrivalQuery query);
+
+    byte[] exportArrival(PurchaseArrivalQuery query);
 
     /** 物料供应商的采购到货及时率（按采购行） */
     PerfResult<PurchasePerfRow> purchasePerf(PerfQuery query);

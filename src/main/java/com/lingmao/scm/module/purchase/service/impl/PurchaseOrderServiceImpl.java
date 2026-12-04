@@ -54,12 +54,11 @@ import com.lingmao.scm.module.purchase.dto.PurchaseDetailVO;
 import com.lingmao.scm.module.purchase.dto.PurchaseForm;
 import com.lingmao.scm.module.purchase.dto.PurchaseItemReq;
 import com.lingmao.scm.module.purchase.dto.PurchaseItemVO;
-import com.lingmao.scm.module.purchase.dto.PurchaseOffsetVO;
 import com.lingmao.scm.module.purchase.dto.PurchaseLineDefault;
+import com.lingmao.scm.module.purchase.dto.PurchaseOffsetVO;
 import com.lingmao.scm.module.purchase.dto.PurchaseQuery;
 import com.lingmao.scm.module.purchase.dto.PurchaseRowVO;
 import com.lingmao.scm.module.purchase.dto.PurchaseSaveReq;
-import com.lingmao.scm.module.purchase.dto.PurchaseStockDocVO;
 import com.lingmao.scm.module.purchase.dto.ReorderPickItem;
 import com.lingmao.scm.module.purchase.entity.MrpCalc;
 import com.lingmao.scm.module.purchase.entity.MrpCalcItem;
@@ -1181,8 +1180,6 @@ public class PurchaseOrderServiceImpl implements PurchaseOrderService {
         Map<Long, LocalDate> calcNeed = calcNeedDates(calcIds);
 
         for (PendingArrivalRowVO r : rows) {
-            BigDecimal arrived = r.getReceivedQty().subtract(r.getReturnedQty()).add(r.getOffsetInQty()).subtract(r.getOffsetOutQty());
-            r.setPendingQty(r.getQty().subtract(arrived).max(BigDecimal.ZERO));
             LocalDate arrive = r.getExpectDate() != null ? r.getExpectDate() : r.getDueDate();
             r.setArriveDate(arrive);
             r.setDaysLeft(ChronoUnit.DAYS.between(today, arrive));

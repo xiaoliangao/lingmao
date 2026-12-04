@@ -5,14 +5,17 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.lingmao.scm.common.mybatis.JsonbTypeHandler;
+import com.lingmao.scm.module.production.dto.CutReportItem;
 import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /** 报工记录（数据库设计 §14.4）：只插不改。汇报人、汇报时间是 create_by、create_time，插入时自动填 */
 @Data
-@TableName("prd_node_report")
+@TableName(value = "prd_node_report", autoResultMap = true)
 public class NodeReport {
 
     @TableId(type = IdType.AUTO)
@@ -29,6 +32,9 @@ public class NodeReport {
     private LocalDate actualFinish;
 
     private Integer doneQty;
+
+    @TableField(typeHandler = JsonbTypeHandler.class)
+    private List<CutReportItem> cutItems;
 
     private String remark;
 

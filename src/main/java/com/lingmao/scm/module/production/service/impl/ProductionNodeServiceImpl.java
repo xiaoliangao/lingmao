@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.production.service.impl;
 
+import com.lingmao.scm.common.auth.CallerScope;
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
@@ -49,6 +50,7 @@ public class ProductionNodeServiceImpl implements ProductionNodeService {
     private final DocLogService docLogService;
     private final UserService userService;
     private final Clock clock;
+    private final ProductionCuts cuts;
 
     /**
      * 改节点计划（§3.3.2）：独立计划版本防双设备覆盖，报进度不影响该版本。
@@ -110,11 +112,14 @@ public class ProductionNodeServiceImpl implements ProductionNodeService {
     @Override
     @Transactional
     public NodeReportResult report(long prdOrderId, long nodeId, NodeReportReq req) {
-        ProductionOrder p = support.lock(prdOrderId);
+        ProductionOrder p = req.getCutItems() == null ? support.lock(prdOrderId) : support.lockWithOrder(prdOrderId).prd();
         if (!ProductionRules.LIVE.contains(p.getStatus())) {
             throw new BizException(p.getKind().getLabel() + "审核后、完成之前才能报进度");
         }
         ProductionNode n = node(prdOrderId, nodeId);
+        boolean cutting = "CUT".equals(n.getNodeCode());
+        if (!cutting && req.getCutItems() != null) throw new BizException(400, "只有裁剪节点能登记裁床数");
+        if (!cutting && req.getDoneQty() != null && req.getDoneQty() < 0) throw new BizException(400, "数量不能是负数");
         LocalDate today = support.today();
         LocalDate start;
         LocalDate finish;
@@ -145,12 +150,14 @@ public class ProductionNodeServiceImpl implements ProductionNodeService {
             throw new BizException(400, "照片最多 9 张");
         }
 
+        ProductionCuts.Result cut = cutting ? cuts.write(p, req.getCutItems() == null ? List.of() : req.getCutItems()) : null;
+        Integer doneQty = cut == null ? req.getDoneQty() : Integer.valueOf(cut.total());
         OffsetDateTime now = OffsetDateTime.now(clock);
         ProductionNode u = new ProductionNode();
         u.setId(n.getId());
         u.setActualStart(start);
         u.setActualFinish(finish);
-        u.setDoneQty(req.getDoneQty());
+        u.setDoneQty(doneQty);
         u.setRemark(ProdTexts.blankToNull(req.getRemark()));
         u.setLastReportBy(LoginUser.currentUserId());
         u.setLastReportTime(now);
@@ -162,18 +169,25 @@ public class ProductionNodeServiceImpl implements ProductionNodeService {
         r.setAction(req.getAction());
         r.setActualStart(start);
         r.setActualFinish(finish);
-        r.setDoneQty(req.getDoneQty());
+        r.setDoneQty(doneQty);
         r.setRemark(ProdTexts.blankToNull(req.getRemark()));
+        if (cut != null && req.getCutItems() != null) r.setCutItems(cut.snapshot());
         reportMapper.insert(r);
         if (!req.getPhotos().isEmpty()) {
             attachmentService.replace(BizType.PRODUCTION_NODE_REPORT, r.getId(), Attachment.IMAGE, req.getPhotos());
         }
 
         String text = n.getNodeName() + (req.getAction() == NodeReportAction.START ? "开始" : "完成")
-                + (req.getDoneQty() == null ? "" : " " + req.getDoneQty() + " 件")
+                + (doneQty == null ? "" : " " + doneQty + " 件")
                 + (req.getPhotos().isEmpty() ? "" : "，照片 " + req.getPhotos().size() + " 张");
         DocStatus to = support.refreshStatus(p, "report", text);
 
+        if (cut != null && !cut.changes().isEmpty() && to != p.getStatus()) {
+            if (CallerScope.factoryId() != null && to == DocStatus.DONE) {
+                throw new BizException(400, "这样登记后这张单就算回齐、完成了：裁少了请找跟单登记");
+            }
+            support.syncOrder(p.getOrderId(), ProductionSupport.label(p) + " 报裁剪");
+        }
         String warning = null;
         if (req.getAction() == NodeReportAction.FINISH && nodeMapper.selectByOrder(prdOrderId).stream()
                 .anyMatch(x -> x.getSeq() < n.getSeq() && x.getActualFinish() == null)) {
@@ -203,7 +217,7 @@ public class ProductionNodeServiceImpl implements ProductionNodeService {
         Set<Long> userIds = reports.stream().map(NodeReport::getCreateBy).filter(Objects::nonNull).collect(Collectors.toSet());
         Map<Long, String> names = userService.nicknames(userIds);
         return reports.stream().map(r -> new NodeReportVO(r.getId(), r.getAction().name(), r.getActualStart(), r.getActualFinish(),
-                r.getDoneQty(), r.getRemark(), photos.getOrDefault(r.getId(), List.of()), names.get(r.getCreateBy()), r.getCreateTime()))
+                r.getDoneQty(), r.getRemark(), photos.getOrDefault(r.getId(), List.of()), names.get(r.getCreateBy()), r.getCreateTime(), r.getCutItems()))
                 .toList();
     }
 }

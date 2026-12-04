@@ -14,6 +14,7 @@ import com.lingmao.scm.module.production.entity.ProductionKind;
 import com.lingmao.scm.module.production.entity.ProductionOrder;
 import com.lingmao.scm.module.production.entity.ProductionOrderItem;
 import com.lingmao.scm.module.production.entity.ProductionReceipt;
+import com.lingmao.scm.module.production.mapper.ProductionNodeMapper;
 import com.lingmao.scm.module.production.mapper.ProductionOrderItemMapper;
 import com.lingmao.scm.module.production.mapper.ProductionReceiptItemMapper;
 import com.lingmao.scm.module.production.mapper.ProductionReceiptMapper;
@@ -53,6 +54,8 @@ class ProductionReceiptServiceImplTest {
     @Mock
     private ProductionOrderItemMapper itemMapper;
     @Mock
+    private ProductionNodeMapper nodeMapper;
+    @Mock
     private ProductionSupport support;
     @Mock
     private OrderService orderService;
@@ -72,7 +75,8 @@ class ProductionReceiptServiceImplTest {
     private ProductionReceiptServiceImpl service() {
         return new ProductionReceiptServiceImpl(receiptMapper, receiptItemMapper, itemMapper, support, orderService, styleService,
                 warehouseService, attachmentService, referenceService, userService, serialNoGenerator,
-                org.mockito.Mockito.mock(com.lingmao.scm.module.biz.service.ActionRequestService.class), Clock.systemDefaultZone());
+                org.mockito.Mockito.mock(com.lingmao.scm.module.biz.service.ActionRequestService.class), Clock.systemDefaultZone(),
+                new ProductionCuts(itemMapper, nodeMapper, styleService));
     }
 
     /** 规则（Q09 甲方 11-18 答 5%）：一个 SKU 累计回货 ≤ ⌊件数 × 1.05⌋，超了 1004，data 说清已回多少、还能回多少；不建单、不回写 */
@@ -254,6 +258,7 @@ class ProductionReceiptServiceImplTest {
         when(support.refreshStatus(any(), eq("cut"), any())).thenReturn(DocStatus.DONE);
         service().registerCut(3L, cut(102));
         verify(itemMapper).updateCut(31L, 102);
+        verify(nodeMapper).setCutTotal(3L, 102);
         verify(support).refreshStatus(any(), eq("cut"), eq("登记裁床数：A01-RED-M 未登记 → 102"));
         verify(support).syncOrder(eq(5L), any());
     }
