@@ -29,13 +29,13 @@ import com.lingmao.scm.module.production.dto.ProductionRowVO;
 import com.lingmao.scm.module.production.service.ProductionBoardService;
 import com.lingmao.scm.module.production.service.ProductionIssueService;
 import com.lingmao.scm.module.production.service.ProductionOrderService;
-import com.lingmao.scm.module.quality.service.QcInspectionService;
 import com.lingmao.scm.module.purchase.dto.PendingArrivalCounts;
 import com.lingmao.scm.module.purchase.dto.PendingArrivalQuery;
 import com.lingmao.scm.module.purchase.dto.PurchaseRowVO;
 import com.lingmao.scm.module.purchase.service.MrpService;
 import com.lingmao.scm.module.purchase.service.PurchaseOrderService;
 import com.lingmao.scm.module.purchase.service.SupplyService;
+import com.lingmao.scm.module.quality.service.QcInspectionService;
 import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.entity.RoleDataScope;
@@ -69,7 +69,6 @@ import java.util.stream.Stream;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyCollection;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.verifyNoInteractions;
 import static org.mockito.Mockito.when;
@@ -112,7 +111,7 @@ class HomeServiceImplTest {
         Clock clock = Clock.fixed(TODAY.atStartOfDay(ZoneId.of("Asia/Shanghai")).toInstant(), ZoneId.of("Asia/Shanghai"));
         service = new HomeServiceImpl(styleService, techPackService, orderService, changeService, productionService, productionBoardService,
                 issueService, purchaseService, mrpService, supplyService, invDocService, countService, fgDocService, factoryLedgerService, reportService, qcService, supplierService, referenceService,
-                attachmentService, dictDataService, upstreamRows, clock);
+                dictDataService, upstreamRows, clock);
     }
 
     @AfterEach

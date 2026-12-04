@@ -1,8 +1,11 @@
 package com.lingmao.scm.module.style.service.impl;
 
 import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.module.style.dto.SkuPriceBatch;
+import com.lingmao.scm.module.style.dto.SkuSelection;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.dto.StyleSaveReq;
+import com.lingmao.scm.module.style.dto.StyleSkuSaveReq;
 import com.lingmao.scm.module.style.entity.Style;
 import com.lingmao.scm.module.style.entity.StyleColor;
 import com.lingmao.scm.module.style.entity.StyleSku;
@@ -12,9 +15,11 @@ import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.ArgumentCaptor;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -68,7 +73,7 @@ class StyleSkuTest extends StyleTestBase {
         }
         when(styleSkuMapper.selectList(any())).thenReturn(existing);
 
-        int created = service.generateSkus(5L);
+        int created = service.generateSkus(5L, null);
 
         assertThat(created).isEqualTo(5);
         assertThat(insertedSkus()).extracting(StyleSku::getCode).containsExactly(
@@ -100,8 +105,62 @@ class StyleSkuTest extends StyleTestBase {
         off.setStatus(0);
         when(styleColorMapper.selectList(any())).thenReturn(List.of(off));
 
-        assertThatThrownBy(() -> service.generateSkus(5L)).hasMessageStartingWith("还没有启用的颜色");
+        assertThatThrownBy(() -> service.generateSkus(5L, null)).hasMessageStartingWith("还没有启用的颜色");
         verify(styleSkuMapper, never()).insertMissing(any(), any(), any());
+    }
+
+    @Test
+    void selectingSkuDimensionsOnlyCreatesThatIntersection() {
+        when(styleMapper.lockById(5L)).thenReturn(5L);
+        when(styleMapper.selectById(5L)).thenReturn(style(5L, "TEST", StyleStatus.DRAFT));
+        when(styleColorMapper.selectList(any())).thenReturn(List.of(styleColor(5L, KQ, 1), styleColor(5L, BK, 2)));
+        when(styleSkuMapper.selectList(any())).thenReturn(List.of(sku(5L, "TEST", BK, "M")));
+        assertThat(service.generateSkus(5L, new SkuSelection(List.of(BK.getId()), List.of("M", "L")))).isOne();
+        assertThat(insertedSkus()).extracting(StyleSku::getCode).containsExactly("TEST-BK-L");
+    }
+
+    @Test
+    void pricePatchRejectsForeignSelectionBeforeWritingAndKeepsOmittedFields() {
+        StyleSku sku = sku(5L, "TEST", BK, "M");
+        sku.setId(7L);
+        sku.setCostPrice(BigDecimal.TEN);
+        sku.setTagPrice(BigDecimal.ONE);
+        sku.setListPrice(BigDecimal.TEN);
+        when(styleMapper.lockById(5L)).thenReturn(5L);
+        when(styleMapper.selectById(5L)).thenReturn(style(5L, "TEST", StyleStatus.DRAFT));
+        when(styleSkuMapper.selectList(any())).thenReturn(List.of(sku));
+        Map<String, BigDecimal> patch = new HashMap<>();
+        patch.put("tagPrice", null);
+        patch.put("guidePrice", new BigDecimal("99"));
+        assertThatThrownBy(() -> service.updatePrices(5L, new SkuPriceBatch(List.of(7L, 8L), patch)))
+                .isInstanceOf(BizException.class).extracting("code").isEqualTo(400);
+        verify(styleSkuMapper, never()).update(any(StyleSku.class), any());
+        assertThat(service.updatePrices(5L, new SkuPriceBatch(List.of(7L), patch))).isOne();
+        assertThat(sku.getCostPrice()).isEqualByComparingTo("10");
+        assertThat(sku.getListPrice()).isEqualByComparingTo("10");
+        assertThat(sku.getTagPrice()).isNull();
+        assertThat(sku.getGuidePrice()).isEqualByComparingTo("99");
+    }
+
+    @Test
+    void updateWithoutCostPermissionPreservesCostAndClearsOmittedPrices() {
+        StyleSku sku = sku(5L, "TEST", BK, "M");
+        sku.setId(7L);
+        sku.setCostPrice(new BigDecimal("12"));
+        sku.setTagPrice(new BigDecimal("90"));
+        when(styleMapper.lockById(5L)).thenReturn(5L);
+        when(styleMapper.selectById(5L)).thenReturn(style(5L, "TEST", StyleStatus.DRAFT));
+        when(styleSkuMapper.selectById(7L)).thenReturn(sku);
+        loginAs(1L, "edit");
+        StyleSkuSaveReq req = new StyleSkuSaveReq();
+        service.updateSku(5L, 7L, req);
+        assertThat(sku.getCostPrice()).isEqualByComparingTo("12");
+        assertThat(sku.getTagPrice()).isNull();
+        req.setCostPrice(new BigDecimal("99"));
+        req.setGuidePrice(new BigDecimal("145"));
+        service.updateSku(5L, 7L, req);
+        assertThat(sku.getCostPrice()).isEqualByComparingTo("12");
+        assertThat(sku.getGuidePrice()).isEqualByComparingTo("145");
     }
 
     private List<StyleSku> insertedSkus() {

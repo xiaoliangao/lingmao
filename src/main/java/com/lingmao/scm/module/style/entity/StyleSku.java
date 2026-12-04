@@ -11,7 +11,7 @@ import java.math.BigDecimal;
 
 /**
  * 款式 SKU（sty_style_sku，数据库设计 §8.3）：款式 × 颜色 × 尺码。SKU 码 = 款号-颜色码-尺码，生成时拼好不能改；
- * 能改的是条码、吊牌价（空 = 用款式的），状态走启用、停用
+ * 能改的是条码和七种 SKU 价格，状态走启用、停用
  */
 @Data
 @EqualsAndHashCode(callSuper = true)
@@ -33,7 +33,20 @@ public class StyleSku extends AuditEntity {
     /** 有值时全表唯一 */
     private String barcode;
 
+    /** 吊牌价，元/件。 */
     private BigDecimal tagPrice;
+    /** 标价，元/件。 */
+    private BigDecimal listPrice;
+    /** 成本价，元/件。 */
+    private BigDecimal costPrice;
+    /** 代理价，元/件。 */
+    private BigDecimal agentPrice;
+    /** 裸价，元/件。 */
+    private BigDecimal barePrice;
+    /** 基础售价，元/件。 */
+    private BigDecimal baseSalePrice;
+    /** 指导价，元/件。 */
+    private BigDecimal guidePrice;
 
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer status;

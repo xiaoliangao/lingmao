@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.dev.service.impl;
 
+import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lingmao.scm.common.doc.StatusFlow;
@@ -20,6 +21,7 @@ import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
+import com.lingmao.scm.module.dev.dto.SampleColorInput;
 import com.lingmao.scm.module.dev.dto.SampleColorVO;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
 import com.lingmao.scm.module.dev.dto.SampleDetailVO;
@@ -108,8 +110,18 @@ public class SampleServiceImpl implements SampleService {
         IPage<SampleRowVO> page = sampleMapper.selectRowPage(query.toPage(), query, DataScope.current(query.isMine()));
         List<Long> ids = page.getRecords().stream().map(SampleRowVO::getId).toList();
         Map<Long, AttachmentVO> images = ids.isEmpty() ? Map.of() : attachmentService.firsts(BizType.SAMPLE, ids, Attachment.IMAGE);
-        page.getRecords().forEach(r -> r.setImage(images.get(r.getId())));
+        Map<Long, List<SampleColorVO>> colors = ids.isEmpty() ? Map.of() : colorMapper.bySamples(ids).stream()
+                .collect(Collectors.groupingBy(SampleColorVO::sampleId));
+        page.getRecords().forEach(r -> {
+            r.setImage(images.get(r.getId()));
+            r.setColors(colors.getOrDefault(r.getId(), List.of()));
+        });
         return PageResult.of(page);
+    }
+
+    @Override
+    public List<String> colorNames(long colorId) {
+        return colorMapper.recentNames(colorId);
     }
 
     @Override
@@ -150,13 +162,13 @@ public class SampleServiceImpl implements SampleService {
     public SampleCreatedVO create(SampleSaveReq req) {
         Sample s = new Sample();
         fill(s, req, null);
-        List<Long> colorIds = resolveColors(req.getColorIds(), List.of());
+        List<SampleColorInput> colors = resolveColors(req.getColors(), List.of());
         // 字段都查过了再取号
         s.setCode(serialNoGenerator.next(PREFIX + LocalDate.now(clock).format(MONTH), 4));
         s.setStatus(DEVELOPING);
         s.setVersion(0);
         sampleMapper.insert(s);
-        insertColors(s.getId(), colorIds);
+        insertColors(s.getId(), colors);
         attachmentService.replace(BizType.SAMPLE, s.getId(), Attachment.IMAGE, req.getImages());
         docLogService.add(BizType.SAMPLE, s.getId(), "create", null, DEVELOPING, null);
         return new SampleCreatedVO(s.getId(), s.getCode());
@@ -168,15 +180,18 @@ public class SampleServiceImpl implements SampleService {
         Sample s = lockVisible(id);
         FLOW.next("edit", s.getStatus(), s.getStatus());
         checkVersion(s, req.getVersion());
-        List<Long> before = colorMapper.selectBySample(id).stream().map(SampleColorVO::colorId).toList();
+        List<SampleColorInput> before = colorMapper.selectBySample(id).stream()
+                .map(c -> new SampleColorInput(c.colorId(), c.customName())).toList();
         Sample old = new Sample();
         BeanUtils.copyProperties(s, old);
         fill(s, req, old);
-        List<Long> colorIds = resolveColors(req.getColorIds(), before);
+        List<SampleColorInput> colors = resolveColors(req.getColors(), before.stream().map(SampleColorInput::colorId).toList());
         sampleMapper.update(s, Updates.replaceById(s).setSql("version = version + 1"));
-        if (!colorIds.equals(before)) {
-            colorMapper.deleteBySample(id);
-            insertColors(id, colorIds);
+        if (!colors.equals(before)) {
+            List<Long> keep = colors.stream().map(SampleColorInput::colorId).toList();
+            colorMapper.delete(new LambdaQueryWrapper<SampleColor>().eq(SampleColor::getSampleId, id)
+                    .notIn(!keep.isEmpty(), SampleColor::getColorId, keep));
+            if (!colors.isEmpty()) colorMapper.saveColors(id, colors);
         }
         docLogService.add(BizType.SAMPLE, id, "edit", null);
         return s.getVersion() + 1;
@@ -257,10 +272,11 @@ public class SampleServiceImpl implements SampleService {
         draft.setSizeGroupId(enabledSizeGroup(d.getSizeGroupId()) ? d.getSizeGroupId() : null);
         draft.setDefaultFactoryId(d.getSampleFactoryId());
         draft.setDefaultFactoryName(d.getSampleFactoryName());
-        draft.setRemark(Stream.of("来自样衣 " + d.getCode(),
-                        d.getFabricDesc() == null ? null : "面料：" + d.getFabricDesc(), d.getRemark())
+        draft.setRemark(Stream.of("来自样衣 " + d.getCode(), d.getRemark())
                 .filter(Objects::nonNull).collect(Collectors.joining("；")));
         draft.setColorIds(d.getColors().stream().filter(c -> Objects.equals(c.status(), ENABLED)).map(SampleColorVO::colorId).toList());
+        draft.setColors(d.getColors().stream().filter(c -> Objects.equals(c.status(), ENABLED))
+                .map(c -> new SampleStyleDraft.Color(c.colorId(), c.code(), c.baseName(), c.customName(), c.hex())).toList());
         draft.setImages(d.getImages());
         return draft;
     }
@@ -331,7 +347,6 @@ public class SampleServiceImpl implements SampleService {
         s.setSource(source);
         s.setSizeGroupId(req.getSizeGroupId());
         s.setSampleFactoryId(req.getSampleFactoryId());
-        s.setFabricDesc(trim(req.getFabricDesc()));
         s.setSampleDate(req.getSampleDate());
         s.setRemark(trim(req.getRemark()));
     }
@@ -347,8 +362,11 @@ public class SampleServiceImpl implements SampleService {
     }
 
     /** 去空、去重；新加的颜色要启用的，原来就有的停用了也照样留着 */
-    private List<Long> resolveColors(List<Long> colorIds, List<Long> before) {
-        List<Long> ids = colorIds == null ? List.of() : colorIds.stream().filter(Objects::nonNull).distinct().toList();
+    private List<SampleColorInput> resolveColors(List<SampleColorInput> input, List<Long> before) {
+        List<SampleColorInput> colors = input == null ? List.of() : input.stream()
+                .map(c -> new SampleColorInput(c.colorId(), trim(c.name()))).toList();
+        List<Long> ids = colors.stream().map(SampleColorInput::colorId).distinct().toList();
+        if (ids.size() != colors.size()) throw new BizException(400, "同一个样衣不能重复选颜色");
         List<Long> added = ids.stream().filter(c -> !before.contains(c)).toList();
         if (!added.isEmpty()) {
             Map<Long, Color> found = colorService.byIds(added);
@@ -362,13 +380,13 @@ public class SampleServiceImpl implements SampleService {
                 }
             }
         }
-        return ids;
+        return colors;
     }
 
-    private void insertColors(long sampleId, List<Long> colorIds) {
+    private void insertColors(long sampleId, List<SampleColorInput> colors) {
         int seq = 1;
-        for (Long colorId : colorIds) {
-            colorMapper.insert(new SampleColor(sampleId, colorId, seq++));
+        for (SampleColorInput color : colors) {
+            colorMapper.insert(new SampleColor(sampleId, color.colorId(), seq++, color.name()));
         }
     }
 

@@ -5,9 +5,6 @@ import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.page.Keywords;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
-import com.lingmao.scm.module.biz.entity.Attachment;
-import com.lingmao.scm.module.biz.entity.BizType;
-import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.production.dto.OrderProgressCounts;
 import com.lingmao.scm.module.production.dto.OrderProgressQuery;
 import com.lingmao.scm.module.production.dto.OrderProgressRiskVO;
@@ -20,6 +17,7 @@ import com.lingmao.scm.module.production.mapper.ProductionOrderMapper;
 import com.lingmao.scm.module.production.service.OrderProgressService;
 import com.lingmao.scm.module.purchase.dto.OrderKittingVO;
 import com.lingmao.scm.module.purchase.service.MrpService;
+import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.DataScope;
 import lombok.RequiredArgsConstructor;
@@ -48,7 +46,7 @@ public class OrderProgressServiceImpl implements OrderProgressService {
     private final ProductionOrderMapper prdMapper;
     private final ProductionSupport support;
     private final MrpService mrpService;
-    private final AttachmentService attachmentService;
+    private final StyleService styleService;
     private final UserService userService;
 
     @Override
@@ -84,8 +82,7 @@ public class OrderProgressServiceImpl implements OrderProgressService {
                 .sorted(Comparator.comparing(ProductionRowVO::getId))
                 .collect(Collectors.groupingBy(p -> key(p.getOrderId(), p.getStyleId()),
                         Collectors.mapping(OrderProgressServiceImpl::brief, Collectors.toList())));
-        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE,
-                rows.stream().map(OrderProgressRowVO::getStyleId).collect(Collectors.toSet()), Attachment.IMAGE);
+        Map<Long, AttachmentVO> images = styleService.mainImages(rows.stream().map(OrderProgressRowVO::getStyleId).collect(Collectors.toSet()));
         Map<Long, String> names = userService.nicknames(rows.stream().map(OrderProgressRowVO::getMerchId)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
         for (OrderProgressRowVO r : rows) {

@@ -38,6 +38,8 @@ public class StyleListVO {
     private Integer colorCount;
     private Integer skuCount;
     private BigDecimal tagPrice;
+    /** 启用 SKU 的最高吊牌价。 */
+    private BigDecimal tagPriceMax;
     private StyleStatus status;
     private TechPackStatus techPackStatus;
 

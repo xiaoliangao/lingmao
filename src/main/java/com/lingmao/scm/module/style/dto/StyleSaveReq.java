@@ -1,8 +1,6 @@
 package com.lingmao.scm.module.style.dto;
 
 import com.fasterxml.jackson.annotation.JsonFormat;
-import jakarta.validation.constraints.DecimalMin;
-import jakarta.validation.constraints.Digits;
 import jakarta.validation.constraints.Max;
 import jakarta.validation.constraints.Min;
 import jakarta.validation.constraints.NotBlank;
@@ -10,7 +8,6 @@ import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
 import lombok.Data;
 
-import java.math.BigDecimal;
 import java.time.LocalDate;
 
 /**
@@ -82,12 +79,6 @@ public class StyleSaveReq {
     @NotNull(message = "尺码组不能为空")
     private Long sizeGroupId;
 
-    /** 主力面料：物料 id，只当默认值；新选的要启用 */
-    private Long mainMaterialId;
-
-    @Size(max = 50, message = "品名最长 50 个字")
-    private String productName;
-
     @Size(max = 255, message = "成分最长 255 个字")
     private String composition;
 
@@ -96,14 +87,6 @@ public class StyleSaveReq {
 
     @Size(max = 64, message = "安全类别最长 64")
     private String safetyCategory;
-
-    @DecimalMin(value = "0", message = "吊牌价不能是负数")
-    @Digits(integer = 12, fraction = 2, message = "吊牌价最多 2 位小数")
-    private BigDecimal tagPrice;
-
-    @DecimalMin(value = "0", message = "参考成本价不能是负数")
-    @Digits(integer = 10, fraction = 4, message = "参考成本价最多 4 位小数")
-    private BigDecimal refCost;
 
     /** 默认加工厂：只当默认值，不查供应商状态（架构 A23） */
     private Long defaultFactoryId;

@@ -15,9 +15,9 @@ import static com.lingmao.scm.module.techpack.service.impl.PackFixtures.*;
 import static org.assertj.core.api.Assertions.assertThat;
 
 class RequirementChecksTest {
-    private final StyleOrderInfo.Sku redM = new StyleOrderInfo.Sku(11, 1, "M", "STYLE-RED-M", true);
-    private final StyleOrderInfo.Sku redL = new StyleOrderInfo.Sku(12, 1, "L", "STYLE-RED-L", true);
-    private final StyleOrderInfo.Sku blackL = new StyleOrderInfo.Sku(13, 2, "L", "STYLE-BLACK-L", true);
+    private final StyleOrderInfo.Sku redM = new StyleOrderInfo.Sku(11, 1, "M", "STYLE-RED-M", true, null);
+    private final StyleOrderInfo.Sku redL = new StyleOrderInfo.Sku(12, 1, "L", "STYLE-RED-L", true, null);
+    private final StyleOrderInfo.Sku blackL = new StyleOrderInfo.Sku(13, 2, "L", "STYLE-BLACK-L", true, null);
     private final StyleOrderInfo style = new StyleOrderInfo(1, "STYLE", "款式", null, null, StyleStatus.ENABLED, null,
             List.of("M", "L"), List.of(new StyleOrderInfo.Color(1, "RED", "红", null, true),
             new StyleOrderInfo.Color(2, "BLACK", "黑", null, true)), List.of(redM, redL, blackL), null, null);

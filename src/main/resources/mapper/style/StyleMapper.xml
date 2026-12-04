@@ -13,7 +13,8 @@
         (SELECT count(*) FROM bas_size_group_item i WHERE i.size_group_id = s.size_group_id) AS size_count,
         (SELECT count(*) FROM sty_style_color sc WHERE sc.style_id = s.id) AS color_count,
         (SELECT count(*) FROM sty_style_sku k WHERE k.style_id = s.id) AS sku_count,
-        s.tag_price, s.status, s.tech_pack_status, s.update_time
+        s.tag_price, (SELECT max(k.tag_price) FROM sty_style_sku k WHERE k.style_id = s.id AND k.status = 1) AS tag_price_max,
+        s.status, s.tech_pack_status, s.update_time
     </sql>
 
     <sql id="listFrom">
@@ -33,7 +34,7 @@
                 <bind name="keywordCode" value="@com.lingmao.scm.common.page.Keywords@codeContains(q.keyword)"/>
                 <bind name="keywordContains" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword, 100)"/>
                 AND (upper(s.code) LIKE #{keywordCode} OR s.name ILIKE #{keywordContains}
-                     OR s.alias_name ILIKE #{keywordContains} OR s.product_name ILIKE #{keywordContains}
+                     OR s.alias_name ILIKE #{keywordContains}
                      <if test="codes != null">OR upper(s.code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach></if>)
             </if>
             <if test="categoryIds != null">

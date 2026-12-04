@@ -7,21 +7,19 @@ import com.lingmao.scm.common.doc.FieldChange;
 import com.lingmao.scm.common.doc.FieldDiff;
 import com.lingmao.scm.common.doc.StatusCas;
 import com.lingmao.scm.common.doc.StatusFlow;
-import com.lingmao.scm.common.exception.BizException;
-import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.mybatis.Updates;
 import com.lingmao.scm.common.page.Keywords;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.config.TradeFeature;
 import com.lingmao.scm.module.basic.dto.ColorOption;
-import com.lingmao.scm.module.basic.dto.MaterialRef;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
 import com.lingmao.scm.module.basic.entity.Color;
 import com.lingmao.scm.module.basic.service.CategoryService;
 import com.lingmao.scm.module.basic.service.ColorService;
-import com.lingmao.scm.module.basic.service.MaterialService;
 import com.lingmao.scm.module.basic.service.SizeGroupService;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
@@ -30,16 +28,19 @@ import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
+import com.lingmao.scm.module.style.dto.SkuPriceBatch;
+import com.lingmao.scm.module.style.dto.SkuSelection;
+import com.lingmao.scm.module.style.dto.StyleColorInput;
 import com.lingmao.scm.module.style.dto.StyleColorVO;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.dto.StyleDetailVO;
 import com.lingmao.scm.module.style.dto.StyleListVO;
+import com.lingmao.scm.module.style.dto.StyleOrderInfo;
+import com.lingmao.scm.module.style.dto.StylePackInfo;
 import com.lingmao.scm.module.style.dto.StylePickQuery;
 import com.lingmao.scm.module.style.dto.StylePickVO;
 import com.lingmao.scm.module.style.dto.StyleQuery;
-import com.lingmao.scm.module.style.dto.StyleOrderInfo;
-import com.lingmao.scm.module.style.dto.StylePackInfo;
 import com.lingmao.scm.module.style.dto.StyleRef;
 import com.lingmao.scm.module.style.dto.StyleSaveReq;
 import com.lingmao.scm.module.style.dto.StyleSkuSaveReq;
@@ -53,11 +54,11 @@ import com.lingmao.scm.module.style.mapper.StyleColorMapper;
 import com.lingmao.scm.module.style.mapper.StyleMapper;
 import com.lingmao.scm.module.style.mapper.StyleSkuMapper;
 import com.lingmao.scm.module.style.service.StyleService;
-import com.lingmao.scm.security.FieldPermissions;
-import com.lingmao.scm.security.LineScope;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.service.UserService;
+import com.lingmao.scm.security.FieldPermissions;
+import com.lingmao.scm.security.LineScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
@@ -65,6 +66,7 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.web.multipart.MultipartFile;
 
+import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.Comparator;
@@ -76,6 +78,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.BiConsumer;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 import java.util.stream.IntStream;
@@ -118,7 +121,6 @@ public class StyleServiceImpl implements StyleService {
     private final CategoryService categoryService;
     private final ColorService colorService;
     private final SizeGroupService sizeGroupService;
-    private final MaterialService materialService;
     private final SupplierService supplierService;
     private final UserService userService;
     private final TradeFeature tradeFeature;
@@ -134,7 +136,7 @@ public class StyleServiceImpl implements StyleService {
                 categories.withDescendants(query.getCategoryId()), LineScope.current());
         List<StyleListVO> rows = page.getRecords();
         List<Long> ids = rows.stream().map(StyleListVO::getId).toList();
-        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE, ids, Attachment.IMAGE);
+        Map<Long, AttachmentVO> images = mainImages(ids);
         Map<Long, List<ColorOption>> colors = colorChips(ids, false);
         Map<Long, String> designers = userService.nicknames(rows.stream().map(StyleListVO::getDesignerId)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
@@ -162,11 +164,6 @@ public class StyleServiceImpl implements StyleService {
         SizeGroupVO sizeGroup = sizeGroupService.getById(s.getSizeGroupId());
         vo.setSizeGroupName(sizeGroup.name());
         vo.setSizes(sizeGroup.sizes());
-        if (s.getMainMaterialId() != null) {
-            MaterialRef material = materialService.materialRefs(List.of(s.getMainMaterialId())).getFirst();
-            vo.setMainMaterialCode(material.code());
-            vo.setMainMaterialName(material.name());
-        }
         if (s.getDefaultFactoryId() != null) {
             SupplierRef factory = supplierService.getRef(s.getDefaultFactoryId());
             vo.setDefaultFactoryCode(factory.code());
@@ -175,7 +172,9 @@ public class StyleServiceImpl implements StyleService {
         vo.setColors(colorVOs(id));
         vo.setSkuCount(Math.toIntExact(styleSkuMapper.selectCount(new LambdaQueryWrapper<StyleSku>().eq(StyleSku::getStyleId, id))));
         vo.setImages(attachmentService.list(BizType.STYLE, id, Attachment.IMAGE));
-        vo.setFiles(attachmentService.list(BizType.STYLE, id, DESIGN));
+        vo.setImage(mainImages(List.of(id)).get(id));
+        vo.setMissingColorImages((int) vo.getColors().stream().filter(c -> c.status() == ENABLED_FLAG && c.image() == null).count());
+        vo.setTagPriceMax(styleMapper.maxTagPrice(id));
         vo.setActions(actions(s));
         return vo;
     }
@@ -213,7 +212,8 @@ public class StyleServiceImpl implements StyleService {
         Style s = new Style();
         fill(s, req, null);
         s.setProductLine(lineFor(s.getStyleClass()));
-        List<Color> colors = resolveColors(req.getColorIds());
+        Map<Long, AttachmentReq> images = colorImages(req.getColors());
+        List<Color> colors = resolveColors(List.copyOf(images.keySet()));
         List<String> sizes = sizeGroupService.getById(s.getSizeGroupId()).sizes();
         // 字段都查过了再取号：前面报错时不碰流水那一行的锁
         String code = req.getCodeMode() == StyleCreateReq.CodeMode.MANUAL
@@ -227,10 +227,10 @@ public class StyleServiceImpl implements StyleService {
         } catch (DuplicateKeyException e) {
             throw new BizException(StyleCodes.DUPLICATE);   // 同一时间别人手填了同一个款号
         }
-        insertColors(s.getId(), colors, 1);
-        List<String> skus = skuGenerator.generate(s, colors, sizes);
-        attachmentService.replace(BizType.STYLE, s.getId(), Attachment.IMAGE, req.getImages());
-        attachmentService.replace(BizType.STYLE, s.getId(), DESIGN, req.getFiles());
+        insertColors(s.getId(), colors, 1, images);
+        if (req.getPrices() != null && FieldPermissions.has(FieldPermissions.COST)) validatePrice(req.getPrices().getCostPrice());
+        List<String> skus = skuGenerator.generate(s, colors, sizes, req.getPrices());
+        styleMapper.refreshTagPrice(s.getId());
         docLogService.add(BizType.STYLE, s.getId(), "create", null, DRAFT, skus.isEmpty() ? null : "生成 " + skus.size() + " 个 SKU");
         return new StyleCreateResult(s.getId(), code, skus.size());
     }
@@ -286,14 +286,9 @@ public class StyleServiceImpl implements StyleService {
                 .field("gender", "性别", Style::getGender, dicts.labels(StyleDicts.GENDER)::get)
                 .add("sizeGroupId", "尺码组", changed(before, after, Style::getSizeGroupId, this::sizeGroupName, true),
                         changed(before, after, Style::getSizeGroupId, this::sizeGroupName, false))
-                .field("tagPrice", "吊牌价（元）", Style::getTagPrice)
-                .masked("refCost", "参考成本价（元）", Style::getRefCost, FieldPermissions.COST)
-                .add("mainMaterialId", "主力面料", changed(before, after, Style::getMainMaterialId, this::materialName, true),
-                        changed(before, after, Style::getMainMaterialId, this::materialName, false))
                 .add("defaultFactoryId", "默认加工厂", changed(before, after, Style::getDefaultFactoryId, this::factoryName, true),
                         changed(before, after, Style::getDefaultFactoryId, this::factoryName, false))
                 .field("launchDate", "上市日期", Style::getLaunchDate)
-                .field("productName", "品名", Style::getProductName)
                 .field("execStandard", "执行标准", Style::getExecStandard, dicts.labels(StyleDicts.EXEC_STANDARD)::get)
                 .field("safetyCategory", "安全类别", Style::getSafetyCategory, dicts.labels(StyleDicts.SAFETY_CATEGORY)::get)
                 .field("composition", "成分", Style::getComposition)
@@ -314,11 +309,6 @@ public class StyleServiceImpl implements StyleService {
         return sizeGroupService.getById(id).name();
     }
 
-    private String materialName(Long id) {
-        MaterialRef m = materialService.materialRefs(List.of(id)).getFirst();
-        return m.code() + " " + m.name();
-    }
-
     /** 写"编码 简称"：简称可能重名，换成同简称的另一家只写简称就看不出来 */
     private String factoryName(Long id) {
         SupplierRef f = supplierService.getRef(id);
@@ -333,6 +323,7 @@ public class StyleServiceImpl implements StyleService {
         // 先删本域的子表，再删挂在款式上的图、记录，最后删款式（RFC 005 §4）。
         // 哪一步被外键拦住（SKU 被需求订单、款式被资料包、价格档案引用了）整个回滚，前面删的都还在
         styleSkuMapper.delete(new LambdaQueryWrapper<StyleSku>().eq(StyleSku::getStyleId, id));
+        styleColors(id).forEach(color -> attachmentService.deleteByDoc(BizType.STYLE_COLOR, color.getId()));
         styleColorMapper.delete(new LambdaQueryWrapper<StyleColor>().eq(StyleColor::getStyleId, id));
         attachmentService.deleteByDoc(BizType.STYLE, id);
         docLogService.deleteByDoc(BizType.STYLE, id);
@@ -342,6 +333,7 @@ public class StyleServiceImpl implements StyleService {
     @Override
     @Transactional
     public void enable(long id) {
+        lock(id);
         Style s = getEntity(id);
         StyleStatus to = FLOW.next("enable", s.getStatus());
         boolean hasEnabledSku = styleSkuMapper.exists(new LambdaQueryWrapper<StyleSku>()
@@ -349,6 +341,9 @@ public class StyleServiceImpl implements StyleService {
         if (!hasEnabledSku) {
             throw new BizException("还没有启用的 SKU，不能启用：先在「颜色尺码」里加颜色、生成 SKU");
         }
+        colorVOs(id).stream().filter(c -> c.status() == ENABLED_FLAG && c.image() == null).findFirst().ifPresent(c -> {
+            throw new BizException("颜色 " + c.code() + " " + c.name() + " 还没有图");
+        });
         StatusCas.update(styleMapper, new Style(), StatusCas.of(Style::getId, id, Style::getStatus, s.getStatus(), to));
         docLogService.add(BizType.STYLE, id, "enable", s.getStatus(), to, null);
     }
@@ -366,19 +361,49 @@ public class StyleServiceImpl implements StyleService {
 
     @Override
     @Transactional
-    public void addColors(long id, List<Long> colorIds) {
+    public void addColors(long id, List<StyleColorInput> input) {
         lock(id);
         getEntity(id);
         List<StyleColor> existing = styleColors(id);
         Set<Long> have = existing.stream().map(StyleColor::getColorId).collect(Collectors.toSet());
-        List<Color> colors = resolveColors(colorIds);
+        Map<Long, AttachmentReq> images = colorImages(input);
+        List<Color> colors = resolveColors(List.copyOf(images.keySet()));
         List<String> dup = colors.stream().filter(c -> have.contains(c.getId())).map(Color::getName).toList();
         if (!dup.isEmpty()) {
             throw new BizException("已经有这个颜色了：" + String.join("、", dup));
         }
         int next = existing.stream().mapToInt(StyleColor::getSeq).max().orElse(0) + 1;
-        insertColors(id, colors, next);
+        insertColors(id, colors, next, images);
         docLogService.add(BizType.STYLE, id, "addColors", colorNames(colors));
+    }
+
+    @Override
+    @Transactional
+    public AttachmentVO replaceColorImage(long id, long colorId, AttachmentReq file) {
+        lock(id);
+        getEntity(id);
+        StyleColor color = getStyleColor(id, colorId);
+        requireColorImage(file);
+        return attachmentService.replace(BizType.STYLE_COLOR, color.getId(), Attachment.IMAGE, List.of(file)).getFirst();
+    }
+
+    private static final java.util.regex.Pattern COLOR_IMAGE = java.util.regex.Pattern.compile("(?i)[^?#]+\\.(jpe?g|png|webp|gif)(?:\\?[^#]*)?");
+
+    private static void requireColorImage(AttachmentReq file) {
+        if (file == null || file.getUrl() == null || !COLOR_IMAGE.matcher(file.getUrl()).matches()) {
+            throw new BizException(400, "请上传颜色图片");
+        }
+    }
+
+    private static Map<Long, AttachmentReq> colorImages(List<StyleColorInput> colors) {
+        Map<Long, AttachmentReq> images = new LinkedHashMap<>();
+        if (colors == null) return images;
+        for (StyleColorInput color : colors) {
+            if (color == null || color.colorId() == null) throw new BizException(400, "请选择颜色并上传图片");
+            requireColorImage(color.image());
+            if (images.put(color.colorId(), color.image()) != null) throw new BizException(400, "不能重复选颜色");
+        }
+        return images;
     }
 
     @Override
@@ -419,12 +444,14 @@ public class StyleServiceImpl implements StyleService {
     @Transactional
     public void removeColor(long id, long colorId) {
         lock(id);
+        getEntity(id);
         StyleColor sc = getStyleColor(id, colorId);
         boolean used = styleSkuMapper.exists(new LambdaQueryWrapper<StyleSku>()
                 .eq(StyleSku::getStyleId, id).eq(StyleSku::getColorId, colorId));
         if (used) {
             throw new BizException("这个颜色已经生成了 SKU，只能停用。确实要去掉的，先删掉它的 SKU");
         }
+        attachmentService.deleteByDoc(BizType.STYLE_COLOR, sc.getId());
         styleColorMapper.deleteById(sc.getId());
         docLogService.add(BizType.STYLE, id, "removeColor", colorNames(List.of(colorService.getById(colorId))));
     }
@@ -447,7 +474,8 @@ public class StyleServiceImpl implements StyleService {
             Color c = colors.get(k.getColorId());
             return new StyleSkuVO(k.getId(), k.getCode(), k.getColorId(), c == null ? null : c.getCode(),
                     c == null ? null : c.getName(), c == null ? null : c.getHex(), k.getSizeCode(), k.getBarcode(),
-                    k.getTagPrice(), k.getStatus());
+                    k.getTagPrice(), k.getListPrice(), FieldPermissions.has(FieldPermissions.COST) ? k.getCostPrice() : null,
+                    k.getAgentPrice(), k.getBarePrice(), k.getBaseSalePrice(), k.getGuidePrice(), k.getStatus());
         }).toList();
     }
 
@@ -456,7 +484,7 @@ public class StyleServiceImpl implements StyleService {
      */
     @Override
     @Transactional
-    public int generateSkus(long id) {
+    public int generateSkus(long id, SkuSelection selection) {
         lock(id);
         Style s = getEntity(id);
         List<StyleColor> enabled = styleColors(id).stream().filter(sc -> sc.getStatus() == ENABLED_FLAG).toList();
@@ -466,7 +494,14 @@ public class StyleServiceImpl implements StyleService {
         if (colors.isEmpty()) {
             throw new BizException("还没有启用的颜色：先加颜色，再生成 SKU");
         }
-        List<String> created = skuGenerator.generate(s, colors, sizeGroupService.getById(s.getSizeGroupId()).sizes());
+        List<String> sizes = sizeGroupService.getById(s.getSizeGroupId()).sizes();
+        if (selection != null && selection.colorIds() != null && !selection.colorIds().isEmpty()) {
+            colors = colors.stream().filter(c -> selection.colorIds().contains(c.getId())).toList();
+        }
+        if (selection != null && selection.sizeCodes() != null && !selection.sizeCodes().isEmpty()) {
+            sizes = sizes.stream().filter(selection.sizeCodes()::contains).toList();
+        }
+        List<String> created = skuGenerator.generate(s, colors, sizes, null);
         if (!created.isEmpty()) {
             docLogService.add(BizType.STYLE, id, "generate", codesText(created));
         }
@@ -476,6 +511,8 @@ public class StyleServiceImpl implements StyleService {
     @Override
     @Transactional
     public void updateSku(long id, long skuId, StyleSkuSaveReq req) {
+        lock(id);
+        getEntity(id);
         StyleSku sku = getSku(id, skuId);
         StyleSku old = new StyleSku();
         BeanUtils.copyProperties(sku, old);
@@ -488,23 +525,89 @@ public class StyleServiceImpl implements StyleService {
             }
         }
         sku.setBarcode(barcode);
-        sku.setTagPrice(req.getTagPrice());
+        BeanUtils.copyProperties(req, sku, "barcode", "costPrice");
+        if (FieldPermissions.has(FieldPermissions.COST)) {
+            validatePrice(req.getCostPrice());
+            sku.setCostPrice(req.getCostPrice());
+        }
         try {
             styleSkuMapper.update(sku, Updates.replaceById(sku));
         } catch (DuplicateKeyException e) {
             throw new BizException("条码 " + barcode + " 刚被别的 SKU 用了");
         }
-        docLogService.add(BizType.STYLE, id, "updateSku", sku.getCode(), FieldDiff.of(old, sku)
+        styleMapper.refreshTagPrice(id);
+        logSkuChange(id, old, sku);
+    }
+
+    private static final Map<String, BiConsumer<StyleSku, BigDecimal>> PRICE_FIELDS = Map.of(
+            "tagPrice", StyleSku::setTagPrice,
+            "listPrice", StyleSku::setListPrice,
+            "costPrice", StyleSku::setCostPrice,
+            "agentPrice", StyleSku::setAgentPrice,
+            "barePrice", StyleSku::setBarePrice,
+            "baseSalePrice", StyleSku::setBaseSalePrice,
+            "guidePrice", StyleSku::setGuidePrice);
+
+    @Override
+    @Transactional
+    public int updatePrices(long id, SkuPriceBatch req) {
+        lock(id);
+        getEntity(id);
+        Map<String, BigDecimal> prices = new HashMap<>(req.prices());
+        if (!FieldPermissions.has(FieldPermissions.COST)) prices.remove("costPrice");
+        prices.forEach((key, v) -> {
+            if (!PRICE_FIELDS.containsKey(key)) throw new BizException(400, "不认识的价格字段 " + key);
+            validatePrice(v);
+        });
+        List<Long> ids = req.skuIds().stream().distinct().toList();
+        List<StyleSku> skus = styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>()
+                .eq(StyleSku::getStyleId, id).in(StyleSku::getId, ids).orderByAsc(StyleSku::getId));
+        if (skus.size() != ids.size()) throw new BizException(400, "所选 SKU 必须都属于这个款式");
+        int changed = 0;
+        for (StyleSku sku : skus) {
+            StyleSku old = new StyleSku();
+            BeanUtils.copyProperties(sku, old);
+            prices.forEach((key, value) -> PRICE_FIELDS.get(key).accept(sku, value));
+            if (skuDiff(old, sku).isEmpty()) continue;
+            styleSkuMapper.update(sku, Updates.replaceById(sku));
+            logSkuChange(id, old, sku);
+            changed++;
+        }
+        if (changed > 0 && prices.containsKey("tagPrice")) styleMapper.refreshTagPrice(id);
+        return changed;
+    }
+
+    private static void validatePrice(BigDecimal value) {
+        if (value != null && (value.signum() < 0 || value.scale() > 2 || value.precision() - (long) value.scale() > 12)) {
+            throw new BizException(400, "价格须为非负数，最多 12 位整数和 2 位小数");
+        }
+    }
+
+    private void logSkuChange(long id, StyleSku old, StyleSku sku) {
+        docLogService.add(BizType.STYLE, id, "updateSku", sku.getCode(), skuDiff(old, sku));
+    }
+
+    private static List<FieldChange> skuDiff(StyleSku old, StyleSku sku) {
+        return FieldDiff.of(old, sku)
                 .field("barcode", "条码", StyleSku::getBarcode)
                 .field("tagPrice", "吊牌价", StyleSku::getTagPrice)
-                .list());
+                .field("listPrice", "标价", StyleSku::getListPrice)
+                .masked("costPrice", "成本价", StyleSku::getCostPrice, FieldPermissions.COST)
+                .field("agentPrice", "代理价", StyleSku::getAgentPrice)
+                .field("barePrice", "裸价", StyleSku::getBarePrice)
+                .field("baseSalePrice", "基础售价", StyleSku::getBaseSalePrice)
+                .field("guidePrice", "指导价", StyleSku::getGuidePrice)
+                .list();
     }
 
     @Override
     @Transactional
     public void deleteSku(long id, long skuId) {
+        lock(id);
+        getEntity(id);
         StyleSku sku = getSku(id, skuId);
         styleSkuMapper.deleteById(skuId);   // 被需求订单、生产单、库存引用了，外键拦住 → 1005
+        styleMapper.refreshTagPrice(id);
         docLogService.add(BizType.STYLE, id, "deleteSku", sku.getCode());
     }
 
@@ -551,7 +654,7 @@ public class StyleServiceImpl implements StyleService {
                 categories.withDescendants(query.getCategoryId()), brands, LineScope.current());
         List<StylePickVO> rows = page.getRecords();
         List<Long> ids = rows.stream().map(StylePickVO::getId).toList();
-        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE, ids, Attachment.IMAGE);
+        Map<Long, AttachmentVO> images = mainImages(ids);
         Map<Long, List<ColorOption>> colors = colorChips(ids, true);
         for (StylePickVO row : rows) {
             row.setImage(images.get(row.getId()));
@@ -572,13 +675,22 @@ public class StyleServiceImpl implements StyleService {
 
     @Override
     public byte[] export(StyleQuery query) {
+        return styleExcel.export(exportIds(query), false);
+    }
+
+    @Override
+    public byte[] exportPrices(StyleQuery query) {
+        return styleExcel.export(exportIds(query), true);
+    }
+
+    private List<Long> exportIds(StyleQuery query) {
         query.setKeyword(trim(query.getKeyword()));
         List<Long> ids = styleMapper.selectIds(query, Keywords.codes(query.getKeyword()),
                 categories.withDescendants(query.getCategoryId()), Excel.MAX_EXPORT_ROWS + 1, LineScope.current());
         if (ids.size() > Excel.MAX_EXPORT_ROWS) {
             throw new BizException("要导出的超过 " + Excel.MAX_EXPORT_ROWS / 10_000 + " 万行了，请缩小筛选范围再导出");
         }
-        return styleExcel.export(ids);
+        return ids;
     }
 
     // ------------------------------------------------------------------ 给别的域
@@ -648,7 +760,7 @@ public class StyleServiceImpl implements StyleService {
         for (Style s : styleMapper.selectByIds(distinct)) {
             infos.put(s.getId(), new StylePackInfo(s.getId(), s.getCode(), s.getName(), s.getAliasName(), s.getYear(),
                     s.getSeason(), s.getSampleNo(), s.getSizeGroupId(), colors.getOrDefault(s.getId(), List.of()),
-                    s.getTagPrice(), s.getDefaultFactoryId(), s.getProductName(), s.getComposition(), s.getStatus()));
+                    s.getTagPrice(), s.getDefaultFactoryId(), s.getName(), s.getComposition(), s.getStatus()));
         }
         return infos;
     }
@@ -673,7 +785,7 @@ public class StyleServiceImpl implements StyleService {
         styleColors.values().forEach(list -> list.forEach(sc -> colorIds.add(sc.getColorId())));
         skus.values().forEach(list -> list.forEach(k -> colorIds.add(k.getColorId())));
         Map<Long, Color> colors = colorService.byIds(colorIds);
-        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE, distinct, Attachment.IMAGE);
+        Map<Long, AttachmentVO> images = mainImages(distinct);
         var sizeGroups = sizeGroupService.getByIds(styles.values().stream().map(Style::getSizeGroupId).toList());
         for (Long id : distinct) {
             Style s = styles.get(id);
@@ -694,7 +806,7 @@ public class StyleServiceImpl implements StyleService {
                             .thenComparing(k -> indexOrLast(sizes, k.getSizeCode()))
                             .thenComparing(StyleSku::getCode))
                     .map(k -> new StyleOrderInfo.Sku(k.getId(), k.getColorId(), k.getSizeCode(), k.getCode(),
-                            Integer.valueOf(ENABLED_FLAG).equals(k.getStatus())))
+                            Integer.valueOf(ENABLED_FLAG).equals(k.getStatus()), k.getTagPrice()))
                     .toList();
             infos.put(id, new StyleOrderInfo(id, s.getCode(), s.getName(), s.getAliasName(), images.get(id), s.getStatus(),
                     s.getTechPackStatus(), sizes, colorList, skuList, s.getTagPrice(), s.getDefaultFactoryId()));
@@ -784,12 +896,6 @@ public class StyleServiceImpl implements StyleService {
                 throw new BizException("尺码组「" + group.name() + "」已经停用了，请换一个");
             }
         }
-        if (req.getMainMaterialId() != null && (creating || !Objects.equals(req.getMainMaterialId(), old.getMainMaterialId()))) {
-            MaterialRef material = materialService.materialRefs(List.of(req.getMainMaterialId())).getFirst();
-            if (material.status() == null || material.status() != ENABLED_FLAG) {
-                throw new BizException("主力面料 " + material.code() + " " + material.name() + " 已经停用了，请换一个");
-            }
-        }
 
         s.setName(trim(req.getName()));
         s.setAliasName(trim(req.getAliasName()));
@@ -808,14 +914,9 @@ public class StyleServiceImpl implements StyleService {
         s.setCustomerId(req.getCustomerId());
         s.setCustomerStyleNo(customerStyleNo);
         s.setSizeGroupId(req.getSizeGroupId());
-        s.setMainMaterialId(req.getMainMaterialId());
-        s.setProductName(trim(req.getProductName()));
         s.setComposition(trim(req.getComposition()));
         s.setExecStandard(execStandard);
         s.setSafetyCategory(safetyCategory);
-        s.setTagPrice(req.getTagPrice());
-        s.setRefCost(com.lingmao.scm.security.FieldPermissions.price(com.lingmao.scm.security.FieldPermissions.COST,
-                s.getRefCost(), req.getRefCost()));
         s.setDefaultFactoryId(req.getDefaultFactoryId());
         s.setLaunchDate(req.getLaunchDate());
         s.setRemark(trim(req.getRemark()));
@@ -843,7 +944,7 @@ public class StyleServiceImpl implements StyleService {
     }
 
     /** 按给的顺序接在 firstSeq 后面；同一时间别人加了同一个颜色由 uk_sty_style_color 拦住 */
-    private void insertColors(long styleId, List<Color> colors, int firstSeq) {
+    private void insertColors(long styleId, List<Color> colors, int firstSeq, Map<Long, AttachmentReq> images) {
         int seq = firstSeq;
         for (Color color : colors) {
             StyleColor sc = new StyleColor();
@@ -853,10 +954,29 @@ public class StyleServiceImpl implements StyleService {
             sc.setStatus(ENABLED_FLAG);
             try {
                 styleColorMapper.insert(sc);
+                attachmentService.replace(BizType.STYLE_COLOR, sc.getId(), Attachment.IMAGE, List.of(images.get(color.getId())));
             } catch (DuplicateKeyException e) {
                 throw new BizException("已经有这个颜色了：" + color.getName());
             }
         }
+    }
+
+    @Override
+    public Map<Long, AttachmentVO> mainImages(Collection<Long> ids) {
+        if (ids.isEmpty()) return Map.of();
+        List<StyleColor> colors = styleColorMapper.selectList(new LambdaQueryWrapper<StyleColor>()
+                .in(StyleColor::getStyleId, ids).eq(StyleColor::getStatus, ENABLED_FLAG)
+                .orderByAsc(StyleColor::getStyleId, StyleColor::getSeq, StyleColor::getId));
+        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE_COLOR,
+                colors.stream().map(StyleColor::getId).toList(), Attachment.IMAGE);
+        Map<Long, AttachmentVO> result = new HashMap<>();
+        for (StyleColor color : colors) {
+            AttachmentVO image = images.get(color.getId());
+            if (image != null) result.putIfAbsent(color.getStyleId(), image);
+        }
+        List<Long> missing = ids.stream().filter(id -> !result.containsKey(id)).distinct().toList();
+        if (!missing.isEmpty()) result.putAll(attachmentService.firsts(BizType.STYLE, missing, Attachment.IMAGE));
+        return result;
     }
 
     private List<StyleColor> styleColors(long styleId) {
@@ -868,6 +988,7 @@ public class StyleServiceImpl implements StyleService {
     private List<StyleColorVO> colorVOs(long styleId) {
         List<StyleColor> rows = styleColors(styleId);
         Map<Long, Color> colors = colorService.byIds(rows.stream().map(StyleColor::getColorId).toList());
+        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE_COLOR, rows.stream().map(StyleColor::getId).toList(), Attachment.IMAGE);
         Map<Long, Long> skuCounts = styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>()
                         .select(StyleSku::getColorId).eq(StyleSku::getStyleId, styleId))
                 .stream().collect(Collectors.groupingBy(StyleSku::getColorId, Collectors.counting()));
@@ -875,7 +996,7 @@ public class StyleServiceImpl implements StyleService {
             Color c = colors.get(sc.getColorId());
             return new StyleColorVO(sc.getColorId(), c == null ? null : c.getCode(), c == null ? null : c.getName(),
                     c == null ? null : c.getHex(), sc.getSeq(), sc.getStatus(), c == null ? null : c.getStatus(),
-                    Math.toIntExact(skuCounts.getOrDefault(sc.getColorId(), 0L)));
+                    Math.toIntExact(skuCounts.getOrDefault(sc.getColorId(), 0L)), images.get(sc.getId()));
         }).toList();
     }
 
@@ -900,14 +1021,19 @@ public class StyleServiceImpl implements StyleService {
     }
 
     private void setColorStatus(long id, long colorId, int status, String action) {
+        lock(id);
+        getEntity(id);
         StyleColor sc = getStyleColor(id, colorId);
         styleColorMapper.update(null, new LambdaUpdateWrapper<StyleColor>().set(StyleColor::getStatus, status).eq(StyleColor::getId, sc.getId()));
         docLogService.add(BizType.STYLE, id, action, colorNames(List.of(colorService.getById(colorId))));
     }
 
     private void setSkuStatus(long id, long skuId, int status, String action) {
+        lock(id);
+        getEntity(id);
         StyleSku sku = getSku(id, skuId);
         styleSkuMapper.update(new StyleSku(), new LambdaUpdateWrapper<StyleSku>().set(StyleSku::getStatus, status).eq(StyleSku::getId, skuId));
+        styleMapper.refreshTagPrice(id);
         docLogService.add(BizType.STYLE, id, action, sku.getCode());
     }
 

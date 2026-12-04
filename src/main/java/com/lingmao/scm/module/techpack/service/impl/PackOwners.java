@@ -6,28 +6,25 @@ import com.lingmao.scm.module.basic.entity.Color;
 import com.lingmao.scm.module.basic.service.ColorService;
 import com.lingmao.scm.module.basic.service.SizeGroupService;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
-import com.lingmao.scm.module.biz.entity.Attachment;
-import com.lingmao.scm.module.biz.entity.BizType;
-import com.lingmao.scm.module.biz.service.AttachmentService;
-import com.lingmao.scm.module.style.dto.StylePackInfo;
 import com.lingmao.scm.module.style.dto.StyleOrderInfo;
+import com.lingmao.scm.module.style.dto.StylePackInfo;
 import com.lingmao.scm.module.style.entity.StyleStatus;
 import com.lingmao.scm.module.style.service.StyleService;
-import com.lingmao.scm.module.techpack.dto.PackOwner;
 import com.lingmao.scm.module.techpack.dto.PackColorRef;
+import com.lingmao.scm.module.techpack.dto.PackOwner;
 import com.lingmao.scm.module.techpack.dto.PackSizeRef;
-import com.lingmao.scm.module.techpack.entity.TechPack;
-import com.lingmao.scm.module.techpack.entity.PackStatus;
 import com.lingmao.scm.module.techpack.entity.PackOwnerSnapshot;
+import com.lingmao.scm.module.techpack.entity.PackStatus;
+import com.lingmao.scm.module.techpack.entity.TechPack;
 import com.lingmao.scm.module.techpack.mapper.TechPackMapper;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
 import java.util.Collection;
 import java.util.HashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.LinkedHashSet;
 import java.util.Objects;
 import java.util.stream.Collectors;
 
@@ -42,7 +39,6 @@ class PackOwners {
     private final StyleService styleService;
     private final SizeGroupService sizeGroupService;
     private final ColorService colorService;
-    private final AttachmentService attachmentService;
     private final TechPackMapper techPackMapper;
 
     /** 主人 + 算出来的尺码、基码、颜色：详情、核价、生效检查都要 */
@@ -80,7 +76,7 @@ class PackOwners {
 
     /** 主图（PDF 表头）：款式图的第一张；没有是 null */
     AttachmentVO mainImage(TechPack pack) {
-        return attachmentService.firsts(BizType.STYLE, List.of(pack.getStyleId()), Attachment.IMAGE).get(pack.getStyleId());
+        return styleService.mainImages(List.of(pack.getStyleId())).get(pack.getStyleId());
     }
 
     Ctx context(PackOwner owner) {

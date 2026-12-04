@@ -1,6 +1,5 @@
 package com.lingmao.scm.module.production.service.impl;
 
-import com.lingmao.scm.module.biz.service.DocActions;
 import com.lingmao.scm.common.auth.CallerScope;
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.doc.StatusCas;
@@ -8,10 +7,9 @@ import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.num.Num;
 import com.lingmao.scm.module.biz.dto.ApprovalView;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
-import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.ApprovalService;
-import com.lingmao.scm.module.biz.service.AttachmentService;
+import com.lingmao.scm.module.biz.service.DocActions;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.order.dto.OrderForProduction;
 import com.lingmao.scm.module.order.dto.ProductionProgress;
@@ -22,19 +20,19 @@ import com.lingmao.scm.module.production.entity.MaterialIssueStatus;
 import com.lingmao.scm.module.production.entity.ProductionKind;
 import com.lingmao.scm.module.production.entity.ProductionNode;
 import com.lingmao.scm.module.production.entity.ProductionOrder;
-import com.lingmao.scm.module.production.entity.ProductionOrderItem;
+import com.lingmao.scm.module.production.mapper.FactoryLedgerMapper;
 import com.lingmao.scm.module.production.mapper.ProductionNodeMapper;
 import com.lingmao.scm.module.production.mapper.ProductionOrderItemMapper;
-import com.lingmao.scm.module.production.mapper.FactoryLedgerMapper;
 import com.lingmao.scm.module.production.mapper.ProductionOrderMapper;
 import com.lingmao.scm.module.purchase.service.MrpService;
+import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.entity.SupplierStatus;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.DataScope;
-import com.lingmao.scm.security.LoginUser;
 import com.lingmao.scm.security.LineScope;
+import com.lingmao.scm.security.LoginUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
 
@@ -75,7 +73,7 @@ class ProductionSupport {
     private final MrpService mrpService;
     private final SupplierService supplierService;
     private final UserService userService;
-    private final AttachmentService attachmentService;
+    private final StyleService styleService;
     private final ApprovalService approvalService;
     private final DocLogService docLogService;
     private final Clock clock;
@@ -331,8 +329,7 @@ class ProductionSupport {
         fillProgress(rows);
         Map<Long, String> names = userService.nicknames(rows.stream().map(ProductionRowVO::getMerchId)
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
-        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE, rows.stream().map(ProductionRowVO::getStyleId).collect(Collectors.toSet()),
-                Attachment.IMAGE);
+        Map<Long, AttachmentVO> images = styleService.mainImages(rows.stream().map(ProductionRowVO::getStyleId).collect(Collectors.toSet()));
         Set<Long> mine = withActions && rows.stream().anyMatch(r -> PENDING.name().equals(r.getStatus()))
                 ? new HashSet<>(approvalService.waitingForMe(BizType.PRODUCTION_ORDER)) : Set.of();
         for (ProductionRowVO r : rows) {

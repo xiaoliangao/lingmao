@@ -19,10 +19,10 @@ public interface StyleSkuMapper extends BaseMapper<StyleSku> {
      */
     @Insert("""
             <script>
-            INSERT INTO sty_style_sku (style_id, code, color_id, size_code, status, create_by, create_time, update_by, update_time)
+            INSERT INTO sty_style_sku (style_id, code, color_id, size_code, tag_price, list_price, cost_price, agent_price, bare_price, base_sale_price, guide_price, status, create_by, create_time, update_by, update_time)
             VALUES
             <foreach collection="skus" item="k" separator=",">
-                (#{k.styleId}, #{k.code}, #{k.colorId}, #{k.sizeCode}, 1, #{userId}, #{now}, #{userId}, #{now})
+                (#{k.styleId}, #{k.code}, #{k.colorId}, #{k.sizeCode}, #{k.tagPrice}, #{k.listPrice}, #{k.costPrice}, #{k.agentPrice}, #{k.barePrice}, #{k.baseSalePrice}, #{k.guidePrice}, 1, #{userId}, #{now}, #{userId}, #{now})
             </foreach>
             ON CONFLICT (style_id, color_id, size_code) DO NOTHING
             </script>

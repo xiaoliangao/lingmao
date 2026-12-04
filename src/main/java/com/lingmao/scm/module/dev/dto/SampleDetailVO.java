@@ -11,7 +11,6 @@ import java.util.List;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class SampleDetailVO extends SampleRowVO {
-    private List<SampleColorVO> colors;
     private List<AttachmentVO> images;
     /** 转出的款式，先转的在前 */
     private List<SampleStyleVO> styles;

@@ -27,6 +27,7 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -45,6 +46,13 @@ public class SampleController {
     @PreAuthorize("hasAuthority('dev:sample:list')")
     public R<PageResult<SampleRowVO>> page(@Valid SampleQuery query) {
         return R.ok(sampleService.page(query));
+    }
+
+    @Operation(summary = "最近使用的样衣颜色名，最多十个")
+    @GetMapping("/color-names")
+    @PreAuthorize("hasAuthority('dev:sample:list')")
+    public R<List<String>> colorNames(@RequestParam long colorId) {
+        return R.ok(sampleService.colorNames(colorId));
     }
 
     @Operation(summary = "样衣详情：颜色、图片、转出的款式、能做的动作、操作记录")

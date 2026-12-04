@@ -8,9 +8,7 @@ import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.basic.dto.TreeNode;
 import com.lingmao.scm.module.basic.service.CategoryService;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
-import com.lingmao.scm.module.biz.entity.Attachment;
-import com.lingmao.scm.module.biz.entity.BizType;
-import com.lingmao.scm.module.biz.service.AttachmentService;
+import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.techpack.dto.CostSummary;
 import com.lingmao.scm.module.techpack.dto.PackOwner;
 import com.lingmao.scm.module.techpack.dto.StyleCostQuery;
@@ -38,7 +36,7 @@ public class TechPackCostServiceImpl implements TechPackCostService {
     private final PackOwners packOwners;
     private final CostCalculator costCalculator;
     private final CategoryService categoryService;
-    private final AttachmentService attachmentService;
+    private final StyleService styleService;
 
     @Override
     public TechPackCostVO cost(long id, Long colorId) {
@@ -64,8 +62,7 @@ public class TechPackCostServiceImpl implements TechPackCostService {
                     techPackMapper.selectByIds(rows.stream().map(StyleCostRowVO::getTechPackId).toList()), TechPack::getId);
             Map<Long, Ctx> contexts = packOwners.contexts(packs.values(), owners);
             Map<Long, CostCalculator.Inputs> inputs = costCalculator.preload(packs.values(), contexts);
-            Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE,
-                    rows.stream().map(StyleCostRowVO::getStyleId).toList(), Attachment.IMAGE);
+            Map<Long, AttachmentVO> images = styleService.mainImages(rows.stream().map(StyleCostRowVO::getStyleId).toList());
             for (StyleCostRowVO row : rows) {
                 row.setImage(images.get(row.getStyleId()));
                 PackOwner owner = owners.get(row.getStyleId());

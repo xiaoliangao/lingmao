@@ -41,13 +41,11 @@ public class SampleSaveReq {
     private Long sizeGroupId;
     /** 打样工厂（供应商，待准入的也能选） */
     private Long sampleFactoryId;
-    @Size(max = 255, message = "面料说明最长 255 个字")
-    private String fabricDesc;
     private LocalDate sampleDate;
     @Size(max = 500, message = "备注最长 500 个字")
     private String remark;
     /** 颜色，按选的顺序；整组替换 */
-    private List<Long> colorIds = new ArrayList<>();
+    private List<@NotNull(message = "请选择颜色") @Valid SampleColorInput> colors = new ArrayList<>();
     /** 只在新建时用 */
     private List<@Valid AttachmentReq> images = new ArrayList<>();
     /** 修改时带上打开时的版本号，对不上 1002 */

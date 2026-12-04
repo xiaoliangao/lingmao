@@ -264,8 +264,8 @@ class OrderChangeServiceImplTest {
     private static StyleOrderInfo style() {
         return new StyleOrderInfo(1, "27CF001", "风衣", null, null, StyleStatus.ENABLED, null, List.of("M", "L"),
                 List.of(new StyleOrderInfo.Color(10, "KQ", "卡其", null, true), new StyleOrderInfo.Color(20, "JH", "酒红", null, true)),
-                List.of(new StyleOrderInfo.Sku(11, 10, "M", "27CF001-KQ-M", true), new StyleOrderInfo.Sku(12, 10, "L", "27CF001-KQ-L", true),
-                        new StyleOrderInfo.Sku(21, 20, "M", "27CF001-JH-M", true)),
+                List.of(new StyleOrderInfo.Sku(11, 10, "M", "27CF001-KQ-M", true, null), new StyleOrderInfo.Sku(12, 10, "L", "27CF001-KQ-L", true, null),
+                        new StyleOrderInfo.Sku(21, 20, "M", "27CF001-JH-M", true, null)),
                 null, null);
     }
 

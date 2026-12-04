@@ -248,7 +248,7 @@ public class OrderServiceImpl implements OrderService {
         itemMapper.selectStyles(ids).forEach(s -> styleIds.computeIfAbsent(s.orderId(), k -> new ArrayList<>()).add(s.styleId()));
         Set<Long> allStyles = styleIds.values().stream().flatMap(List::stream).collect(Collectors.toSet());
         Map<Long, StyleRef> styles = styleService.refs(allStyles);
-        Map<Long, AttachmentVO> images = attachmentService.firsts(BizType.STYLE, allStyles, Attachment.IMAGE);
+        Map<Long, AttachmentVO> images = styleService.mainImages(allStyles);
         Set<Long> userIds = new HashSet<>();
         rows.forEach(r -> {
             userIds.add(r.getSalesId());
@@ -456,7 +456,7 @@ public class OrderServiceImpl implements OrderService {
             return new OrderStyleOptionVO.Color(c.id(), c.code(), c.name(), c.hex(), reason == null, reason);
         }).toList();
         List<OrderStyleOptionVO.Sku> skus = info.skus().stream()
-                .map(k -> new OrderStyleOptionVO.Sku(k.id(), k.colorId(), k.sizeCode(), k.code(), k.enabled() ? 1 : 0)).toList();
+                .map(k -> new OrderStyleOptionVO.Sku(k.id(), k.colorId(), k.sizeCode(), k.code(), k.enabled() ? 1 : 0, k.tagPrice())).toList();
         return new OrderStyleOptionVO(info.id(), info.code(), info.name(), info.aliasName(), info.image(), info.status(),
                 info.techPackStatus(), pack == null ? null : pack.id(), pack == null ? null : pack.version(), info.sizes(),
                 colors, skus, info.tagPrice(), styleProblem(info, pack));

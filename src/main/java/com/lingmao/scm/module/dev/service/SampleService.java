@@ -20,6 +20,8 @@ public interface SampleService {
 
     PageResult<SampleRowVO> page(SampleQuery query);
 
+    List<String> colorNames(long colorId);
+
     /** 不存在、不在数据范围里都是 404 */
     SampleDetailVO detail(long id);
 

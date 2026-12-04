@@ -7,9 +7,7 @@ import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocRef;
 import com.lingmao.scm.module.biz.dto.StatusLabels;
 import com.lingmao.scm.module.biz.dto.StatusTone;
-import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
-import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.ReferenceService;
 import com.lingmao.scm.module.board.dto.DeliveryRow;
 import com.lingmao.scm.module.board.dto.HomeKpi;
@@ -21,14 +19,14 @@ import com.lingmao.scm.module.board.dto.TodoItem;
 import com.lingmao.scm.module.board.dto.UpstreamList;
 import com.lingmao.scm.module.board.dto.UpstreamQuery;
 import com.lingmao.scm.module.board.dto.UpstreamRow;
-import com.lingmao.scm.module.board.service.ReportService;
 import com.lingmao.scm.module.board.service.HomeService;
+import com.lingmao.scm.module.board.service.ReportService;
+import com.lingmao.scm.module.fg.service.FgDocService;
 import com.lingmao.scm.module.inventory.dto.CountQuery;
 import com.lingmao.scm.module.inventory.dto.CountRowVO;
 import com.lingmao.scm.module.inventory.dto.InvDocQuery;
 import com.lingmao.scm.module.inventory.dto.InvDocRowVO;
 import com.lingmao.scm.module.inventory.entity.InvDocKind;
-import com.lingmao.scm.module.fg.service.FgDocService;
 import com.lingmao.scm.module.inventory.service.CountService;
 import com.lingmao.scm.module.inventory.service.InvDocService;
 import com.lingmao.scm.module.order.dto.OrderChangeQuery;
@@ -47,7 +45,6 @@ import com.lingmao.scm.module.production.dto.OpenIssueVO;
 import com.lingmao.scm.module.production.dto.ProductionQuery;
 import com.lingmao.scm.module.production.dto.ProductionRowVO;
 import com.lingmao.scm.module.production.service.FactoryLedgerService;
-import com.lingmao.scm.module.quality.service.QcInspectionService;
 import com.lingmao.scm.module.production.service.ProductionBoardService;
 import com.lingmao.scm.module.production.service.ProductionIssueService;
 import com.lingmao.scm.module.production.service.ProductionOrderService;
@@ -62,6 +59,7 @@ import com.lingmao.scm.module.purchase.entity.MrpStatus;
 import com.lingmao.scm.module.purchase.service.MrpService;
 import com.lingmao.scm.module.purchase.service.PurchaseOrderService;
 import com.lingmao.scm.module.purchase.service.SupplyService;
+import com.lingmao.scm.module.quality.service.QcInspectionService;
 import com.lingmao.scm.module.style.dto.StyleQuery;
 import com.lingmao.scm.module.style.dto.StyleRef;
 import com.lingmao.scm.module.style.entity.StyleStatus;
@@ -162,7 +160,6 @@ public class HomeServiceImpl implements HomeService {
     private final QcInspectionService qcService;
     private final SupplierService supplierService;
     private final ReferenceService referenceService;
-    private final AttachmentService attachmentService;
     private final DictDataService dictDataService;
     private final UpstreamRows upstreamRows;
     private final Clock clock;
@@ -688,7 +685,7 @@ public class HomeServiceImpl implements HomeService {
     }
 
     private Map<Long, AttachmentVO> styleImages(List<Long> styleIds) {
-        return styleIds.isEmpty() ? Map.of() : attachmentService.firsts(BizType.STYLE, styleIds.stream().distinct().toList(), Attachment.IMAGE);
+        return styleIds.isEmpty() ? Map.of() : styleService.mainImages(styleIds.stream().distinct().toList());
     }
 
     private static Ranked ranked(DocRef ref, String title, String sub, AttachmentVO image, OffsetDateTime time) {

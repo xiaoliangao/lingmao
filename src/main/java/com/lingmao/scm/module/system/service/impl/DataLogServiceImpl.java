@@ -24,9 +24,10 @@ import java.util.Set;
 @Service
 public class DataLogServiceImpl implements DataLogService {
     private static final Set<String> TABLES = Set.of("bas_company","bas_customer","bas_material","bas_material_sku","bas_warehouse",
-            "sty_style","sup_supplier","sup_supplier_change","prc_price","tp_tech_pack","tp_bom_item","tp_bom_item_sku",
+            "sty_style","sty_style_sku","sup_supplier","sup_supplier_change","prc_price","tp_tech_pack","tp_bom_item","tp_bom_item_sku",
             "tp_bom_item_size","tp_cost_item","ord_order","ord_order_item","ord_change","ord_change_item",
             "pur_order","pur_order_item","prd_order","prd_order_item","inv_doc","inv_doc_item","inv_stock","inv_count","inv_count_item");
+    private static final Set<String> VISIBLE_SKU_PRICES = Set.of("tag_price", "list_price", "agent_price", "bare_price", "base_sale_price", "guide_price");
     private static final Set<String> SUPPLIER_FIELDS = Set.of("name","creditCode","settleMethod","creditDays","taxPct","invoiceType",
             "bankName","bankAccount","bankAccountName");
     private final JdbcTemplate jdbc;
@@ -105,7 +106,8 @@ public class DataLogServiceImpl implements DataLogService {
             }
             JsonNode old = diff.get(name).path("old"), next = diff.get(name).path("new");
             String key = name.toLowerCase(Locale.ROOT);
-            if (blocked(name, permission) || old.isContainer() || next.isContainer()
+            boolean publicSkuPrice = table.equals("sty_style_sku") && VISIBLE_SKU_PRICES.contains(name);
+            if ((!publicSkuPrice && blocked(name, permission)) || old.isContainer() || next.isContainer()
                     || key.contains("remark") || key.contains("reason") || key.contains("content")
                     || key.equals("summary") || key.equals("text") || key.equals("version_note") || key.equals("follow_note")) {
                 diff.remove(name);

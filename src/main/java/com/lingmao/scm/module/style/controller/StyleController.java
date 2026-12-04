@@ -1,17 +1,19 @@
 package com.lingmao.scm.module.style.controller;
 
-import com.lingmao.scm.common.idempotency.IdempotentCreate;
-import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
-import tools.jackson.databind.JsonNode;
-
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
+import com.lingmao.scm.common.idempotency.IdempotentCreate;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
+import com.lingmao.scm.module.style.dto.SkuPriceBatch;
+import com.lingmao.scm.module.style.dto.SkuSelection;
+import com.lingmao.scm.module.style.dto.StyleAddColorsReq;
+import com.lingmao.scm.module.style.dto.StyleColorImageReq;
 import com.lingmao.scm.module.style.dto.StyleColorsReq;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
@@ -42,6 +44,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -148,7 +151,7 @@ public class StyleController extends IdempotencyReplayGuard {
         return R.ok();
     }
 
-    @Operation(summary = "启用：要有启用的 SKU")
+    @Operation(summary = "启用：要有启用的 SKU，启用的款色都要有图")
     @PostMapping("/{id:\\d+}/enable")
     @PreAuthorize("hasAuthority('style:style:edit')")
     @OperLog(module = "款式", action = "启用")
@@ -166,7 +169,7 @@ public class StyleController extends IdempotencyReplayGuard {
         return R.ok();
     }
 
-    @Operation(summary = "款式图整组替换，第一张是主图")
+    @Operation(summary = "款式其他图片整组替换，没有可用款色图时用第一张作为主图")
     @PutMapping("/{id:\\d+}/images")
     @PreAuthorize("hasAuthority('style:style:edit')")
     public R<List<AttachmentVO>> replaceImages(@PathVariable("id") Long id, @RequestBody List<@Valid AttachmentReq> files) {
@@ -186,9 +189,17 @@ public class StyleController extends IdempotencyReplayGuard {
     @PostMapping("/{id:\\d+}/colors")
     @PreAuthorize("hasAuthority('style:style:edit')")
     @OperLog(module = "款式", action = "加颜色")
-    public R<Void> addColors(@PathVariable("id") Long id, @Valid @RequestBody StyleColorsReq req) {
-        styleService.addColors(id, req.getColorIds());
+    public R<Void> addColors(@PathVariable("id") Long id, @Valid @RequestBody StyleAddColorsReq req) {
+        styleService.addColors(id, req.colors());
         return R.ok();
+    }
+
+    @Operation(summary = "更换指定款色的图片")
+    @PutMapping("/{id}/colors/{colorId}/image")
+    @PreAuthorize("hasAuthority('style:style:edit')")
+    public R<AttachmentVO> replaceColorImage(@PathVariable long id, @PathVariable long colorId,
+                                             @Valid @RequestBody StyleColorImageReq req) {
+        return R.ok(styleService.replaceColorImage(id, colorId, req.file()));
     }
 
     @Operation(summary = "排颜色：款式上全部颜色的新顺序")
@@ -233,16 +244,30 @@ public class StyleController extends IdempotencyReplayGuard {
         return R.ok(styleService.skus(id));
     }
 
-    @Operation(summary = "一键生成：启用的颜色 × 尺码组的尺码，已有的跳过；返回新建了几个")
+    @Operation(summary = "生成选中颜色和尺码的 SKU，各自不选表示全部，返回新建个数")
     @PostMapping("/{id:\\d+}/skus/generate")
     @PreAuthorize("hasAuthority('style:style:edit')")
     @OperLog(module = "款式", action = "生成 SKU")
     @IdempotentCreate("STYLE_GENERATE_SKUS")
-    public R<Integer> generateSkus(@PathVariable("id") Long id) {
-        return R.ok(styleService.generateSkus(id));
+    public R<Integer> generateSkus(@PathVariable("id") Long id, @RequestBody(required = false) SkuSelection selection) {
+        return R.ok(styleService.generateSkus(id, selection));
     }
 
-    @Operation(summary = "改 SKU 的条码、吊牌价")
+    @Operation(summary = "批量修改选中的 SKU 价格")
+    @PutMapping("/{id}/skus/prices")
+    @PreAuthorize("hasAuthority('style:style:edit')")
+    public R<Integer> updatePrices(@PathVariable long id, @Valid @RequestBody SkuPriceBatch req) {
+        return R.ok(styleService.updatePrices(id, req));
+    }
+
+    @Operation(summary = "导出筛选款式的 SKU 价格")
+    @GetMapping("/sku-prices/export")
+    @PreAuthorize("hasAuthority('style:style:export')")
+    public ResponseEntity<byte[]> exportPrices(@Valid StyleQuery query) {
+        return Excel.download(Excel.exportFileName("SKU价格", LocalDate.now(clock)), styleService.exportPrices(query));
+    }
+
+    @Operation(summary = "改 SKU 的条码和价格")
     @PutMapping("/{id:\\d+}/skus/{skuId:\\d+}")
     @PreAuthorize("hasAuthority('style:style:edit')")
     public R<Void> updateSku(@PathVariable("id") Long id, @PathVariable("skuId") Long skuId,

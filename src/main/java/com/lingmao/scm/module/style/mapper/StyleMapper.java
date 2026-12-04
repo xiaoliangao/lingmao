@@ -12,7 +12,9 @@ import com.lingmao.scm.security.LineScope;
 import org.apache.ibatis.annotations.Mapper;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
+import org.apache.ibatis.annotations.Update;
 
+import java.math.BigDecimal;
 import java.util.Collection;
 import java.util.List;
 
@@ -31,6 +33,16 @@ public interface StyleMapper extends BaseMapper<Style> {
     List<Long> selectIds(@Param("q") StyleQuery query, @Param("codes") List<String> codes,
                          @Param("categoryIds") Collection<Long> categoryIds, @Param("limit") int limit,
                          @Param("lines") LineScope lines);
+
+    /** 写价格、启停用和删除 SKU 都持有款式行锁，在同一事务重算。 */
+    @Update("""
+            UPDATE sty_style SET tag_price = (SELECT min(tag_price) FROM sty_style_sku WHERE style_id = #{id} AND status = 1)
+            WHERE id = #{id}
+            """)
+    int refreshTagPrice(long id);
+
+    @Select("SELECT max(tag_price) FROM sty_style_sku WHERE style_id = #{id} AND status = 1")
+    BigDecimal maxTagPrice(long id);
 
     /** 选款式：启用的款式（includeDraft 时加草稿）。brands：名称对得上关键字的品牌 value，关键字也算命中它们 */
     IPage<StylePickVO> selectPickPage(IPage<StylePickVO> page, @Param("q") StylePickQuery query, @Param("codes") List<String> codes,

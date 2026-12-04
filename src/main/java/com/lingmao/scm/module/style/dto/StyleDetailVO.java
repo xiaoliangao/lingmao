@@ -48,15 +48,12 @@ public class StyleDetailVO {
     private String sizeGroupName;
     /** 尺码组里的尺码，按顺序 */
     private List<String> sizes = List.of();
-    private Long mainMaterialId;
-    private String mainMaterialCode;
-    private String mainMaterialName;
-    private String productName;
     private String composition;
     private String execStandard;
     private String safetyCategory;
     private BigDecimal tagPrice;
-    private BigDecimal refCost;
+    /** 启用 SKU 的最高吊牌价。 */
+    private BigDecimal tagPriceMax;
     private Long defaultFactoryId;
     private String defaultFactoryCode;
     /** 默认加工厂的简称 */
@@ -82,8 +79,10 @@ public class StyleDetailVO {
     private List<StyleColorVO> colors = List.of();
     private int skuCount;
     private List<AttachmentVO> images = List.of();
-    /** 设计附件（图稿、设计说明） */
-    private List<AttachmentVO> files = List.of();
+    /** 排在最前的启用颜色的图片，没有时取其他图片第一张。 */
+    private AttachmentVO image;
+    /** 启用的颜色中没有图的个数。 */
+    private int missingColorImages;
 
     /**
      * 当前用户能做的：enable、disable（转换表允许 ∩ 有 edit 权限）、edit、remove（有权限）。按钮照它显示（架构 §4.2）。

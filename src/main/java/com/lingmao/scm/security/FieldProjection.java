@@ -17,7 +17,7 @@ import java.util.concurrent.ConcurrentHashMap;
 
 /** 只裁剪 HTTP 返回的树；缓存里的 DTO、数据库快照和服务端计算都不改。 */
 public class FieldProjection {
-    private static final Set<String> COST = Set.of("refPrice", "refCost", "estCost", "unitCost", "unitCostPackId",
+    private static final Set<String> COST = Set.of("refPrice", "refCost", "costPrice", "estCost", "unitCost", "unitCostPackId",
             "estAmount", "convertedAmount", "buyPrice", "buyPriceDefault", "laborPrice", "laborNote", "ratio",
             "cost", "costMode");
     private static final Set<String> COST_TOTALS = Set.of("fabric", "trim", "labor", "other", "total");
@@ -94,7 +94,8 @@ public class FieldProjection {
                     || typeName.contains(".techpack.") && COST_TOTALS.contains(name) && !FieldPermissions.has(FieldPermissions.COST)
                     || typeName.contains(".price.") && Set.of("reason", "remark").contains(name) && !FieldPermissions.has(permission)
                     || (name.equals("summary") || name.equals("feeNote")) && typeName.contains(".order.") && !FieldPermissions.has(FieldPermissions.ORDER)) {
-                object.remove(name);
+                if (name.equals("costPrice")) object.putNull(name);
+                else object.remove(name);
             } else {
                 Object child = property(source, name);
                 String childPermission = Set.of("bom", "bomItems", "materialSnapshot", "materialSnapshots", "materials").contains(name)

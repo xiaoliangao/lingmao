@@ -256,12 +256,12 @@ class OrderServiceImplTest {
         if (id == 2) {
             return new StyleOrderInfo(2, code, "风衣", null, null, status, null, List.of("M"),
                     List.of(new StyleOrderInfo.Color(30, "HS", "黑色", null, true)),
-                    List.of(new StyleOrderInfo.Sku(31, 30, "M", code + "-HS-M", true)), null, null);
+                    List.of(new StyleOrderInfo.Sku(31, 30, "M", code + "-HS-M", true, null)), null, null);
         }
         return new StyleOrderInfo(id, code, "风衣", null, null, status, null, List.of("M", "L"),
                 List.of(new StyleOrderInfo.Color(10, "KQ", "卡其", null, true), new StyleOrderInfo.Color(20, "JH", "酒红", null, true)),
-                List.of(new StyleOrderInfo.Sku(11, 10, "M", code + "-KQ-M", true), new StyleOrderInfo.Sku(12, 10, "L", code + "-KQ-L", false),
-                        new StyleOrderInfo.Sku(21, 20, "M", code + "-JH-M", true), new StyleOrderInfo.Sku(22, 20, "L", code + "-JH-L", true)),
+                List.of(new StyleOrderInfo.Sku(11, 10, "M", code + "-KQ-M", true, null), new StyleOrderInfo.Sku(12, 10, "L", code + "-KQ-L", false, null),
+                        new StyleOrderInfo.Sku(21, 20, "M", code + "-JH-M", true, null), new StyleOrderInfo.Sku(22, 20, "L", code + "-JH-L", true, null)),
                 null, null);
     }
 

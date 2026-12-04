@@ -33,6 +33,6 @@ public record OrderStyleOptionVO(long styleId,
     }
 
     /** 一个 SKU（矩阵的一格）：status 1 启用、0 停用，停用的那一格灰掉 */
-    public record Sku(long id, long colorId, String sizeCode, String code, int status) {
+    public record Sku(long id, long colorId, String sizeCode, String code, int status, BigDecimal tagPrice) {
     }
 }

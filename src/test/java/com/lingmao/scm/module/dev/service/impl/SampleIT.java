@@ -3,9 +3,11 @@ package com.lingmao.scm.module.dev.service.impl;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestColors;
 import com.lingmao.scm.TestIdentity;
+import com.lingmao.scm.TestStyleColors;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
+import com.lingmao.scm.module.dev.dto.SampleColorInput;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
 import com.lingmao.scm.module.dev.dto.SampleDetailVO;
 import com.lingmao.scm.module.dev.dto.SampleQuery;
@@ -93,18 +95,33 @@ class SampleIT {
         req.setYear(2027);
         req.setSeason("SPRING");
         req.setSizeGroupId(group);
-        req.setFabricDesc("天丝混纺");
-        req.setColorIds(List.of(red, blue));
+        req.setColors(List.of(new SampleColorInput(red, "莓红"), new SampleColorInput(blue, null)));
         SampleCreatedVO created = sampleService.create(req);
         assertThat(created.code()).matches("YY\\d{8}");
 
+        jdbc.update("UPDATE bas_color SET hex = '#AA1122' WHERE id = ?", red);
+        jdbc.update("UPDATE bas_color SET name = ? WHERE id = ?", "IT新色名" + s, blue);
+        assertThat(sampleService.detail(created.id()).getColors().getFirst().hex()).isEqualTo("#AA1122");
         // 蓝色停用了：转款预填不带它
         jdbc.update("UPDATE bas_color SET status = 0 WHERE id = ?", blue);
         SampleStyleDraft draft = sampleService.styleDraft(created.id());
         assertThat(draft.getColorIds()).containsExactly(red);
         assertThat(draft.getSizeGroupId()).isEqualTo(group);
-        assertThat(draft.getRemark()).isEqualTo("来自样衣 " + created.code() + "；面料：天丝混纺");
+        assertThat(draft.getRemark()).isEqualTo("来自样衣 " + created.code());
+        assertThat(draft.getColors().getFirst().hex()).isEqualTo("#AA1122");
+        assertThat(draft.getColors().getFirst().sampleName()).isEqualTo("莓红");
+        assertThat(draft.getColors().getFirst().name()).isEqualTo("IT样衣红" + s);
+        assertThat(sampleService.colorNames(red)).containsExactly("莓红");
+        assertThat(sampleService.detail(created.id()).getColors().getLast().name()).isEqualTo("IT新色名" + s);
 
+        // 第二件样衣复用同一基础颜色，最近起的名字先列。首件重排颜色不更新旧别名的使用时间。
+        req.setColors(List.of(new SampleColorInput(red, "暗红")));
+        var another = sampleService.create(req);
+        req.setVersion(sampleService.detail(created.id()).getVersion());
+        req.setColors(List.of(new SampleColorInput(blue, null), new SampleColorInput(red, "莓红")));
+        sampleService.update(created.id(), req);
+        assertThat(sampleService.colorNames(red)).containsExactly("暗红", "莓红");
+        sampleService.delete(another.id());
         // 一个样衣转两个款
         StyleCreateResult a = sampleService.convert(created.id(), styleReq(draft, "ITSA" + s));
         StyleCreateResult b = sampleService.convert(created.id(), styleReq(draft, "ITSB" + s));
@@ -127,7 +144,7 @@ class SampleIT {
         SampleDetailVO back = sampleService.detail(created.id());
         assertThat(back.getStatus()).isEqualTo(SampleStatus.CONVERTED);
         assertThat(back.getEliminateReason()).isNull();
-        assertThat(back.getLogs()).hasSize(5);
+        assertThat(back.getLogs()).hasSize(6);
 
         // 列表：按转出的款号、按上级品类都找得到
         SampleQuery byStyle = new SampleQuery();
@@ -150,7 +167,7 @@ class SampleIT {
         req.setSeason(draft.getSeason());
         req.setSource(draft.getSource());
         req.setSizeGroupId(draft.getSizeGroupId());
-        req.setColorIds(draft.getColorIds());
+        req.setColors(TestStyleColors.colors(draft.getColorIds().toArray(Long[]::new)));
         req.setRemark(draft.getRemark());
         return req;
     }

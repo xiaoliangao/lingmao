@@ -14,6 +14,7 @@ import com.lingmao.scm.module.biz.dto.DocActionReq;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
+import com.lingmao.scm.module.dev.dto.SampleColorInput;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
 import com.lingmao.scm.module.dev.dto.SampleSaveReq;
 import com.lingmao.scm.module.dev.entity.Sample;
@@ -120,7 +121,7 @@ class SampleServiceImplTest {
         }).when(sampleMapper).insert(any(Sample.class));
 
         SampleSaveReq req = req();
-        req.setColorIds(List.of(5L, 6L, 5L));
+        req.setColors(List.of(new SampleColorInput(5L, "样衣黑"), new SampleColorInput(6L, " ")));
         SampleCreatedVO vo = service.create(req);
 
         assertThat(vo).isEqualTo(new SampleCreatedVO(41L, "YY26110003"));
@@ -130,7 +131,7 @@ class SampleServiceImplTest {
         assertThat(saved.getValue().getStatus()).isEqualTo(SampleStatus.DEVELOPING);
         ArgumentCaptor<SampleColor> colors = ArgumentCaptor.forClass(SampleColor.class);
         verify(colorMapper, times(2)).insert(colors.capture());
-        assertThat(colors.getAllValues()).containsExactly(new SampleColor(41L, 5L, 1), new SampleColor(41L, 6L, 2));
+        assertThat(colors.getAllValues()).containsExactly(new SampleColor(41L, 5L, 1, "样衣黑"), new SampleColor(41L, 6L, 2, null));
         verify(docLogService).add(BizType.SAMPLE, 41L, "create", null, SampleStatus.DEVELOPING, null);
     }
 

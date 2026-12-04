@@ -5,15 +5,18 @@ import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
+import com.lingmao.scm.module.style.dto.SkuPriceBatch;
+import com.lingmao.scm.module.style.dto.SkuSelection;
+import com.lingmao.scm.module.style.dto.StyleColorInput;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.dto.StyleDetailVO;
 import com.lingmao.scm.module.style.dto.StyleListVO;
+import com.lingmao.scm.module.style.dto.StyleOrderInfo;
+import com.lingmao.scm.module.style.dto.StylePackInfo;
 import com.lingmao.scm.module.style.dto.StylePickQuery;
 import com.lingmao.scm.module.style.dto.StylePickVO;
 import com.lingmao.scm.module.style.dto.StyleQuery;
-import com.lingmao.scm.module.style.dto.StyleOrderInfo;
-import com.lingmao.scm.module.style.dto.StylePackInfo;
 import com.lingmao.scm.module.style.dto.StyleRef;
 import com.lingmao.scm.module.style.dto.StyleSaveReq;
 import com.lingmao.scm.module.style.dto.StyleSkuSaveReq;
@@ -36,7 +39,7 @@ public interface StyleService {
 
     PageResult<StyleListVO> page(StyleQuery query);
 
-    /** 款式 + 颜色 + 尺码组 + 图片 + 设计附件 + 领猫附加属性 + 能做的动作。不存在 404 */
+    /** 款式 + 颜色和款色图 + 尺码组 + 其他图片 + 领猫附加属性 + 能做的动作。不存在 404 */
     StyleDetailVO detail(long id);
 
     /**
@@ -64,7 +67,12 @@ public interface StyleService {
     void disable(long id);
 
     /** 加颜色：追加在后面，要存在、启用；已经有的 → 1000 */
-    void addColors(long id, List<Long> colorIds);
+    void addColors(long id, List<StyleColorInput> colors);
+
+    AttachmentVO replaceColorImage(long id, long colorId, AttachmentReq file);
+
+    /** 一批款式的主图，统一处理款色顺序、启用状态和老图回退。 */
+    Map<Long, AttachmentVO> mainImages(Collection<Long> styleIds);
 
     /** 颜色的新顺序：要正好是款式上的全部颜色 */
     void reorderColors(long id, List<Long> colorIds);
@@ -80,10 +88,12 @@ public interface StyleService {
     /** SKU，按颜色顺序、尺码顺序 */
     List<StyleSkuVO> skus(long id);
 
-    /** 一键生成：启用的颜色 × 尺码组的全部尺码，已有的跳过。返回新建了几个；调几次结果都一样 */
-    int generateSkus(long id);
+    /** 一键生成：选中的启用颜色 × 选中的尺码，各自不选表示全部；已有的跳过。返回新建了几个；调几次结果都一样 */
+    int generateSkus(long id, SkuSelection selection);
 
-    /** 改条码、吊牌价。条码重复 → 1000 */
+    int updatePrices(long id, SkuPriceBatch req);
+
+    /** 整体覆盖条码和 SKU 价格。条码重复 → 1000 */
     void updateSku(long id, long skuId, StyleSkuSaveReq req);
 
     /** 被需求订单引用了外键拦住 → 1005 */
@@ -93,7 +103,7 @@ public interface StyleService {
 
     void disableSku(long id, long skuId);
 
-    /** 款式图整组替换，第一张是主图（RFC 003 §2） */
+    /** 款式图整组替换，没有可用款色图时取第一张作为主图（RFC 003 §2） */
     List<AttachmentVO> replaceImages(long id, List<AttachmentReq> files);
 
     /** 设计附件整组替换 */
@@ -112,6 +122,8 @@ public interface StyleService {
 
     /** 导出：款式一张表 + SKU 一张表，条件同列表 */
     byte[] export(StyleQuery query);
+
+    byte[] exportPrices(StyleQuery query);
 
     // ---------- 给别的域 ----------
 

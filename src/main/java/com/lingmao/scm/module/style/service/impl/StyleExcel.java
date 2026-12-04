@@ -1,26 +1,25 @@
 package com.lingmao.scm.module.style.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
-import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
 import com.lingmao.scm.common.excel.ExcelImport;
 import com.lingmao.scm.common.excel.ExcelOption;
 import com.lingmao.scm.common.excel.ExcelSchema;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.config.TradeFeature;
 import com.lingmao.scm.module.basic.dto.ColorOption;
-import com.lingmao.scm.module.basic.dto.MaterialRef;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
 import com.lingmao.scm.module.basic.dto.TreeNode;
 import com.lingmao.scm.module.basic.entity.Color;
 import com.lingmao.scm.module.basic.service.CategoryService;
 import com.lingmao.scm.module.basic.service.ColorService;
-import com.lingmao.scm.module.basic.service.MaterialService;
 import com.lingmao.scm.module.basic.service.SizeGroupService;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.style.dto.LookupRow;
+import com.lingmao.scm.module.style.dto.SkuPrices;
 import com.lingmao.scm.module.style.entity.Style;
 import com.lingmao.scm.module.style.entity.StyleColor;
 import com.lingmao.scm.module.style.entity.StyleSku;
@@ -91,7 +90,6 @@ public class StyleExcel {
     private final CategoryService categoryService;
     private final ColorService colorService;
     private final SizeGroupService sizeGroupService;
-    private final MaterialService materialService;
     private final UserService userService;
     private final DictDataService dictDataService;
     private final TradeFeature tradeFeature;
@@ -120,12 +118,10 @@ public class StyleExcel {
         private String patternMaker;
         private String sizeGroup;
         private String colors;
-        private String mainMaterial;
         private String defaultFactory;
+        private String tagPriceText;
         private BigDecimal tagPrice;
-        private BigDecimal refCost;
         private LocalDate launchDate;
-        private String productName;
         private String composition;
         private String execStandard;
         private String safetyCategory;
@@ -139,12 +135,19 @@ public class StyleExcel {
     @Data
     public static class SkuRow {
         private String styleCode;
+        private String styleName;
         private String code;
         private String colorCode;
         private String colorName;
         private String sizeCode;
         private String barcode;
         private BigDecimal tagPrice;
+        private BigDecimal listPrice;
+        private BigDecimal costPrice;
+        private BigDecimal agentPrice;
+        private BigDecimal barePrice;
+        private BigDecimal baseSalePrice;
+        private BigDecimal guidePrice;
         private String status;
     }
 
@@ -155,25 +158,33 @@ public class StyleExcel {
     }
 
     /** ids 已经按款号排好、不超过导出上限 */
-    byte[] export(List<Long> ids) {
+    byte[] export(List<Long> ids, boolean pricesOnly) {
         Map<Long, Style> byId = chunked(ids, styleMapper::selectByIds).stream()
                 .collect(Collectors.toMap(Style::getId, Function.identity()));
         List<Style> styles = ids.stream().map(byId::get).filter(Objects::nonNull).toList();
         List<StyleColor> styleColors = chunked(ids, chunk -> styleColorMapper.selectList(new LambdaQueryWrapper<StyleColor>()
                 .in(StyleColor::getStyleId, chunk).orderByAsc(StyleColor::getStyleId, StyleColor::getSeq)));
-        List<StyleSku> skus = chunked(ids, chunk -> styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>()
-                .in(StyleSku::getStyleId, chunk)));
+        List<StyleSku> skus = new ArrayList<>();
+        for (int offset = 0; offset < ids.size(); offset += CHUNK) {
+            List<Long> batch = ids.subList(offset, Math.min(ids.size(), offset + CHUNK));
+            int remaining = Excel.MAX_EXPORT_ROWS - skus.size();
+            skus.addAll(styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>().in(StyleSku::getStyleId, batch)
+                    .last("LIMIT " + (remaining + 1))));
+            if (skus.size() > Excel.MAX_EXPORT_ROWS) throw new BizException("要导出的 SKU 超过 5 万行，请缩小筛选范围再导出");
+        }
         Map<Long, Color> colors = colorService.byIds(Stream.concat(styleColors.stream().map(StyleColor::getColorId),
                 skus.stream().map(StyleSku::getColorId)).collect(Collectors.toSet()));
+        Map<Long, SizeGroupVO> groups = sizeGroupService.list().stream()
+                .collect(Collectors.toMap(SizeGroupVO::id, Function.identity()));
+        List<SkuRow> skuRows = exportSkuRows(styles, byId, styleColors, skus, colors, groups);
+        if (pricesOnly) {
+            ExcelSchema<SkuRow> schema = priceSchema();
+            return Excel.export(FieldPermissions.has(FieldPermissions.COST) ? schema : schema.without("成本价"), skuRows);
+        }
         StyleCategories.Index index = categories.index();
         Map<Long, String> users = userService.nicknames(styles.stream()
                 .flatMap(s -> Stream.of(s.getDesignerId(), s.getPatternMakerId())).filter(Objects::nonNull)
                 .collect(Collectors.toSet()));
-        Map<Long, SizeGroupVO> groups = sizeGroupService.list().stream()
-                .collect(Collectors.toMap(SizeGroupVO::id, Function.identity()));
-        Map<Long, LookupRow> materials = chunked(styles.stream().map(Style::getMainMaterialId).filter(Objects::nonNull)
-                .distinct().toList(), styleMapper::selectMaterialsByIds).stream()
-                .collect(Collectors.toMap(LookupRow::getId, Function.identity()));
         Map<Long, LookupRow> factories = chunked(styles.stream().map(Style::getDefaultFactoryId).filter(Objects::nonNull)
                 .distinct().toList(), styleMapper::selectSuppliersByIds).stream()
                 .collect(Collectors.toMap(LookupRow::getId, Function.identity()));
@@ -182,6 +193,8 @@ public class StyleExcel {
 
         Map<Long, List<StyleColor>> colorsOf = styleColors.stream()
                 .collect(Collectors.groupingBy(StyleColor::getStyleId, LinkedHashMap::new, Collectors.toList()));
+        Map<Long, BigDecimal> maxPrices = skus.stream().filter(k -> k.getStatus() == 1 && k.getTagPrice() != null)
+                .collect(Collectors.toMap(StyleSku::getStyleId, StyleSku::getTagPrice, BigDecimal::max));
         List<StyleRow> rows = new ArrayList<>();
         for (Style s : styles) {
             StyleRow row = new StyleRow();
@@ -205,14 +218,14 @@ public class StyleExcel {
             row.setColors(colorsOf.getOrDefault(s.getId(), List.of()).stream()
                     .map(sc -> colors.get(sc.getColorId())).filter(Objects::nonNull).map(Color::getCode)
                     .collect(Collectors.joining(",")));
-            LookupRow material = s.getMainMaterialId() == null ? null : materials.get(s.getMainMaterialId());
-            row.setMainMaterial(material == null ? null : material.getCode());
             LookupRow factory = s.getDefaultFactoryId() == null ? null : factories.get(s.getDefaultFactoryId());
             row.setDefaultFactory(factory == null ? null : factory.getCode());
-            row.setTagPrice(s.getTagPrice());
-            row.setRefCost(s.getRefCost());
+            BigDecimal min = s.getTagPrice(), max = maxPrices.get(s.getId());
+            if (min != null) {
+                row.setTagPriceText(min.stripTrailingZeros().toPlainString() +
+                        (max != null && min.compareTo(max) != 0 ? "–" + max.stripTrailingZeros().toPlainString() : ""));
+            }
             row.setLaunchDate(s.getLaunchDate());
-            row.setProductName(s.getProductName());
             row.setComposition(s.getComposition());
             row.setExecStandard(s.getExecStandard());
             row.setSafetyCategory(s.getSafetyCategory());
@@ -225,6 +238,15 @@ public class StyleExcel {
             rows.add(row);
         }
 
+        ExcelSchema<StyleRow> schema = styleSchema(true);
+        return Excel.exportBook()
+                .sheet(FieldPermissions.has(FieldPermissions.COST) ? schema : schema.without("财务成本价"), rows)
+                .sheet(skuSchema(), skuRows)
+                .toBytes();
+    }
+
+    private static List<SkuRow> exportSkuRows(List<Style> styles, Map<Long, Style> byId, List<StyleColor> styleColors,
+                                               List<StyleSku> skus, Map<Long, Color> colors, Map<Long, SizeGroupVO> groups) {
         // SKU 按款式的顺序，款式里按颜色顺序、尺码顺序
         Map<Long, Integer> styleOrder = new HashMap<>();
         for (int i = 0; i < styles.size(); i++) {
@@ -237,7 +259,7 @@ public class StyleExcel {
                 .thenComparing(k -> colorSeq.getOrDefault(k.getStyleId() + "|" + k.getColorId(), Integer.MAX_VALUE))
                 .thenComparing(k -> sizeIndex(groups.get(byId.get(k.getStyleId()).getSizeGroupId()), k.getSizeCode()))
                 .thenComparing(StyleSku::getCode);
-        List<SkuRow> skuRows = skus.stream().sorted(order).map(k -> {
+        return skus.stream().sorted(order).map(k -> {
             Color color = colors.get(k.getColorId());
             SkuRow row = new SkuRow();
             row.setStyleCode(byId.get(k.getStyleId()).getCode());
@@ -246,21 +268,23 @@ public class StyleExcel {
             row.setColorName(color == null ? null : color.getName());
             row.setSizeCode(k.getSizeCode());
             row.setBarcode(k.getBarcode());
+            row.setStyleName(byId.get(k.getStyleId()).getName());
             row.setTagPrice(k.getTagPrice());
+            row.setListPrice(k.getListPrice());
+            row.setCostPrice(k.getCostPrice());
+            row.setAgentPrice(k.getAgentPrice());
+            row.setBarePrice(k.getBarePrice());
+            row.setBaseSalePrice(k.getBaseSalePrice());
+            row.setGuidePrice(k.getGuidePrice());
             row.setStatus(k.getStatus() != null && k.getStatus() == StyleServiceImpl.ENABLED_FLAG ? "启用" : "停用");
             return row;
         }).toList();
-
-        return Excel.exportBook()
-                .sheet(FieldPermissions.has(FieldPermissions.COST) ? styleSchema() : styleSchema().without("参考成本价", "财务成本价"), rows)
-                .sheet(skuSchema(), skuRows)
-                .toBytes();
     }
 
     // ---------- 导入 ----------
 
     /** 准备好、要写进库的一款 */
-    private record Planned(Style style, List<Color> colors, List<String> sizes) {
+    private record Planned(Style style, List<Color> colors, List<String> sizes, SkuPrices prices) {
     }
 
     private record ImportPlan(List<Planned> plans, Map<String, Integer> brands, ImportResult result) { }
@@ -321,12 +345,10 @@ public class StyleExcel {
             SizeGroupVO group = matchSizeGroup(r.getSizeGroup(), lookups.sizeGroups, sheet, row);
             s.setSizeGroupId(group == null ? null : group.id());
             List<Color> colors = matchColors(r.getColors(), lookups, sheet, row);
-            s.setMainMaterialId(matchMaterial(r.getMainMaterial(), lookups, sheet, row));
             s.setDefaultFactoryId(matchFactory(r.getDefaultFactory(), lookups, sheet, row));
-            s.setTagPrice(r.getTagPrice());
-            s.setRefCost(FieldPermissions.price(FieldPermissions.COST, null, r.getRefCost()));
+            SkuPrices prices = new SkuPrices();
+            prices.setTagPrice(r.getTagPrice());
             s.setLaunchDate(r.getLaunchDate());
-            s.setProductName(r.getProductName());
             s.setComposition(r.getComposition());
             s.setExecStandard(r.getExecStandard());
             s.setSafetyCategory(r.getSafetyCategory());
@@ -349,7 +371,7 @@ public class StyleExcel {
             });
             FieldPermissions.preserve(FieldPermissions.COST, null, legacy.get("财务成本价"));
             s.setLegacyAttrs(legacy.isEmpty() ? null : legacy);
-            plans.add(new Planned(s, colors, group == null ? List.of() : group.sizes()));
+            plans.add(new Planned(s, colors, group == null ? List.of() : group.sizes(), prices));
         }
         sheet.dataOrThrow();
         return new ImportPlan(plans, newBrands, ImportResult.of(plans.size(), sheet.notes()));
@@ -370,7 +392,8 @@ public class StyleExcel {
                 sc.setStatus(StyleServiceImpl.ENABLED_FLAG);
                 styleColorMapper.insert(sc);
             }
-            List<String> skus = skuGenerator.generate(s, plan.colors(), plan.sizes());
+            List<String> skus = skuGenerator.generate(s, plan.colors(), plan.sizes(), plan.prices());
+            styleMapper.refreshTagPrice(s.getId());
             docLogService.add(BizType.STYLE, s.getId(), "import", null, s.getStatus(),
                     skus.isEmpty() ? null : "生成 " + skus.size() + " 个 SKU");
         }
@@ -389,8 +412,6 @@ public class StyleExcel {
         Map<String, ColorOption> colorsByCode;
         Map<String, ColorOption> colorsByName;
         Map<Long, Color> colorEntities;
-        Map<String, LookupRow> materialsByCode;
-        Map<Long, Integer> materialStatus;
         List<LookupRow> suppliers;
     }
 
@@ -412,14 +433,6 @@ public class StyleExcel {
         l.colorsByCode = colors.stream().collect(Collectors.toMap(c -> c.code().toUpperCase(Locale.ROOT), Function.identity(), (a, b) -> a));
         l.colorsByName = colors.stream().collect(Collectors.toMap(ColorOption::name, Function.identity(), (a, b) -> a));
         l.colorEntities = colorService.byIds(colors.stream().map(ColorOption::id).toList());
-        List<String> materialCodes = lines.stream().map(x -> x.data().getMainMaterial()).filter(Objects::nonNull).distinct().toList();
-        // 系统编码优先：领猫编码碰巧等于另一个物料的系统编码时按系统编码对（和 MaterialServiceImpl.skuIdsByCodes 一样）
-        List<LookupRow> materials = chunkedText(materialCodes, styleMapper::selectMaterialsByCodes);
-        l.materialsByCode = new HashMap<>();
-        materials.forEach(m -> l.materialsByCode.put(m.getCode(), m));
-        materials.stream().filter(m -> m.getLegacyCode() != null).forEach(m -> l.materialsByCode.putIfAbsent(m.getLegacyCode(), m));
-        l.materialStatus = materialService.materialRefs(l.materialsByCode.values().stream().map(LookupRow::getId).toList())
-                .stream().collect(Collectors.toMap(MaterialRef::id, m -> Objects.requireNonNullElse(m.status(), 0)));
         List<String> factoryKeys = lines.stream().map(x -> x.data().getDefaultFactory()).filter(Objects::nonNull).distinct().toList();
         l.suppliers = chunkedText(factoryKeys, styleMapper::selectSuppliersByKeys);
         return l;
@@ -541,22 +554,6 @@ public class StyleExcel {
         return colors;
     }
 
-    private static Long matchMaterial(String code, Lookups l, ExcelImport<StyleRow> sheet, int row) {
-        if (code == null) {
-            return null;
-        }
-        LookupRow material = l.materialsByCode.get(code);
-        if (material == null) {
-            sheet.error(row, "主力面料", "物料 " + code + " 系统里没有：先导物料，再导款式");
-            return null;
-        }
-        if (l.materialStatus.getOrDefault(material.getId(), 0) != StyleServiceImpl.ENABLED_FLAG) {
-            sheet.error(row, "主力面料", "物料 " + code + " " + material.getName() + " 已经停用了");
-            return null;
-        }
-        return material.getId();
-    }
-
     /** 默认加工厂：先按编码对，对不上再按简称；简称有几家同名的要写编码。只当默认值，不看状态（架构 A23） */
     private static Long matchFactory(String key, Lookups l, ExcelImport<StyleRow> sheet, int row) {
         if (key == null) {
@@ -595,6 +592,10 @@ public class StyleExcel {
     // ---------- 列定义 ----------
 
     ExcelSchema<StyleRow> styleSchema() {
+        return styleSchema(false);
+    }
+
+    private ExcelSchema<StyleRow> styleSchema(boolean exporting) {
         List<ExcelOption> sources = tradeFeature.filterDict(StyleDicts.SOURCE, options(StyleDicts.SOURCE), ExcelOption::value);
         List<ExcelColumn<StyleRow, ?>> columns = new ArrayList<>(List.of(
                 ExcelColumn.text("款号", StyleRow::getCode, StyleRow::setCode).required().code().maxLength(32)
@@ -624,14 +625,11 @@ public class StyleExcel {
                         .note("尺码组的名称，要是启用的"),
                 ExcelColumn.text("颜色", StyleRow::getColors, StyleRow::setColors).maxLength(500)
                         .example("KQ,黑色").note("颜色编码或名称，多个用逗号隔开；有颜色的导完按 颜色 × 尺码组 生成 SKU"),
-                ExcelColumn.text("主力面料", StyleRow::getMainMaterial, StyleRow::setMainMaterial).code().maxLength(32)
-                        .note("物料编码，领猫的编码也认；物料要先导入"),
                 ExcelColumn.text("默认加工厂", StyleRow::getDefaultFactory, StyleRow::setDefaultFactory).maxLength(100)
                         .note("供应商编码或简称，供应商要先导入"),
-                ExcelColumn.decimal("吊牌价", 2, StyleRow::getTagPrice, StyleRow::setTagPrice).nonNegative().note("元"),
-                ExcelColumn.decimal("参考成本价", 4, StyleRow::getRefCost, StyleRow::setRefCost).nonNegative().note("元/件，手填"),
+                exporting ? ExcelColumn.text("吊牌价", StyleRow::getTagPriceText, null) :
+                        ExcelColumn.decimal("吊牌价", 2, StyleRow::getTagPrice, StyleRow::setTagPrice).nonNegative().note("元"),
                 ExcelColumn.date("上市日期", StyleRow::getLaunchDate, StyleRow::setLaunchDate),
-                ExcelColumn.text("品名", StyleRow::getProductName, StyleRow::setProductName).maxLength(50).note("吊牌上的品名"),
                 ExcelColumn.text("成分", StyleRow::getComposition, StyleRow::setComposition).maxLength(255),
                 ExcelColumn.choice("执行标准", options(StyleDicts.EXEC_STANDARD), StyleRow::getExecStandard, StyleRow::setExecStandard),
                 ExcelColumn.choice("安全类别", options(StyleDicts.SAFETY_CATEGORY), StyleRow::getSafetyCategory, StyleRow::setSafetyCategory),
@@ -645,7 +643,24 @@ public class StyleExcel {
         }
         @SuppressWarnings("unchecked")
         ExcelColumn<StyleRow, ?>[] array = columns.toArray(new ExcelColumn[0]);
-        return ExcelSchema.of(STYLE_SHEET, StyleRow::new, array);
+        return ExcelSchema.of(STYLE_SHEET, StyleRow::new, array).ignore("主力面料", "品名", "吊牌品名", "参考成本价");
+    }
+
+    private ExcelSchema<SkuRow> priceSchema() {
+        return ExcelSchema.of("SKU价格", SkuRow::new,
+                ExcelColumn.text("款号", SkuRow::getStyleCode, null),
+                ExcelColumn.text("款名", SkuRow::getStyleName, null),
+                ExcelColumn.text("SKU 码", SkuRow::getCode, null),
+                ExcelColumn.text("颜色", SkuRow::getColorName, null),
+                ExcelColumn.text("尺码", SkuRow::getSizeCode, null),
+                ExcelColumn.text("条码", SkuRow::getBarcode, null),
+                ExcelColumn.decimal("吊牌价", 2, SkuRow::getTagPrice, null),
+                ExcelColumn.decimal("标价", 2, SkuRow::getListPrice, null),
+                ExcelColumn.decimal("成本价", 2, SkuRow::getCostPrice, null),
+                ExcelColumn.decimal("代理价", 2, SkuRow::getAgentPrice, null),
+                ExcelColumn.decimal("裸价", 2, SkuRow::getBarePrice, null),
+                ExcelColumn.decimal("基础售价", 2, SkuRow::getBaseSalePrice, null),
+                ExcelColumn.decimal("指导价", 2, SkuRow::getGuidePrice, null));
     }
 
     ExcelSchema<SkuRow> skuSchema() {
@@ -656,7 +671,7 @@ public class StyleExcel {
                 ExcelColumn.text("颜色", SkuRow::getColorName, SkuRow::setColorName).maxLength(32),
                 ExcelColumn.text("尺码", SkuRow::getSizeCode, SkuRow::setSizeCode).code().maxLength(16),
                 ExcelColumn.text("条码", SkuRow::getBarcode, SkuRow::setBarcode).code().maxLength(32),
-                ExcelColumn.decimal("吊牌价", 2, SkuRow::getTagPrice, SkuRow::setTagPrice).note("空 = 用款式的吊牌价"),
+                ExcelColumn.decimal("吊牌价", 2, SkuRow::getTagPrice, SkuRow::setTagPrice).note("SKU 的吊牌价，未填写时为空"),
                 ExcelColumn.text("状态", SkuRow::getStatus, SkuRow::setStatus).maxLength(8));
     }
 

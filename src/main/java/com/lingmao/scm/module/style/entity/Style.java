@@ -80,9 +80,11 @@ public class Style extends AuditEntity {
     private Long sizeGroupId;
 
     /** 主力面料：只当默认值（架构 A23） */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private Long mainMaterialId;
 
     /** 吊牌品名 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String productName;
 
     private String composition;
@@ -93,9 +95,11 @@ public class Style extends AuditEntity {
     /** 字典 safety_category */
     private String safetyCategory;
 
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private BigDecimal tagPrice;
 
     /** 参考成本价，元/件，手填 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private BigDecimal refCost;
 
     /** 默认加工厂：只当默认值，存的时候不查供应商状态（架构 A23） */

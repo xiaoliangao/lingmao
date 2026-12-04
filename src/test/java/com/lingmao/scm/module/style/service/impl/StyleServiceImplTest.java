@@ -75,6 +75,7 @@ class StyleServiceImplTest extends StyleTestBase {
     /** 规则：没有启用的 SKU 不能启用（PRD §6.2 验收 3）；状态没改 */
     @Test
     void enable_withoutSku_rejected() {
+        when(styleMapper.lockById(5L)).thenReturn(5L);
         when(styleMapper.selectById(5L)).thenReturn(style(5L, "FS2611080701", StyleStatus.DRAFT));
         when(styleSkuMapper.exists(any())).thenReturn(false);
 
@@ -87,6 +88,7 @@ class StyleServiceImplTest extends StyleTestBase {
     /** 规则：状态照转换表走、比较并交换：草稿不能停用（1002）；条件更新 0 行（被别人改了）也是 1002 */
     @Test
     void stateActions_followFlowAndCas() {
+        when(styleMapper.lockById(5L)).thenReturn(5L);
         when(styleMapper.selectById(5L)).thenReturn(style(5L, "FS2611080701", StyleStatus.DRAFT));
         assertThat(catchThrowableOfType(BizException.class, () -> service.disable(5L)).getCode()).isEqualTo(ErrorCodes.STATE_CHANGED);
 

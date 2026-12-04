@@ -27,6 +27,7 @@ import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
@@ -52,7 +53,7 @@ class SampleControllerTest {
     @Test
     void convert_needsConvertPermission() throws Exception {
         String body = "{\"codeMode\": \"AUTO\", \"name\": \"样衣转的款\", \"styleClass\": \"FS\", \"brand\": \"B1\", \"categoryId\": 3,"
-                + " \"year\": 2027, \"season\": \"AUTUMN\", \"sizeGroupId\": 2, \"colorIds\": [5]}";
+                + " \"year\": 2027, \"season\": \"AUTUMN\", \"sizeGroupId\": 2, \"colors\": [{\"colorId\":5,\"image\":{\"url\":\"/files/a.jpg\",\"name\":\"a.jpg\"}}]}";
         mockMvc.perform(post("/api/samples/9/convert").with(loginAs("dev:sample:list", "dev:sample:edit"))
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(jsonPath("$.code").value(403));
@@ -63,6 +64,15 @@ class SampleControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content(body))
                 .andExpect(jsonPath("$.code").value(0))
                 .andExpect(jsonPath("$.data.code").value("FS2611300101"));
+    }
+
+    @Test
+    void colorNamesRequiresListPermission() throws Exception {
+        when(sampleService.colorNames(4L)).thenReturn(java.util.List.of("曜石黑"));
+        mockMvc.perform(get("/api/samples/color-names").param("colorId", "4").with(loginAs("dev:sample:list")))
+                .andExpect(jsonPath("$.data[0]").value("曜石黑"));
+        mockMvc.perform(get("/api/samples/color-names").param("colorId", "4").with(loginAs()))
+                .andExpect(jsonPath("$.code").value(403));
     }
 
     private static RequestPostProcessor loginAs(String... permissions) {

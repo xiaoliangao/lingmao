@@ -28,8 +28,11 @@ public class SampleStyleDraft {
     /** 打样工厂 → 款式的默认加工厂 */
     private Long defaultFactoryId;
     private String defaultFactoryName;
-    /** "来自样衣 YY…；面料：…；样衣备注" */
+    /** "来自样衣 YY…；样衣备注" */
     private String remark;
+    public record Color(Long colorId, String code, String name, String sampleName, String hex) {}
+    /** 启用的基础颜色及其在样衣上的叫法。 */
+    private List<Color> colors;
     private List<Long> colorIds;
     private List<AttachmentVO> images;
 }

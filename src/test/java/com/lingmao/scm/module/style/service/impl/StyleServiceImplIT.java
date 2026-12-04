@@ -1,12 +1,8 @@
 package com.lingmao.scm.module.style.service.impl;
 
 import com.lingmao.scm.IntegrationTest;
-import java.util.Map;
-import java.math.BigDecimal;
-import com.lingmao.scm.module.biz.service.DocLogService;
-import com.lingmao.scm.module.biz.entity.BizType;
-import com.lingmao.scm.module.biz.dto.FieldChangeVO;
 import com.lingmao.scm.TestIdentity;
+import com.lingmao.scm.TestStyleColors;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
@@ -14,6 +10,12 @@ import com.lingmao.scm.common.exception.GlobalExceptionHandler;
 import com.lingmao.scm.common.file.FileUrlSigner;
 import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
+import com.lingmao.scm.module.biz.dto.FieldChangeVO;
+import com.lingmao.scm.module.biz.entity.BizType;
+import com.lingmao.scm.module.biz.service.DocLogService;
+import com.lingmao.scm.module.style.dto.SkuPriceBatch;
+import com.lingmao.scm.module.style.dto.SkuPrices;
+import com.lingmao.scm.module.style.dto.SkuSelection;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.dto.StyleListVO;
@@ -34,22 +36,24 @@ import org.apache.poi.xssf.usermodel.XSSFWorkbook;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
-import org.springframework.security.core.context.SecurityContext;
-import org.springframework.security.core.context.SecurityContextHolder;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.mock.web.MockHttpServletRequest;
 import org.springframework.mock.web.MockMultipartFile;
+import org.springframework.security.core.context.SecurityContext;
+import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.time.ZoneId;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
@@ -189,15 +193,15 @@ class StyleServiceImplIT {
         Fixture f = fixture();
         StyleCreateResult r = styleService.create(req(f, "生成测试款"));
         assertThat(r.skuCount()).isEqualTo(5);
-        assertThat(styleService.generateSkus(r.id())).isZero();
+        assertThat(styleService.generateSkus(r.id(), null)).isZero();
 
         long second = color();
-        styleService.addColors(r.id(), List.of(second));
-        assertThat(styleService.generateSkus(r.id())).isEqualTo(5);
+        styleService.addColors(r.id(), TestStyleColors.colors(second));
+        assertThat(styleService.generateSkus(r.id(), null)).isEqualTo(5);
         assertThat(styleService.skus(r.id())).hasSize(10)
                 .first().extracting(StyleSkuVO::code).isEqualTo(r.code() + "-" + f.colorCode() + "-S");
 
-        assertThat(catchThrowableOfType(BizException.class, () -> styleService.addColors(r.id(), List.of(second))))
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.addColors(r.id(), TestStyleColors.colors(second))))
                 .hasMessageStartingWith("已经有这个颜色了");
         assertThat(catchThrowableOfType(BizException.class, () -> styleService.removeColor(r.id(), second)))
                 .hasMessageStartingWith("这个颜色已经生成了 SKU，只能停用");
@@ -287,8 +291,8 @@ class StyleServiceImplIT {
         String code = "IT" + ThreadLocalRandom.current().nextLong(1_000_000_000L);
         String brand = "IT新品牌" + ThreadLocalRandom.current().nextLong(1_000_000L);
         byte[] bytes = workbook(new Object[][]{
-                {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "颜色", "默认加工厂", "版型库单号"},
-                {code, "导入测试款", "非通勤裤", brand, f.leafPath(), "2027", "春季", f.sizeGroupName(), f.colorCode(), shortName, "BX-01"}});
+                {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "颜色", "默认加工厂", "版型库单号", "吊牌价", "参考成本价"},
+                {code, "导入测试款", "非通勤裤", brand, f.leafPath(), "2027", "春季", f.sizeGroupName(), f.colorCode(), shortName, "BX-01", "199", "80"}});
 
         var imported = styleService.importExcel(new MockMultipartFile("file", "款式.xlsx", Excel.CONTENT_TYPE, bytes));
         fixtureBrandIds.add(jdbcTemplate.queryForObject(
@@ -306,6 +310,12 @@ class StyleServiceImplIT {
         assertThat(count("SELECT count(*) FROM sys_dict_data WHERE type_code = 'brand' AND label = ? AND deleted = false", brand))
                 .isEqualTo(1);
 
+        assertThat(styleService.skus(id)).allSatisfy(k -> {
+            assertThat(k.tagPrice()).isEqualByComparingTo("199");
+            assertThat(k.costPrice()).isNull();
+        });
+        assertThat(styleService.detail(id).getMissingColorImages()).isOne();
+
         // 没有设计师、版师、建档人的款：列表、详情、导出取名字不出空指针
         StyleQuery query = new StyleQuery();
         query.setIds(List.of(id));
@@ -320,6 +330,98 @@ class StyleServiceImplIT {
         BizException again = catchThrowableOfType(BizException.class, () -> styleService.importExcel(
                 new MockMultipartFile("file", "款式.xlsx", Excel.CONTENT_TYPE, exported)));
         assertThat(again.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
+    }
+
+    @Test
+    void selectedSkusAndMainImageFollowColorOrder() {
+        Fixture f = fixture();
+        long id = styleService.create(req(f, "款色图")).id();
+        long first = f.colorId(), second = color();
+        styleService.replaceImages(id, List.of(image("旧图")));
+        styleService.addColors(id, TestStyleColors.colors(second));
+        assertThat(styleService.generateSkus(id, new SkuSelection(List.of(second), List.of("M", "XL")))).isEqualTo(2);
+        assertThat(styleService.generateSkus(id, new SkuSelection(List.of(second), List.of("M")))).isZero();
+        assertThat(styleService.skus(id)).filteredOn(k -> k.colorId() == second)
+                .extracting(StyleSkuVO::sizeCode).containsExactly("M", "XL");
+        styleService.replaceColorImage(id, second, image("第二色"));
+        assertThat(styleService.detail(id).getImage().url()).contains("color-" + first);
+        styleService.reorderColors(id, List.of(second, first));
+        assertThat(styleService.mainImages(List.of(id)).get(id).url()).contains("第二色");
+        styleService.disableColor(id, second);
+        assertThat(styleService.orderInfos(List.of(id)).get(id).image().url()).contains("color-" + first);
+        jdbcTemplate.update("DELETE FROM biz_attachment WHERE doc_type = 'STYLE_COLOR' AND doc_id IN (SELECT id FROM sty_style_color WHERE style_id = ?)", id);
+        assertThat(styleService.detail(id).getImage().url()).contains("旧图");
+        assertThat(styleService.detail(id).getMissingColorImages()).isOne();
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.enable(id))).satisfies(e -> {
+            assertThat(e.getCode()).isEqualTo(1000);
+            assertThat(e.getMessage()).contains(f.colorCode(), "还没有图");
+        });
+    }
+
+    @Test
+    void skuPricePatchRangesAuditAndProtectedReplacement() throws Exception {
+        Fixture f = fixture();
+        StyleCreateReq form = req(f, "SKU 七种价格");
+        SkuPrices defaults = new SkuPrices();
+        defaults.setTagPrice(new BigDecimal("199"));
+        defaults.setCostPrice(new BigDecimal("17"));
+        defaults.setGuidePrice(new BigDecimal("219"));
+        defaults.setAgentPrice(new BigDecimal("100"));
+        form.setPrices(defaults);
+        long id = styleService.create(form).id();
+        var skus = styleService.skus(id);
+        long skuId = skus.getFirst().id();
+        var selection = List.of(skuId, skus.get(1).id());
+        var patch = new java.util.HashMap<String, BigDecimal>();
+        patch.put("tagPrice", new BigDecimal("219"));
+        patch.put("guidePrice", null);
+        assertThat(styleService.updatePrices(id, new SkuPriceBatch(selection, patch))).isEqualTo(2);
+        assertThat(styleService.updatePrices(id, new SkuPriceBatch(selection, patch))).isZero();
+        var own = styleService.skus(id).getFirst();
+        assertThat(own.costPrice()).isEqualByComparingTo("17");
+        assertThat(own.agentPrice()).isEqualByComparingTo("100");
+        assertThat(own.guidePrice()).isNull();
+        assertThat(styleService.detail(id).getTagPrice()).isEqualByComparingTo("199");
+        assertThat(styleService.detail(id).getTagPriceMax()).isEqualByComparingTo("219");
+        StyleQuery q = new StyleQuery();
+        q.setIds(List.of(id));
+        assertThat(styleService.page(q).getList().getFirst().getTagPriceMax()).isEqualByComparingTo("219");
+        assertThat(styleService.orderInfos(List.of(id)).get(id).skus()).filteredOn(k -> k.id() == skuId)
+                .singleElement().satisfies(k -> assertThat(k.tagPrice()).isEqualByComparingTo("219"));
+        assertThat(count("SELECT count(*) FROM sys_data_log WHERE table_name = 'sty_style_sku' AND row_id = ? AND action = 'UPDATE'", skuId)).isOne();
+        long other = styleService.create(req(f, "别款")).id();
+        long foreignSku = styleService.skus(other).getFirst().id();
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.updatePrices(id, new SkuPriceBatch(List.of(skuId, foreignSku), patch))).getCode()).isEqualTo(400);
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.updatePrices(id, new SkuPriceBatch(selection, Map.of("other", BigDecimal.ONE)))).getCode()).isEqualTo(400);
+
+        try (var book = new XSSFWorkbook(new ByteArrayInputStream(styleService.export(q)))) {
+            var sheet = book.getSheet("款式");
+            int priceColumn = java.util.stream.StreamSupport.stream(sheet.getRow(0).spliterator(), false)
+                    .filter(c -> c.getStringCellValue().equals("吊牌价")).findFirst().orElseThrow().getColumnIndex();
+            assertThat(sheet.getRow(1).getCell(priceColumn).getStringCellValue()).isEqualTo("199–219");
+        }
+        for (var k : skus.subList(2, skus.size())) styleService.disableSku(id, k.id());
+        assertThat(styleService.detail(id).getTagPrice()).isEqualByComparingTo("219");
+        styleService.enableSku(id, skus.get(2).id());
+        assertThat(styleService.detail(id).getTagPrice()).isEqualByComparingTo("199");
+        TestIdentity.login(900502L, List.of("style:style:edit", "style:style:export"));
+        assertThat(styleService.skus(id).getFirst().costPrice()).isNull();
+        assertThat(styleService.updatePrices(id, new SkuPriceBatch(selection, Map.of("costPrice", BigDecimal.ONE)))).isZero();
+        StyleSkuSaveReq update = skuReq("NEW" + skuId);
+        update.setBaseSalePrice(new BigDecimal("80"));
+        styleService.updateSku(id, skuId, update);   // 未给成本价，保留原值
+        update.setCostPrice(BigDecimal.ONE);
+        styleService.updateSku(id, skuId, update);   // 给了也保留
+        own = styleService.skus(id).getFirst();
+        assertThat(own.tagPrice()).isNull();
+        assertThat(own.agentPrice()).isNull();
+        assertThat(own.baseSalePrice()).isEqualByComparingTo("80");
+        assertThat(jdbcTemplate.queryForObject("SELECT cost_price FROM sty_style_sku WHERE id = ?", BigDecimal.class, skuId)).isEqualByComparingTo("17");
+        try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(styleService.exportPrices(q)))) {
+            assertThat(book.getSheetAt(0).getPhysicalNumberOfRows()).isEqualTo(6);
+            var header = book.getSheetAt(0).getRow(0);
+            assertThat(java.util.stream.StreamSupport.stream(header.spliterator(), false).map(c -> c.getStringCellValue()).toList()).contains("基础售价", "指导价").doesNotContain("成本价");
+        }
     }
 
     // ---------- 造数据 ----------
@@ -352,21 +454,18 @@ class StyleServiceImplIT {
         long id = styleService.create(req).id();
         req.setName("改动记录款二");
         req.setSeason("SUMMER");
-        req.setRefCost(new BigDecimal("88.50"));
+        jdbcTemplate.update("UPDATE sty_style SET ref_cost = 88.50, product_name = ? WHERE id = ?", "旧品名", id);
 
         styleService.update(id, req);
 
         List<FieldChangeVO> diff = docLogService.list(BizType.STYLE, id).stream().filter(l -> "update".equals(l.action()))
                 .findFirst().orElseThrow().diff();
-        assertThat(diff).extracting(FieldChangeVO::field).containsExactly("name", "season", "refCost");
+        assertThat(diff).extracting(FieldChangeVO::field).containsExactly("name", "season");
         Map<String, String> seasons = dictDataService.labels("season");
         assertThat(diff.get(1)).extracting(FieldChangeVO::before, FieldChangeVO::after)
                 .containsExactly(seasons.get("SPRING"), seasons.get("SUMMER"));
-        assertThat(diff.get(2)).isEqualTo(new FieldChangeVO("refCost", "参考成本价（元）", null, "88.5", false));
-
-        TestIdentity.login(900502L, List.of("style:style:edit"));
-        assertThat(docLogService.list(BizType.STYLE, id).stream().filter(l -> "update".equals(l.action()))
-                .findFirst().orElseThrow().diff().get(2)).isEqualTo(new FieldChangeVO("refCost", "参考成本价（元）", null, null, true));
+        assertThat(jdbcTemplate.queryForObject("SELECT product_name FROM sty_style WHERE id = ?", String.class, id)).isEqualTo("旧品名");
+        assertThat(jdbcTemplate.queryForObject("SELECT ref_cost FROM sty_style WHERE id = ?", BigDecimal.class, id)).isEqualByComparingTo("88.50");
     }
 
     private record Fixture(long parentCategoryId, long leafId, String leafName, String leafPath, long sizeGroupId,
@@ -417,7 +516,7 @@ class StyleServiceImplIT {
         req.setSeason("SPRING");
         req.setSizeGroupId(f.sizeGroupId());
         req.setDesignerId(f.designerId());
-        req.setColorIds(List.of(f.colorId()));
+        req.setColors(TestStyleColors.colors(f.colorId()));
         return req;
     }
 

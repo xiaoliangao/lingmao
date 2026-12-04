@@ -6,7 +6,7 @@
         s.id, s.code, s.name, s.brand, s.category_id, cat.name AS category_name, s.year, s.season, s.wave,
         s.designer_id, d.nickname AS designer_name, s.pattern_maker_id, pm.nickname AS pattern_maker_name, s.source,
         s.size_group_id, g.name AS size_group_name, s.sample_factory_id, COALESCE(f.short_name, f.name) AS sample_factory_name,
-        s.fabric_desc, s.sample_date, s.status, s.eliminate_reason, s.remark, s.version, s.create_by, cu.nickname AS create_by_name, s.create_time,
+        s.sample_date, s.status, s.eliminate_reason, s.remark, s.version, s.create_by, cu.nickname AS create_by_name, s.create_time,
         (SELECT count(*) FROM dev_sample_style ss WHERE ss.sample_id = s.id) AS style_count
     </sql>
 
@@ -37,7 +37,7 @@
         <if test="q.season != null and q.season != ''">AND s.season = #{q.season}</if>
         <if test="q.designerId != null">AND s.designer_id = #{q.designerId}</if>
         <if test="kw != null">
-            AND (s.code ILIKE #{kw} OR s.name LIKE #{kw} OR s.fabric_desc LIKE #{kw}
+            AND (s.code ILIKE #{kw} OR s.name LIKE #{kw}
                  OR EXISTS (SELECT 1 FROM dev_sample_style ss JOIN sty_style st ON st.id = ss.style_id
                             WHERE ss.sample_id = s.id AND st.code ILIKE #{kw}))
         </if>

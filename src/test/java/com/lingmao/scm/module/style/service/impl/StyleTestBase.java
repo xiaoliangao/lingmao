@@ -3,7 +3,7 @@ package com.lingmao.scm.module.style.service.impl;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.conditions.AbstractWrapper;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
-import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.TestStyleColors;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
 import com.lingmao.scm.config.TradeFeature;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
@@ -56,7 +56,6 @@ import java.util.stream.Stream;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
-import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.doAnswer;
 import static org.mockito.Mockito.lenient;
 
@@ -175,12 +174,17 @@ abstract class StyleTestBase {
         dicts = new StyleDicts(dictDataService);
         codes = new StyleCodes(styleMapper, serialNoGenerator, userService, new com.lingmao.scm.TestCodeRules(CLOCK), categoryService, dicts);
         categories = new StyleCategories(categoryService);
+        lenient().doAnswer(inv -> {
+            StyleColor color = inv.getArgument(0);
+            color.setId(1000L + color.getColorId());
+            return 1;
+        }).when(styleColorMapper).insert(any(StyleColor.class));
         skuGenerator = new SkuGenerator(styleSkuMapper, CLOCK);
         styleExcel = new StyleExcel(styleMapper, styleColorMapper, styleSkuMapper, dicts, categories, skuGenerator,
-                categoryService, colorService, sizeGroupService, materialService, userService, dictDataService, tradeFeature,
+                categoryService, colorService, sizeGroupService, userService, dictDataService, tradeFeature,
                 docLogService, com.lingmao.scm.DirectFileImports.INSTANCE);
         service = new StyleServiceImpl(styleMapper, styleColorMapper, styleSkuMapper, codes, dicts, categories, skuGenerator,
-                styleExcel, categoryService, colorService, sizeGroupService, materialService, supplierService, userService,
+                styleExcel, categoryService, colorService, sizeGroupService, supplierService, userService,
                 tradeFeature, attachmentService, docLogService);
     }
 
@@ -208,7 +212,7 @@ abstract class StyleTestBase {
     static StyleCreateReq autoReq(Long... colorIds) {
         StyleCreateReq req = fillReq(new StyleCreateReq());
         req.setCodeMode(StyleCreateReq.CodeMode.AUTO);
-        req.setColorIds(List.of(colorIds));
+        req.setColors(TestStyleColors.colors(colorIds));
         return req;
     }
 

@@ -2,6 +2,7 @@ package com.lingmao.scm.module.style.controller;
 
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.config.SecurityConfig;
+import com.lingmao.scm.module.style.dto.SkuSelection;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
@@ -27,12 +28,15 @@ import java.util.List;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
+import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 /** 带上真的安全配置，测"谁能调"（RFC 005 §12）：没有新增权限调预览 403；名称为空 400；选款式登录即可 */
@@ -42,7 +46,7 @@ class StyleControllerTest {
 
     private static final String BODY = """
             {"codeMode": "AUTO", "name": "%s", "styleClass": "FS", "brand": "TB", "categoryId": 3, "year": 2027,
-             "season": "SPRING", "sizeGroupId": 7, "designerId": 21, "colorIds": [11, 12]}
+             "season": "SPRING", "sizeGroupId": 7, "designerId": 21, "colors": [{"colorId":11,"image":{"url":"/files/a.jpg","name":"a.jpg"}},{"colorId":12,"image":{"url":"/files/b.jpg","name":"b.jpg"}}]}
             """;
 
     @Autowired
@@ -123,6 +127,40 @@ class StyleControllerTest {
                 .andExpect(jsonPath("$.code").value(0));
         mockMvc.perform(get("/api/styles/pick"))
                 .andExpect(jsonPath("$.code").value(401));
+    }
+
+    @Test
+    void colorImageRequiredForAddingAndReplacement() throws Exception {
+        mockMvc.perform(post("/api/styles/7/colors").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"colors\":[{\"colorId\":\"2\"}]}")).andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(put("/api/styles/7/colors/2/image").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{}")).andExpect(jsonPath("$.code").value(400));
+        when(styleService.replaceColorImage(eq(7L), eq(2L), any())).thenReturn(
+                new com.lingmao.scm.module.biz.dto.AttachmentVO(1L, "/files/a.png", null, "a.png", 2L));
+        mockMvc.perform(put("/api/styles/7/colors/2/image").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"file\":{\"name\":\"a.png\",\"url\":\"/files/a.png\"}}"))
+                .andExpect(jsonPath("$.data.url").value("/files/a.png"));
+    }
+
+    @Test
+    void generateAndPriceSelectedSkus() throws Exception {
+        when(styleService.generateSkus(7L, new SkuSelection(List.of(2L), List.of("M")))).thenReturn(1);
+        mockMvc.perform(post("/api/styles/7/skus/generate").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"colorIds\":[\"2\"],\"sizeCodes\":[\"M\"]}")).andExpect(jsonPath("$.data").value(1));
+        when(styleService.updatePrices(eq(7L), any())).thenReturn(2);
+        mockMvc.perform(put("/api/styles/7/skus/prices").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"skuIds\":[\"1\",\"2\"],\"prices\":{\"tagPrice\":null,\"listPrice\":123}}"))
+                .andExpect(jsonPath("$.data").value(2));
+    }
+
+    @Test
+    void skuPricesExport() throws Exception {
+        when(clock.instant()).thenReturn(java.time.Instant.EPOCH);
+        when(clock.getZone()).thenReturn(java.time.ZoneOffset.UTC);
+        byte[] book = {1, 2};
+        when(styleService.exportPrices(any())).thenReturn(book);
+        mockMvc.perform(get("/api/styles/sku-prices/export").param("keyword", "FS").with(loginAs("style:style:export")))
+                .andExpect(content().bytes(book));
     }
 
     private static RequestPostProcessor loginAs(String... permissions) {

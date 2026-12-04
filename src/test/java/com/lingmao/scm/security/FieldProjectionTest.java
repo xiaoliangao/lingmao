@@ -142,6 +142,23 @@ class FieldProjectionTest {
         assertThat(projection.project(stat, qc).get("deductAmount").decimalValue()).isEqualByComparingTo("150");
     }
 
+    @Test
+    void skuPricesKeepPublicValuesAndAnExplicitNullForHiddenCost() {
+        var price = new java.math.BigDecimal("49");
+        var sku = new com.lingmao.scm.module.style.dto.StyleSkuVO(1L, "BK-M", 2L, "BK", "黑", null, "M", null,
+                price, price, price, price, price, price, price, 1);
+        FieldProjection projection = new FieldProjection(JsonMapper.builder().build());
+        String controller = "com.lingmao.scm.module.style.controller.StyleController";
+        as("style:style:list");
+        JsonNode hidden = projection.project(sku, controller);
+        assertThat(hidden.get("costPrice").isNull()).isTrue();
+        for (String key : java.util.List.of("tagPrice","listPrice","agentPrice","barePrice","baseSalePrice","guidePrice")) {
+            assertThat(hidden.get(key).decimalValue()).isEqualByComparingTo(price);
+        }
+        as(FieldPermissions.COST);
+        assertThat(projection.project(sku, controller).get("costPrice").decimalValue()).isEqualByComparingTo(price);
+    }
+
     private static void as(String... authorities) {
         SecurityContextHolder.getContext().setAuthentication(new org.springframework.security.authentication.UsernamePasswordAuthenticationToken(
                 "u", null, java.util.Arrays.stream(authorities).map(org.springframework.security.core.authority.SimpleGrantedAuthority::new).toList()));

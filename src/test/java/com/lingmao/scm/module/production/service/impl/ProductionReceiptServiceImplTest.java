@@ -315,7 +315,7 @@ class ProductionReceiptServiceImplTest {
     private static StyleOrderInfo style() {
         return new StyleOrderInfo(1L, "A01", "衬衫", null, null, null, null, List.of("M"),
                 List.of(new StyleOrderInfo.Color(21L, "RED", "红", "#c00", true)),
-                List.of(new StyleOrderInfo.Sku(101L, 21L, "M", "A01-RED-M", true)), null, null);
+                List.of(new StyleOrderInfo.Sku(101L, 21L, "M", "A01-RED-M", true, null)), null, null);
     }
 
     private static com.lingmao.scm.module.production.dto.CutQtyReq cut(Integer qty) {

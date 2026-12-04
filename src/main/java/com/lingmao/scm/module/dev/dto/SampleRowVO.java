@@ -7,6 +7,7 @@ import lombok.Data;
 
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
+import java.util.List;
 
 /** 样衣列表的一行（详情也从它起） */
 @Data
@@ -32,7 +33,8 @@ public class SampleRowVO {
     /** 打样工厂 */
     private Long sampleFactoryId;
     private String sampleFactoryName;
-    private String fabricDesc;
+    /** 依样衣顺序排列的颜色。 */
+    private List<SampleColorVO> colors;
     private LocalDate sampleDate;
     private SampleStatus status;
     private String eliminateReason;

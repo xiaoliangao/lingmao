@@ -14,4 +14,5 @@ public class SampleColor {
     private Long sampleId;
     private Long colorId;
     private Integer seq;
+    private String name;
 }

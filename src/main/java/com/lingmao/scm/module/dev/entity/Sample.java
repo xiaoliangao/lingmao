@@ -34,6 +34,7 @@ public class Sample extends AuditEntity {
     private Long sizeGroupId;
     /** 打样工厂（供应商） */
     private Long sampleFactoryId;
+    @TableField(updateStrategy = FieldStrategy.NEVER)
     private String fabricDesc;
     private LocalDate sampleDate;
     /** 动作改 */

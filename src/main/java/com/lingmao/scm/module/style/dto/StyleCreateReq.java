@@ -1,6 +1,5 @@
 package com.lingmao.scm.module.style.dto;
 
-import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -11,7 +10,7 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * 新建款式：款式自己的列 + 款号怎么来 + 第一批颜色、图片、设计附件（RFC 005 §7）。
+ * 新建款式：款式自己的列 + 款号怎么来 + 第一批颜色、款色图和 SKU 的初始价格（RFC 023 §12–14）。
  * 带了颜色的，建款时就按 颜色 × 尺码组 生成 SKU（和原型一样，建完就能看到 SKU）
  */
 @Data
@@ -33,12 +32,11 @@ public class StyleCreateReq extends StyleSaveReq {
     @Size(max = 32, message = "款号最长 32 位")
     private String code;
 
+    /** 按显示顺序排列的颜色和每色一张的图片。 */
     @Size(max = 100, message = "一次最多选 100 个颜色")
-    private List<Long> colorIds = new ArrayList<>();
+    private List<@NotNull(message = "请选择颜色") @Valid StyleColorInput> colors = new ArrayList<>();
 
-    @Size(max = 20, message = "最多 20 张图片")
-    private List<@Valid AttachmentReq> images = new ArrayList<>();
-
-    @Size(max = 20, message = "最多 20 个附件")
-    private List<@Valid AttachmentReq> files = new ArrayList<>();
+    /** 新建时生成的每个 SKU 使用这组价格。 */
+    @Valid
+    private SkuPrices prices;
 }

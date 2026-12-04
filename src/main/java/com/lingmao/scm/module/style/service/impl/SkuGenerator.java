@@ -3,11 +3,14 @@ package com.lingmao.scm.module.style.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.basic.entity.Color;
+import com.lingmao.scm.module.style.dto.SkuPrices;
 import com.lingmao.scm.module.style.entity.Style;
 import com.lingmao.scm.module.style.entity.StyleSku;
 import com.lingmao.scm.module.style.mapper.StyleSkuMapper;
+import com.lingmao.scm.security.FieldPermissions;
 import com.lingmao.scm.security.LoginUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Component;
 
@@ -37,7 +40,7 @@ class SkuGenerator {
      * 生成缺的 SKU，返回新建的 SKU 码。先查已有的，只插缺的；插入本身也带 ON CONFLICT DO NOTHING，
      * 调用方没锁款式时两个人同时点也只建一份。SKU 码和别的款式的撞了（导入的老款号里带横杠时可能）→ 1000
      */
-    List<String> generate(Style style, List<Color> colors, List<String> sizes) {
+    List<String> generate(Style style, List<Color> colors, List<String> sizes, SkuPrices prices) {
         Set<String> existing = styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>()
                         .select(StyleSku::getColorId, StyleSku::getSizeCode)
                         .eq(StyleSku::getStyleId, style.getId()))
@@ -53,6 +56,10 @@ class SkuGenerator {
                 sku.setColorId(color.getId());
                 sku.setSizeCode(size);
                 sku.setCode(skuCode(style.getCode(), color.getCode(), size));
+                if (prices != null) {
+                    BeanUtils.copyProperties(prices, sku);
+                    if (!FieldPermissions.has(FieldPermissions.COST)) sku.setCostPrice(null);
+                }
                 rows.add(sku);
             }
         }

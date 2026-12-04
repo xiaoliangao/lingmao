@@ -92,7 +92,7 @@ class ScheduleServiceImplTest {
                 List.of(new OrderForProduction.Line(11L, 1L, 101L, 100, 50, 0, 9L))));
         when(styleService.orderInfos(Set.of(1L))).thenReturn(Map.of(1L, new StyleOrderInfo(1L, "A01", "衬衫", null, null, null, null,
                 List.of("M"), List.of(new StyleOrderInfo.Color(21L, "RED", "红", "#c00", true)),
-                List.of(new StyleOrderInfo.Sku(101L, 21L, "M", "A01-RED-M", true)), null, null)));
+                List.of(new StyleOrderInfo.Sku(101L, 21L, "M", "A01-RED-M", true, null)), null, null)));
     }
 
     @org.junit.jupiter.api.AfterEach

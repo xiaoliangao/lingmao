@@ -1,14 +1,12 @@
 package com.lingmao.scm.module.style.service.impl;
 
-import com.lingmao.scm.common.exception.BizException;
-import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportError;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.module.basic.dto.ColorOption;
-import com.lingmao.scm.module.basic.dto.MaterialRef;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
-import com.lingmao.scm.module.style.dto.LookupRow;
 import com.lingmao.scm.module.style.entity.Style;
 import com.lingmao.scm.module.style.entity.StyleSku;
 import com.lingmao.scm.module.style.entity.StyleStatus;
@@ -146,29 +144,9 @@ class StyleImportTest extends StyleTestBase {
         verify(styleSkuMapper, never()).insertMissing(any(), any(), any());
     }
 
-    /**
-     * 规则：主力面料填领猫编码也认——物料导进来按分类重新编码了，甲方手上只有领猫的；
-     * 一个物料的领猫编码碰巧等于另一个物料的系统编码时，按系统编码对
-     */
+    /** 老模板的主力面料整列跳过，仍能导入其他档案。 */
     @Test
-    void importFile_mainMaterialByLegacyCode_systemCodeWins() throws IOException {
-        LookupRow imported = new LookupRow();
-        imported.setId(31L);
-        imported.setCode("26ML01-001");
-        imported.setName("测试斜纹棉");
-        imported.setLegacyCode("ML0001");
-        LookupRow clash = new LookupRow();
-        clash.setId(32L);
-        clash.setCode("ML0002");
-        clash.setName("测试府绸");
-        LookupRow clashLegacy = new LookupRow();
-        clashLegacy.setId(33L);
-        clashLegacy.setCode("26ML01-002");
-        clashLegacy.setName("测试牛津布");
-        clashLegacy.setLegacyCode("ML0002");
-        lenient().when(styleMapper.selectMaterialsByCodes(any())).thenReturn(List.of(clashLegacy, imported, clash));
-        lenient().when(materialService.materialRefs(any())).thenReturn(List.of(enabledMaterial(31L), enabledMaterial(32L),
-                enabledMaterial(33L)));
+    void importFile_ignoresRetiredMaterialColumn() throws IOException {
         String[] headers = {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "主力面料"};
 
         styleExcel.importFile(xlsx(new Object[][]{headers,
@@ -177,11 +155,7 @@ class StyleImportTest extends StyleTestBase {
 
         ArgumentCaptor<Style> style = ArgumentCaptor.captor();
         verify(styleMapper, org.mockito.Mockito.times(2)).insert(style.capture());
-        assertThat(style.getAllValues()).extracting(Style::getMainMaterialId).containsExactly(31L, 32L);
-    }
-
-    private static MaterialRef enabledMaterial(long id) {
-        return new MaterialRef(id, null, null, null, null, null, null, null, null, null, null, null, 1);
+        assertThat(style.getAllValues()).extracting(Style::getMainMaterialId).containsOnlyNulls();
     }
 
     private static MockMultipartFile xlsx(Object[][] rows) throws IOException {

@@ -2,6 +2,7 @@ package com.lingmao.scm.module.techpack.service.impl;
 
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
+import com.lingmao.scm.TestStyleColors;
 import com.lingmao.scm.TestColors;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
@@ -219,7 +220,7 @@ class TechPackServiceImplIT {
         req.setSeason("AUTUMN");
         req.setSource("OWN");
         req.setSizeGroupId(sizeGroup);
-        req.setColorIds(List.of(f.colorA, f.colorB));
+        req.setColors(TestStyleColors.colors(f.colorA, f.colorB));
 
         // 品牌字典迁移要求是空的（SchemaConventionsIT），用完物理删掉
         long brandId = jdbcTemplate.queryForObject("INSERT INTO sys_dict_data (type_code, label, value, sort) VALUES ('brand', ?, ?, 99) "
