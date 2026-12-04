@@ -720,6 +720,17 @@ class PurchaseIT {
         });
         assertThat(reportService.exportArrival(q)).isNotEmpty();
 
+        // 结案的单不会再送：不在"没到齐"里，标 ENDED，不算进待送货合计（RFC 023 §18 审查补）
+        jdbcTemplate.update("UPDATE pur_order SET status = 'CLOSED' WHERE id = ?", po2);
+        q.setState("OPEN");
+        assertThat(reportService.purchaseArrival(q).list()).isEmpty();
+        q.setState(null);
+        var ended = reportService.purchaseArrival(q);
+        assertThat(ended.list()).filteredOn(r -> r.purchaseOrderId() == po2).singleElement()
+                .satisfies(r -> assertThat(r.state()).isEqualTo("ENDED"));
+        assertThat(ended.sums()).singleElement().satisfies(sum -> assertThat(sum.pendingQty()).isZero());
+        jdbcTemplate.update("UPDATE pur_order SET status = 'RUNNING' WHERE id = ?", po2);
+
         receive(f, po2, "530");
         assertThat(transit(f)).isZero();
         assertThat(purchaseOrderService.detail(po2).getStatus()).isEqualTo("DONE");

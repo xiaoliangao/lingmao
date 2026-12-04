@@ -104,7 +104,7 @@ public class ReportServiceImpl implements ReportService {
         var rows = reportMapper.arrivals(query, DataScope.current(false), Excel.MAX_EXPORT_ROWS + 1L, 0);
         if (rows.size() > Excel.MAX_EXPORT_ROWS) throw new BizException("要导出的采购行太多，请缩小筛选范围");
         Map<String, String> units = dictDataService.labels("unit");
-        Map<String, String> states = Map.of("NONE", "未到货", "PARTIAL", "部分到货", "DONE", "已到齐");
+        Map<String, String> states = Map.of("NONE", "未到货", "PARTIAL", "部分到货", "DONE", "已到齐", "ENDED", "没到齐已结束");
         ExcelSchema<PurchaseArrivalRow> schema = ExcelSchema.of("采购到货", () -> null,
                 ExcelColumn.text("采购单号", PurchaseArrivalRow::purchaseNo, null),
                 ExcelColumn.date("下单日期", PurchaseArrivalRow::orderDate, null),

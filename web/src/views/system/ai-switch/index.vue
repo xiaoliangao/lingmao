@@ -303,7 +303,7 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
         </el-table-column>
         <el-table-column label="状态" width="120" fixed="right">
           <template #default="{ row }">
-            <StatusTag :tone="OCR_TASK_STATUS[(row as OcrTaskRow).status].tone">{{ ocrStatusLabel(row as OcrTaskRow) }}</StatusTag>
+            <StatusTag :tone="OCR_TASK_STATUS[(row as OcrTaskRow).status]?.tone ?? 'off'">{{ ocrStatusLabel(row as OcrTaskRow) }}</StatusTag>
           </template>
         </el-table-column>
       </el-table>

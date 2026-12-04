@@ -631,7 +631,7 @@ class TechPackServiceImplIT {
                         assertThat(r.statementId()).isNull();
                         assertThat(r.statementNo()).isNull();
                         assertThat(r.partnerName()).isNull();
-                        assertThat(r.status()).isEqualTo("CONFIRMED");
+                        assertThat(r.status()).isEqualTo("COMPARED");
                         assertThat(r.editedCells()).isOne();
                         assertThat(r.inputTokens()).isEqualTo(120);
                     });

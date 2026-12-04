@@ -7,8 +7,10 @@ ALTER TABLE pur_order_item ADD COLUMN pending_qty NUMERIC GENERATED ALWAYS AS
     (greatest(0, qty - received_qty + returned_qty - offset_in_qty + offset_out_qty)) STORED;
 
 -- 保留旧报工历史，将现有裁剪节点对齐到明细上登记的裁床数。
-UPDATE prd_node n SET done_qty = (SELECT coalesce(sum(i.cut_qty), 0) FROM prd_order_item i WHERE i.prd_order_id = n.prd_order_id)
-WHERE n.node_code = 'CUT';
+-- 一个裁床数都没登记过的单不动：节点上报过的件数是唯一的记录，清成 0 就丢了；下次报裁剪时按颜色尺码填，自然对齐。
+UPDATE prd_node n SET done_qty = (SELECT sum(i.cut_qty) FROM prd_order_item i WHERE i.prd_order_id = n.prd_order_id)
+WHERE n.node_code = 'CUT'
+  AND EXISTS (SELECT 1 FROM prd_order_item i WHERE i.prd_order_id = n.prd_order_id AND i.cut_qty IS NOT NULL);
 
 -- 别名按被选用的时间排；修改样衣备注、转换状态或调整颜色顺序不改变这个时间。
 ALTER TABLE dev_sample_color ADD COLUMN name_used_at TIMESTAMPTZ NOT NULL DEFAULT now();

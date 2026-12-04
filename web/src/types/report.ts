@@ -127,11 +127,13 @@ export interface OrderMarginPage {
 }
 
 /** 采购到货（/purchase-arrival，RFC 023 §18）：一行是采购单的一行明细 */
-export type ArrivalState = 'NONE' | 'PARTIAL' | 'DONE'
-export const ARRIVAL_STATE: Record<ArrivalState, { label: string; tone: 'pending' | 'progress' | 'done' }> = {
+export type ArrivalState = 'NONE' | 'PARTIAL' | 'DONE' | 'ENDED'
+export const ARRIVAL_STATE: Record<ArrivalState, { label: string; tone: 'pending' | 'progress' | 'done' | 'closed' }> = {
   NONE: { label: '未到货', tone: 'pending' },
   PARTIAL: { label: '部分到货', tone: 'progress' },
   DONE: { label: '已到齐', tone: 'done' },
+  /** 没到齐，但采购单已完成或结案：不会再送，不算进待送货合计 */
+  ENDED: { label: '没到齐已结束', tone: 'closed' },
 }
 
 export interface ArrivalQuery {

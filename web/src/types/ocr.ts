@@ -42,7 +42,7 @@ export const OCR_TASK_STATUS: Record<OcrTaskStatus, { label: string; tone: 'pend
 export function ocrStatusLabel(row: Pick<OcrTaskRow, 'kind' | 'status'>): string {
   if (row.kind === 'BOM' && row.status === 'DONE') return '识别完没导入'
   if (row.kind === 'BOM' && row.status === 'COMPARED') return '已导入'
-  return OCR_TASK_STATUS[row.status].label
+  return OCR_TASK_STATUS[row.status]?.label ?? row.status
 }
 
 /** GET /api/admin/ocr/tasks 的一行：对账单、BOM 表的识别一起列，新的在前 */

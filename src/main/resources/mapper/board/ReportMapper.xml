@@ -178,11 +178,12 @@
         <if test="q.companyId != null">AND o.company_id = #{q.companyId}</if>
         <if test="q.dateFrom != null">AND o.order_date &gt;= #{q.dateFrom}</if>
         <if test="q.dateTo != null">AND o.order_date &lt;= #{q.dateTo}</if>
-        <if test="q.state == 'OPEN'">AND i.pending_qty &gt; 0</if>
-        <if test="q.state == 'DONE'">AND i.pending_qty = 0</if>
+        <!-- 没到齐只看还在执行的单（和待到料一样）；已完成、已结案的不会再送，算进"到齐或结束" -->
+        <if test="q.state == 'OPEN'">AND i.pending_qty &gt; 0 AND o.status IN ('APPROVED','RUNNING')</if>
+        <if test="q.state == 'DONE'">AND (i.pending_qty = 0 OR o.status IN ('DONE','CLOSED'))</if>
         <if test="q.keyword != null and !q.keyword.isBlank()">
             <bind name="kw" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword)"/>
-            AND (o.no ILIKE #{kw} OR m.code ILIKE #{kw} OR m.name ILIKE #{kw})
+            AND (o.no ILIKE #{kw} OR m.code ILIKE #{kw} OR m.name ILIKE #{kw} OR k.code ILIKE #{kw})
         </if>
     </sql>
 
@@ -192,7 +193,8 @@
                c.name AS color_name, k.spec, i.purchase_unit AS unit, i.qty, i.received_qty - i.returned_qty AS in_qty,
                i.offset_in_qty AS offset_in, i.offset_out_qty AS offset_out, i.pending_qty,
                coalesce(i.line_due_date, o.delivery_date) AS delivery_date, i.expect_date AS expected_date,
-               CASE WHEN i.pending_qty = 0 THEN 'DONE' WHEN i.pending_qty &gt;= i.qty THEN 'NONE' ELSE 'PARTIAL' END AS state,
+               CASE WHEN i.pending_qty = 0 THEN 'DONE' WHEN o.status IN ('DONE','CLOSED') THEN 'ENDED'
+                    WHEN i.pending_qty &gt;= i.qty THEN 'NONE' ELSE 'PARTIAL' END AS state,
                u.nickname AS buyer_name
         <include refid="arrivalFrom"/>
         ORDER BY o.order_date DESC, o.id DESC, i.seq, i.id LIMIT #{limit} OFFSET #{offset}
@@ -200,7 +202,7 @@
 
     <select id="arrivalTotals" resultType="com.lingmao.scm.module.board.mapper.ReportMapper$ArrivalTotal">
         SELECT i.purchase_unit AS unit, sum(i.qty) AS qty, sum(i.received_qty - i.returned_qty) AS in_qty,
-               sum(i.pending_qty) AS pending_qty, count(*) AS count
+               sum(CASE WHEN o.status IN ('APPROVED','RUNNING') THEN i.pending_qty ELSE 0 END) AS pending_qty, count(*) AS count
         <include refid="arrivalFrom"/>
         GROUP BY i.purchase_unit ORDER BY i.purchase_unit
     </select>

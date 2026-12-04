@@ -23,7 +23,7 @@ import java.time.LocalDate;
  * @param pendingQty 未入库数，最低为零
  * @param deliveryDate 行交期，未单列时取单头交期
  * @param expectedDate 预计到货日
- * @param state NONE 未到货，PARTIAL 部分到货，DONE 已到齐
+ * @param state NONE 未到货，PARTIAL 部分到货，DONE 已到齐，ENDED 没到齐但采购单已完成或结案（不会再送，不算待送货合计）
  * @param buyerName 采购员姓名
  */
 public record PurchaseArrivalRow(Long purchaseOrderId, String purchaseNo, LocalDate orderDate, String companyName,

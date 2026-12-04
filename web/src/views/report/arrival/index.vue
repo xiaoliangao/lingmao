@@ -19,7 +19,8 @@ import { formatDate, formatDateRange, formatQty } from '@/utils/format'
 
 /**
  * 采购到货（/purchase-arrival，RFC 023 §18）：已审核采购单每一行到了多少、还差多少。分批入库本来就支持，这一页汇总着看。
- * 待送货 = 订单数 − 净入库 − 冲入 + 冲出（和采购单详情的"未入库"同一个数），默认只看没到齐的。
+ * 待送货 = 订单数 − 净入库 − 冲入 + 冲出（和采购单详情的"未入库"同一个数），默认只看没到齐、还在执行的。
+ * 已完成、已结案的单不会再送：标"没到齐已结束"，不算进待送货合计。
  * 不出单价、金额；数据范围同采购单列表。点一行去采购单
  */
 const router = useRouter()
@@ -32,7 +33,7 @@ const cols = useColumns('purchaseArrival', [
   { key: 'expectedDate', label: '预计到货' },
   { key: 'buyer', label: '采购员' },
 ])
-const STATE_OPTIONS = [{ label: '没到齐', value: 'OPEN' }, { label: '已到齐', value: 'DONE' }, { label: '全部', value: '' }]
+const STATE_OPTIONS = [{ label: '没到齐', value: 'OPEN' }, { label: '到齐或结束', value: 'DONE' }, { label: '全部', value: '' }]
 
 const sums = ref<ArrivalPage['sums']>([])
 const dateRange = ref<[string, string] | null>(null)
@@ -146,7 +147,7 @@ const rowKey = (r: ArrivalRow) => `${r.purchaseOrderId}-${r.materialCode}-${r.co
         </el-table-column>
       </template>
       <el-table-column label="待送货" width="100" class-name="num" align="right">
-        <template #default="{ row }"><b v-if="(row as ArrivalRow).pendingQty">{{ formatQty((row as ArrivalRow).pendingQty) }}</b><template v-else>0</template></template>
+        <template #default="{ row }"><b v-if="(row as ArrivalRow).pendingQty && (row as ArrivalRow).state !== 'ENDED'">{{ formatQty((row as ArrivalRow).pendingQty) }}</b><template v-else>{{ (row as ArrivalRow).pendingQty ? formatQty((row as ArrivalRow).pendingQty) : 0 }}</template></template>
       </el-table-column>
       <el-table-column v-if="cols.show.deliveryDate" label="交期" width="100">
         <template #default="{ row }">{{ (row as ArrivalRow).deliveryDate ? formatDate((row as ArrivalRow).deliveryDate!) : '—' }}</template>
