@@ -143,12 +143,26 @@ final class ContractExcel {
             BigDecimal n = format == null ? null : number(v);
             if (n != null) {
                 cell.setCellValue(n.doubleValue());
-                cell.setCellStyle(style.get(format));
+                cell.setCellStyle(style.get(fit(format, n)));
             } else {
                 cell.setCellValue(v);
                 cell.setCellStyle(style.get(null));
             }
         }
+    }
+
+    /**
+     * 可选小数位（#）按这一格的值收成固定位数：Excel、WPS 显示 #,##0.### 的整数会带个小数点（"100."），
+     * 发给供应商的合同上不好看（12-04 测试服务器上发现）。100 → #,##0，1101.6 → #,##0.0；0 的位数照旧保底
+     */
+    static String fit(String format, BigDecimal n) {
+        int dot = format.indexOf('.');
+        if (dot < 0 || format.indexOf('#', dot) < 0) return format;
+        String frac = format.substring(dot + 1);
+        int min = (int) frac.chars().filter(c -> c == '0').count();
+        int max = min + (int) frac.chars().filter(c -> c == '#').count();
+        int places = Math.min(max, Math.max(min, Math.max(0, n.stripTrailingZeros().scale())));
+        return places == 0 ? format.substring(0, dot) : format.substring(0, dot + 1) + "0".repeat(places);
     }
 
     /** 一格里只有一个数字占位符的填成数字；别的把占位符换成文字 */

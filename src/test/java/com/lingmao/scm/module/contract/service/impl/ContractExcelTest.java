@@ -21,6 +21,27 @@ import static org.assertj.core.api.Assertions.assertThat;
 /** 合同 Excel（RFC 020 §2）：读占位符、填值、{{明细}} 往下插行、下面的合并单元格跟着挪；金额大写 */
 class ContractExcelTest {
 
+    /** 规则：明细里可选的小数位按值收掉，整数不带小数点（Excel 里 #,##0.### 的 100 显示成 "100."）；单价至少两位 */
+    @Test
+    void render_detailNumbers_dropUnusedDecimals() throws IOException {
+        byte[] xlsx = template(new String[][]{{"{{明细}}"}});
+        ContractFill.Table table = new ContractFill.Table(List.of("物料", "数量", "单价"), Arrays.asList(null, "#,##0.###", "#,##0.00##"),
+                List.of(List.of("织带", "100", "1.5"), List.of("纽扣", "1,101.6", "0.3456")), List.of("合计", "1,201.6", ""));
+
+        byte[] out = ContractExcel.render(xlsx, new ContractFill(Map.of(), table));
+
+        try (XSSFWorkbook wb = new XSSFWorkbook(new ByteArrayInputStream(out))) {
+            Sheet s = wb.getSheetAt(0);
+            assertThat(s.getRow(1).getCell(1).getCellStyle().getDataFormatString()).isEqualTo("#,##0");
+            assertThat(s.getRow(1).getCell(2).getCellStyle().getDataFormatString()).isEqualTo("#,##0.00");
+            assertThat(s.getRow(2).getCell(1).getCellStyle().getDataFormatString()).isEqualTo("#,##0.0");
+            assertThat(s.getRow(2).getCell(2).getCellStyle().getDataFormatString()).isEqualTo("#,##0.0000");
+            assertThat(s.getRow(3).getCell(1).getCellStyle().getDataFormatString()).isEqualTo("#,##0.0");
+        }
+        assertThat(ContractExcel.fit("#,##0.00", new BigDecimal("5"))).isEqualTo("#,##0.00");
+        assertThat(ContractExcel.fit("#,##0", new BigDecimal("5.5"))).isEqualTo("#,##0");
+    }
+
     /** 规则：占位符按出现顺序去重读出来，{{ 乙方 }} 两边的空格不算；{{明细}} 数出几个 */
     @Test
     void scan_namesInOrder_countsDetail() throws IOException {
