@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.style.dto;
 
+import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotNull;
 import jakarta.validation.constraints.Size;
@@ -35,6 +36,13 @@ public class StyleCreateReq extends StyleSaveReq {
     /** 按显示顺序排列的颜色和每色一张的图片。 */
     @Size(max = 100, message = "一次最多选 100 个颜色")
     private List<@NotNull(message = "请选择颜色") @Valid StyleColorInput> colors = new ArrayList<>();
+
+    /**
+     * 款式的"其他图片"（背面、细节图）：新建页不传（空数组），复制成新款带原款的、样衣转款带样衣的（RFC 023 §12、PRD §6.3）。
+     * 主图来自颜色的图，不看这里。
+     */
+    @Size(max = 20, message = "其他图片最多 20 张")
+    private List<@NotNull(message = "图片不能为空") @Valid AttachmentReq> images = new ArrayList<>();
 
     /** 新建时生成的每个 SKU 使用这组价格。 */
     @Valid

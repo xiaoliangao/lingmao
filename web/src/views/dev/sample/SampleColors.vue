@@ -29,6 +29,7 @@ watch(model, (list) => {
   if (next.join() !== ids.value.join()) ids.value = next
 })
 
+// flush: 'post'：等 ColorSelect 按新的 ids 更新完再读它的 picked；默认在它更新前跑，新点的颜色取不到名字、被丢掉（12-04 联调发现）
 watch(ids, (next) => {
   const old = new Map(model.value.map((c) => [c.colorId, c]))
   const options = new Map((selectRef.value?.picked ?? []).map((c) => [c.id, c]))
@@ -39,7 +40,7 @@ watch(ids, (next) => {
     return o ? [{ colorId: o.id, code: o.code, baseName: o.name, hex: o.hex, name: null }] : []
   })
   if (list.map((c) => c.colorId).join() !== model.value.map((c) => c.colorId).join()) model.value = list
-})
+}, { flush: 'post' })
 
 // ---------- 改名 ----------
 const renaming = ref<string | null>(null)

@@ -332,6 +332,17 @@ class StyleServiceImplIT {
         assertThat(again.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
     }
 
+    /** 复制成新款、样衣转款带着"其他图片"建（RFC 023 §12、PRD §6.3）；主图还是颜色的图。12-04 联调发现字段被去掉、新建全报 400 */
+    @Test
+    void create_keepsOtherImages() {
+        Fixture f = fixture();
+        StyleCreateReq form = req(f, "带其他图片");
+        form.setImages(List.of(image("背面")));
+        long id = styleService.create(form).id();
+        assertThat(styleService.detail(id).getImages()).singleElement().satisfies(a -> assertThat(a.url()).contains("背面"));
+        assertThat(styleService.detail(id).getImage().url()).contains("color-" + f.colorId());
+    }
+
     @Test
     void selectedSkusAndMainImageFollowColorOrder() {
         Fixture f = fixture();

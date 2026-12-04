@@ -354,7 +354,7 @@ const emptyText = computed(() => (props.skus.length ? '没有符合条件的 SKU
           <StatusTag :tone="row.status === 1 ? 'active' : 'off'">{{ row.status === 1 ? '启用' : '停用' }}</StatusTag>
         </template>
       </el-table-column>
-      <el-table-column v-if="canEdit || canRemove" label="操作" width="150" align="right" fixed="right">
+      <el-table-column v-if="canEdit || canRemove" label="操作" width="190" align="right" fixed="right" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <el-button v-if="canEdit" link @click="openEdit(row as StyleSku)">改价</el-button>
           <el-button v-if="canEdit" link @click="toggleSku(row as StyleSku)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>

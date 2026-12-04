@@ -42,8 +42,10 @@ public class SizeGroupServiceImpl implements SizeGroupService {
     private final FileImportService imports;
     private static final ExcelSchema<SizeGroupCreateReq> TEMPLATE = ExcelSchema.of("尺码组", SizeGroupCreateReq::new,
             ExcelColumn.text("尺码组名称", SizeGroupCreateReq::getName, SizeGroupCreateReq::setName).required().maxLength(50),
-            ExcelColumn.text("尺码", SizeGroupCreateReq::getSizes, SizeGroupCreateReq::setSizes).required().example("S M L XL"),
-            ExcelColumn.text("基码", SizeGroupCreateReq::getBaseSize, SizeGroupCreateReq::setBaseSize).maxLength(16));
+            ExcelColumn.text("尺码", SizeGroupCreateReq::getSizes, SizeGroupCreateReq::setSizes).required().example("S M L XL")
+                    .note("按从小到大的顺序写，几个尺码用空格、逗号、顿号、分号或竖线隔开都行；同名的尺码组已经有了，就把没有的尺码加在后面"),
+            ExcelColumn.text("基码", SizeGroupCreateReq::getBaseSize, SizeGroupCreateReq::setBaseSize).maxLength(16)
+                    .note("要是这一组里的一个尺码；不填取中间那个。已经有的尺码组不改基码"));
 
     private record ImportRow(String name, List<String> sizes, String base) {}
 

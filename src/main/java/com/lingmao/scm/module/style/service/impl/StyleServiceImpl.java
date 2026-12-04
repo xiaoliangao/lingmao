@@ -228,6 +228,9 @@ public class StyleServiceImpl implements StyleService {
             throw new BizException(StyleCodes.DUPLICATE);   // 同一时间别人手填了同一个款号
         }
         insertColors(s.getId(), colors, 1, images);
+        if (req.getImages() != null && !req.getImages().isEmpty()) {
+            attachmentService.replace(BizType.STYLE, s.getId(), Attachment.IMAGE, req.getImages());
+        }
         if (req.getPrices() != null && FieldPermissions.has(FieldPermissions.COST)) validatePrice(req.getPrices().getCostPrice());
         List<String> skus = skuGenerator.generate(s, colors, sizes, req.getPrices());
         styleMapper.refreshTagPrice(s.getId());

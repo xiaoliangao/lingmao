@@ -1039,7 +1039,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               <el-table-column label="备注" min-width="100">
                 <template #default="{ row }">{{ row.remark ?? '' }}</template>
               </el-table-column>
-              <el-table-column v-if="blk.editable" label="" width="150" align="right" fixed="right">
+              <el-table-column v-if="blk.editable" label="" width="164" align="right" fixed="right" :show-overflow-tooltip="false">
                 <template #default="{ row, $index }">
                   <el-button link size="small" :disabled="$index === 0" aria-label="上移" @click="moveBomRow(blk.rows, row as BomItem, -1)"><el-icon><Top /></el-icon></el-button>
                   <el-button link size="small" :disabled="$index === blk.rows.length - 1" aria-label="下移" @click="moveBomRow(blk.rows, row as BomItem, 1)"><el-icon><Bottom /></el-icon></el-button>
