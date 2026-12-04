@@ -600,7 +600,7 @@ public class StyleExcel {
                 ExcelColumn.text("款号", StyleRow::getCode, StyleRow::setCode).required().code().maxLength(32)
                         .example("FS2611080701").note("照用老款号（不受新建时的格式限制，不能有空格）；已经有的不导"),
                 ExcelColumn.text("款式名称", StyleRow::getName, StyleRow::setName).required().maxLength(100),
-                ExcelColumn.text("花名", StyleRow::getAliasName, StyleRow::setAliasName).maxLength(100)
+                ExcelColumn.text("简称", StyleRow::getAliasName, StyleRow::setAliasName).aliases("花名").maxLength(100)
                         .note("款式的俗称，选填，不查重"),
                 ExcelColumn.choice("大类", options(StyleDicts.STYLE_CLASS), StyleRow::getStyleClass, StyleRow::setStyleClass).required(),
                 ExcelColumn.text("品牌", StyleRow::getBrand, StyleRow::setBrand).required().maxLength(64)
@@ -615,7 +615,7 @@ public class StyleExcel {
                 ExcelColumn.choice("风格", options(StyleDicts.STYLE_TAG), StyleRow::getStyleTag, StyleRow::setStyleTag),
                 ExcelColumn.choice("系列", options(StyleDicts.SERIES), StyleRow::getSeries, StyleRow::setSeries),
                 ExcelColumn.choice("性别", options(StyleDicts.GENDER), StyleRow::getGender, StyleRow::setGender),
-                ExcelColumn.choice("来源", sources, StyleRow::getSource, StyleRow::setSource).note("不填 = 自主开发"),
+                ExcelColumn.choice("来源", sources, StyleRow::getSource, StyleRow::setSource).note("不填 = 自营"),
                 ExcelColumn.text("设计师", StyleRow::getDesigner, StyleRow::setDesigner).maxLength(64)
                         .note("用户的显示名；对不上的留空，导完列在提示里"),
                 ExcelColumn.text("版师", StyleRow::getPatternMaker, StyleRow::setPatternMaker).maxLength(64)

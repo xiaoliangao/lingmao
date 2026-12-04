@@ -78,7 +78,7 @@ public class UserImportServiceImpl implements UserImportService {
                 ExcelColumn.text("登录名", UserExcelRow::getUsername, UserExcelRow::setUsername).code().maxLength(64)
                         .example("xiaolin").note("3-32 位小写字母、数字、下划线。空着或不合这个格式的（领猫的登录名是中文）用手机号当登录名"),
                 ExcelColumn.text("昵称", UserExcelRow::getNickname, UserExcelRow::setNickname).required().maxLength(64)
-                        .example("小林").note("系统里显示的名字，大家都用花名"),
+                        .example("小林").note("系统里显示的名字，大家都用简称"),
                 ExcelColumn.text("电话", UserExcelRow::getPhone, UserExcelRow::setPhone).code().maxLength(20)
                         .note("手机号；登录名用不了时用它登录"),
                 ExcelColumn.text("所属部门", UserExcelRow::getDepts, UserExcelRow::setDepts).maxLength(500)

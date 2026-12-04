@@ -182,7 +182,7 @@ class OrderServiceImplTest {
         verify(orderMapper, never()).deleteById(anyLong());
     }
 
-    /** 规则（RFC 016 §2）：翻单、补单的原单要看得到——别人的、不存在的都是 404；草稿不能当原单（草稿能删） */
+    /** 规则（RFC 016 §2）：返单的原单要看得到——别人的、不存在的都是 404；草稿不能当原单（草稿能删） */
     @Test
     void repeatSource_mustBeVisibleAndNotDraft() {
         Order done = order(DocStatus.DONE);
@@ -211,7 +211,7 @@ class OrderServiceImplTest {
         draft.setId(10L);
         when(orderMapper.selectById(10L)).thenReturn(draft);
         assertThatThrownBy(() -> service.repeatSource(10L))
-                .isInstanceOf(BizException.class).hasMessage("原单 DD202611010001 还是草稿，不能翻单、补单");
+                .isInstanceOf(BizException.class).hasMessage("原单 DD202611010001 还是草稿，不能返单");
     }
 
     /** 规则（RFC 016 §2.3）：被翻单以后反审核回草稿的原单不能删，说清楚是哪张单指着它 */
@@ -223,7 +223,7 @@ class OrderServiceImplTest {
         when(orderMapper.selectOne(any())).thenReturn(copy);
 
         assertThatThrownBy(() -> service.delete(7L))
-                .isInstanceOf(BizException.class).hasMessage("订单 DD202611210003 是从这张单翻单、补单来的，不能删除，只能作废");
+                .isInstanceOf(BizException.class).hasMessage("订单 DD202611210003 是从这张单返单来的，不能删除，只能作废");
         verify(orderMapper, never()).deleteById(anyLong());
     }
 

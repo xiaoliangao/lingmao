@@ -271,7 +271,7 @@ public class StyleServiceImpl implements StyleService {
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
         return FieldDiff.of(before, after)
                 .field("name", "款式名称", Style::getName)
-                .field("aliasName", "花名", Style::getAliasName)
+                .field("aliasName", "简称", Style::getAliasName)
                 .field("designerId", "设计师", Style::getDesignerId, people::get)
                 .field("patternMakerId", "版师", Style::getPatternMakerId, people::get)
                 .field("brand", "品牌", Style::getBrand, dicts.labels(StyleDicts.BRAND)::get)

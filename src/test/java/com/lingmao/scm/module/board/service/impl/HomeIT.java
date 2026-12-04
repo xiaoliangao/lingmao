@@ -298,7 +298,7 @@ class HomeIT {
     private long submittedOrder(Fixture f, LocalDate requiredDate) {
         OrderCreateReq req = new OrderCreateReq();
         req.setCompanyId(f.company);
-        req.setOrderType("STOCK");
+        req.setOrderType("FIRST");
         req.setOrderDate(LocalDate.now());
         req.setRequiredDate(requiredDate);
         req.setSalesId(f.user);

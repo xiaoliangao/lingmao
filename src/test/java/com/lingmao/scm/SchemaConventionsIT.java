@@ -216,7 +216,7 @@ class SchemaConventionsIT {
                 "SELECT type_code || ':' || value FROM sys_dict_data WHERE builtin AND deleted = false", String.class))
                 .containsExactlyInAnyOrder("style_source:CUSTOMER_SAMPLE", "material_type:FABRIC",
                         "material_type:LINING", "supplier_category:GARMENT", "supplier_category:PROCESSOR",
-                        "order_type:CUSTOMER", "process_mode:FULL", "prod_node:CUT", "cert_type:LICENSE",
+                        "order_type:CUSTOMER", "order_type:REORDER", "process_mode:FULL", "prod_node:CUT", "cert_type:LICENSE",
                         "stock_in_reason:OPENING", "currency:CNY", "unit:PIECE", "style_source:OWN",
                         "bom_owner:DEV", "bom_owner:PROD",    // V42 物料清单谁填（RFC 012 §3）
                         "product_line:APPAREL", "product_line:FOOTWEAR", "product_line:GENERAL");   // V44 品类线（RFC 013 §2）
@@ -409,6 +409,10 @@ class SchemaConventionsIT {
         for (String code : List.of("prod_manager", "manager")) {
             ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("contract:template:edit")));
         }
+        for (String code : List.of("sales", "sales_lead", "merchandiser", "buyer", "warehouse", "finance",
+                "manager", "prod_manager", "order_clerk")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("report:arrival:list")));
+        }
         // V72：样衣（RFC 021 §6），开发、开发主管管、转款；业务主管、生产经理、管理层看
         for (String code : List.of("dev", "dev_lead", "sales_lead", "prod_manager", "manager")) {
             ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("dev:sample:list")));
@@ -435,19 +439,19 @@ class SchemaConventionsIT {
     private static final Map<String, Map<String, List<String>>> ROLE_SIDEBARS = Map.ofEntries(
             Map.entry("dev", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
             Map.entry("dev_lead", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
-            Map.entry("sales", Map.of("开发", List.of("款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办"))),
-            Map.entry("sales_lead", Map.of("开发", List.of("样衣", "款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "在做件数", "手机待办"))),
+            Map.entry("sales", Map.of("开发", List.of("款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "手机待办", "采购到货"))),
+            Map.entry("sales_lead", Map.of("开发", List.of("样衣", "款式"), "订单", ORDERS, "物料", List.of("算料", "采购"), "生产", MAKE, "资料", MASTER, "报表", List.of("预警中心", "在做件数", "手机待办", "采购到货"))),
             Map.entry("merchandiser", Map.of("开发", List.of("款式"), "订单", ORDERS,
                     "物料", List.of("算料", "采购", "物料入库单", "物料出库单", "库存"),
-                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "手机待办"), "对账结算", List.of("扣款登记"))),
-            Map.entry("buyer", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "呆滞料", "手机待办"))),
-            Map.entry("warehouse", Map.of("开发", List.of("款式"), "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER, "报表", List.of("预警中心", "呆滞料", "手机待办"))),
-            Map.entry("finance", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
-            Map.entry("manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_CAPACITY), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "手机待办", "采购到货"), "对账结算", List.of("扣款登记"))),
+            Map.entry("buyer", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "呆滞料", "手机待办", "采购到货"))),
+            Map.entry("warehouse", Map.of("开发", List.of("款式"), "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER, "报表", List.of("预警中心", "呆滞料", "手机待办", "采购到货"))),
+            Map.entry("finance", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "订单毛利", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
+            Map.entry("manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_CAPACITY), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("prod_manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
-                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("order_clerk", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
-                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办"), "对账结算", List.of("供应商对账", "扣款登记"))),
+                    "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("stock_auditor", Map.of("物料", List.of("物料入库单", "物料出库单", "物料盘点单", "库存"))));
 
     /** 数据范围照 PRD §3.2；开发、开发主管给"全部"（RFC 003 §13.2、§17 第 3 条） */

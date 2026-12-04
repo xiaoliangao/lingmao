@@ -8,7 +8,7 @@ import lombok.EqualsAndHashCode;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class StyleCostQuery extends PageQuery {
-    /** 款号、名称、花名；有空格 = 按几个款号查 */
+    /** 款号、名称、简称；有空格 = 按几个款号查 */
     private String keyword;
     /** 品类，含下级 */
     private Long categoryId;

@@ -182,7 +182,10 @@ final class ExcelReader {
             return columns;
         }
         Map<String, ExcelColumn<R, ?>> byName = new HashMap<>();
-        schema.columns().forEach(column -> byName.put(normalizeHeader(column.header()), column));
+        schema.columns().forEach(column -> {
+            byName.put(normalizeHeader(column.header()), column);
+            column.aliases().forEach(alias -> byName.put(normalizeHeader(alias), column));
+        });
 
         Set<ExcelColumn<R, ?>> seen = new HashSet<>();
         for (Cell cell : header) {

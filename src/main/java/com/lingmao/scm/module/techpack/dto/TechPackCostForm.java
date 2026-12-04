@@ -21,7 +21,7 @@ public class TechPackCostForm {
     /** 加工费，元 / 件（按外发算时用）；空 = 0。按成品采购算时也照存 */
     @DecimalMin(value = "0", message = "加工费不能是负数")
     private BigDecimal laborPrice;
-    /** 加工费备注，如"清加工 38，半包 45"（Q50） */
+    /** 加工费备注，如"加工 38"（Q50） */
     @Size(max = 255, message = "加工费备注最多 255 个字")
     private String laborNote;
     @Valid

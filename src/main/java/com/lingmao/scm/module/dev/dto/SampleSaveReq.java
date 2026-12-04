@@ -36,7 +36,7 @@ public class SampleSaveReq {
     private String wave;
     private Long designerId;
     private Long patternMakerId;
-    /** 字典 style_source 的值，不传是 OWN 自主开发 */
+    /** 字典 style_source 的值，不传是 OWN 自营 */
     private String source;
     private Long sizeGroupId;
     /** 打样工厂（供应商，待准入的也能选） */

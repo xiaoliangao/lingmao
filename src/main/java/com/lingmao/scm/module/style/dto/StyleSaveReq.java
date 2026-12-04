@@ -24,7 +24,7 @@ public class StyleSaveReq {
     @Size(max = 100, message = "款式名称最长 100 个字")
     private String name;
 
-    @Size(max = 100, message = "花名最长 100 个字")
+    @Size(max = 100, message = "简称最长 100 个字")
     private String aliasName;
 
     /** 字典 style_class：款号开头的 2 位字母 */
@@ -69,7 +69,7 @@ public class StyleSaveReq {
 
     private Long patternMakerId;
 
-    /** 字典 style_source，不填 = 自主开发（OWN）；客户来样 CUSTOMER_SAMPLE 只在 TRADE 开时收 */
+    /** 字典 style_source，不填 = 自营（OWN）；客户来样 CUSTOMER_SAMPLE 只在 TRADE 开时收 */
     @Size(max = 64, message = "来源最长 64")
     private String source;
 

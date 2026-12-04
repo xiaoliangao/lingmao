@@ -603,10 +603,10 @@ public class OrderServiceImpl implements OrderService {
             throw new BizException(404, "原单不存在");
         }
         if (!DataScope.current(false).canSee(source.getCreateBy(), source.getSalesId(), source.getMerchId())) {
-            throw new BizException("原单 " + source.getNo() + " 不在你的数据范围里（你是它这一级的审批人），不能拿它翻单、补单");
+            throw new BizException("原单 " + source.getNo() + " 不在你的数据范围里（你是它这一级的审批人），不能拿它返单");
         }
         if (source.getStatus() == DRAFT) {
-            throw new BizException("原单 " + source.getNo() + " 还是草稿，不能翻单、补单");
+            throw new BizException("原单 " + source.getNo() + " 还是草稿，不能返单");
         }
         return source;
     }
@@ -688,7 +688,7 @@ public class OrderServiceImpl implements OrderService {
         Order copy = orderMapper.selectOne(new LambdaQueryWrapper<Order>().select(Order::getNo)
                 .eq(Order::getSourceOrderId, id).orderByAsc(Order::getId).last("LIMIT 1"));
         if (copy != null) {
-            throw new BizException("订单 " + copy.getNo() + " 是从这张单翻单、补单来的，不能删除，只能作废");
+            throw new BizException("订单 " + copy.getNo() + " 是从这张单返单来的，不能删除，只能作废");
         }
         itemMapper.deleteByOrder(id);
         attachmentService.deleteByDoc(BizType.ORDER, id);
@@ -715,7 +715,7 @@ public class OrderServiceImpl implements OrderService {
         if (f.getRequiredDate().isBefore(f.getOrderDate())) {
             throw new BizException(400, "要求交期不能早于下单日期");
         }
-        checkUser(f.getSalesId(), old == null ? null : old.getSalesId(), "业务员");
+        checkUser(f.getSalesId(), old == null ? null : old.getSalesId(), "商品专员");
         checkUser(f.getMerchId(), old == null ? null : old.getMerchId(), "跟单员");
         o.setCompanyId(f.getCompanyId());
         o.setOrderType(orderType);

@@ -994,7 +994,7 @@ class PurchaseIT {
     private long approvedOrder(Fixture f, LocalDate commitDate) {
         OrderCreateReq req = new OrderCreateReq();
         req.setCompanyId(f.company);
-        req.setOrderType("STOCK");
+        req.setOrderType("FIRST");
         req.setOrderDate(LocalDate.now());
         req.setRequiredDate(commitDate);
         req.setSalesId(f.user);

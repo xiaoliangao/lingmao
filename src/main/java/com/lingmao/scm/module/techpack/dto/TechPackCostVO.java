@@ -16,7 +16,7 @@ public class TechPackCostVO {
     private CostMode costMode;
     /** 存着的成品单价；没填是 null */
     private BigDecimal buyPrice;
-    /** 价格档案里默认加工厂做这个款"包工包料"的现价；没有是 null */
+    /** 价格档案里默认加工厂做这个款"经销"的现价；没有是 null */
     private BigDecimal buyPriceDefault;
     private Long defaultFactoryId;
     private String defaultFactoryName;
@@ -24,7 +24,7 @@ public class TechPackCostVO {
     private List<CostRowVO> trimRows;
     /** 存着的加工费，元 / 件（按外发算时用）；没填是 null，核价按 0 算 */
     private BigDecimal laborPrice;
-    /** 加工费备注，如"清加工 38，半包 45"；没填是 null */
+    /** 加工费备注，如"加工 38"；没填是 null */
     private String laborNote;
     private List<CostItemVO> otherItems;
     private CostSummary summary;

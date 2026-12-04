@@ -40,7 +40,7 @@ public abstract class OrderForm {
     @NotNull(message = "请填要求交期")
     private LocalDate requiredDate;
 
-    @NotNull(message = "请选业务员")
+    @NotNull(message = "请选商品专员")
     private Long salesId;
 
     @NotNull(message = "请选跟单员")

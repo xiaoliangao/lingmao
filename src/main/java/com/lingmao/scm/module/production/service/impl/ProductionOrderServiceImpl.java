@@ -482,8 +482,8 @@ public class ProductionOrderServiceImpl implements ProductionOrderService {
         String mode = req.getProcessMode().strip();
         if (ProductionKind.of(mode) != p.getKind()) {
             throw new BizException(p.getKind() == ProductionKind.OUTSOURCE
-                    ? "外发加工单的加工方式只能选清加工、半包；要改成成品采购单，作废这张，回需求订单重新排单"
-                    : "成品采购单的加工方式只能是包工包料；要改成外发加工，作废这张，回需求订单重新排单");
+                    ? "外发加工单的加工方式只能选加工；要改成成品采购单，作废这张，回需求订单重新排单"
+                    : "成品采购单的加工方式只能是经销；要改成外发加工，作废这张，回需求订单重新排单");
         }
         if (!mode.equals(p.getProcessMode())) {
             checkDict("process_mode", mode, "加工方式");

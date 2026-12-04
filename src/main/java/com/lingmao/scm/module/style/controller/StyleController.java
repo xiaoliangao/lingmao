@@ -59,7 +59,7 @@ public class StyleController extends IdempotencyReplayGuard {
 
     // ---------- 列表、选款式、导入导出 ----------
 
-    @Operation(summary = "分页：品类（含下级）、大类、品牌、年份、季节、波段、设计师、状态、资料包状态；关键字查款号（空格隔开查多个）、名称、花名、品名")
+    @Operation(summary = "分页：品类（含下级）、大类、品牌、年份、季节、波段、设计师、状态、资料包状态；关键字查款号（空格隔开查多个）、名称、简称、品名")
     @GetMapping
     @PreAuthorize("hasAuthority('style:style:list')")
     public R<PageResult<StyleListVO>> page(@Valid StyleQuery query) {

@@ -73,7 +73,7 @@ class OrderExcel {
                     .check(v -> v <= 0 ? "要大于 0" : null).example("120"),
             ExcelColumn.decimal("单价", 4, ImportRow::getPrice, ImportRow::setPrice).nonNegative().example("89"),
             ExcelColumn.date("行交期", ImportRow::getLineDueDate, ImportRow::setLineDueDate)
-                    .note("不填用导入对话框里的要求交期"));
+                    .note("不填用导入对话框里的要求交期")).ignore("业务员", "商品专员");
 
     /** 导进来的一行，对上了 SKU */
     record Line(int row, long styleId, String styleCode, long styleSkuId, int qty, BigDecimal price, LocalDate lineDueDate) {
@@ -218,7 +218,7 @@ class OrderExcel {
             ExcelColumn.date("承诺交期", ExportRow::getCommitDate, ExportRow::setCommitDate),
             ExcelColumn.integer("已排产", ExportRow::getScheduledQty, ExportRow::setScheduledQty),
             ExcelColumn.integer("已回货", ExportRow::getReturnedQty, ExportRow::setReturnedQty),
-            ExcelColumn.text("业务员", ExportRow::getSales, ExportRow::setSales),
+            ExcelColumn.text("商品专员", ExportRow::getSales, ExportRow::setSales),
             ExcelColumn.text("跟单员", ExportRow::getMerch, ExportRow::setMerch),
             ExcelColumn.text("主体", ExportRow::getCompany, ExportRow::setCompany),
             ExcelColumn.text("来源", ExportRow::getSource, ExportRow::setSource),

@@ -38,7 +38,7 @@ public class OpenApiConfig {
             Map.entry("warehouse", "仓库"), Map.entry("style", "款式"), Map.entry("styleSku", "款式 SKU"),
             Map.entry("merch", "跟单员"), Map.entry("factory", "加工厂"), Map.entry("order", "需求订单"),
             Map.entry("user", "用户"), Map.entry("category", "分类"), Map.entry("supplier", "供应商"),
-            Map.entry("defaultSupplier", "默认供应商"), Map.entry("sales", "业务员"), Map.entry("buyer", "采购员"),
+            Map.entry("defaultSupplier", "默认供应商"), Map.entry("sales", "商品专员"), Map.entry("buyer", "采购员"),
             Map.entry("designer", "设计师"), Map.entry("sku", "SKU"), Map.entry("material", "物料"),
             Map.entry("materialSku", "物料 SKU"), Map.entry("partner", "往来单位"), Map.entry("company", "主体公司"),
             Map.entry("receipt", "回货单"));

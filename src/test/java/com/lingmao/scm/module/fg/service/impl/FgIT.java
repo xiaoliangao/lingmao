@@ -321,7 +321,7 @@ class FgIT {
         LocalDate commit = LocalDate.now().plusDays(60);
         OrderCreateReq req = new OrderCreateReq();
         req.setCompanyId(f.company);
-        req.setOrderType("STOCK");
+        req.setOrderType("FIRST");
         req.setOrderDate(LocalDate.now());
         req.setRequiredDate(commit);
         req.setSalesId(f.user);

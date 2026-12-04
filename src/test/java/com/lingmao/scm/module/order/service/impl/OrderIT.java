@@ -207,7 +207,7 @@ class OrderIT {
 
         orderService.act(source, "unaudit", new DocActionReq(orderService.detail(source).getVersion(), null));
         assertThatThrownBy(() -> orderService.delete(source)).isInstanceOf(BizException.class)
-                .hasMessage("订单 " + d.getNo() + " 是从这张单翻单、补单来的，不能删除，只能作废");
+                .hasMessage("订单 " + d.getNo() + " 是从这张单返单来的，不能删除，只能作废");
 
         assertThatThrownBy(() -> jdbcTemplate.update("UPDATE ord_order SET source_order_id = NULL WHERE id = ?", copy))
                 .isInstanceOf(DataIntegrityViolationException.class);
@@ -221,7 +221,7 @@ class OrderIT {
 
     private DocSaved createRepeat(Fixture f, Map<Long, Integer> quantities, long sourceOrderId) {
         OrderCreateReq req = createReq(f, quantities);
-        req.setOrderType("REPEAT");
+        req.setOrderType("REORDER");
         req.setSourceOrderId(sourceOrderId);
         return orderService.create(req);
     }
@@ -371,7 +371,7 @@ class OrderIT {
         Fixture f = fixture();
         OrderImportHead head = new OrderImportHead();
         head.setCompanyId(f.company);
-        head.setOrderType("STOCK");
+        head.setOrderType("FIRST");
         head.setRequiredDate(LocalDate.now().plusDays(30));
 
         byte[] bad = workbook(new String[][]{
@@ -406,7 +406,7 @@ class OrderIT {
         Fixture f = fixture();
         assertThatThrownBy(() -> createOrder(f, Map.of(f.sku("A", "M"), Integer.MAX_VALUE, f.sku("B", "L"), 1)))
                 .isInstanceOf(BizException.class).hasMessageContaining("总件数超出上限").extracting("code").isEqualTo(400);
-        OrderImportHead head = new OrderImportHead(); head.setCompanyId(f.company); head.setOrderType("STOCK");
+        OrderImportHead head = new OrderImportHead(); head.setCompanyId(f.company); head.setOrderType("FIRST");
         head.setRequiredDate(LocalDate.now().plusDays(30));
         byte[] over = workbook(new String[][]{
                 {"分单号", "合同号", "款号", "颜色", "尺码", "数量", "单价"},
@@ -628,7 +628,7 @@ class OrderIT {
     private OrderCreateReq createReq(Fixture f, Map<Long, Integer> quantities) {
         OrderCreateReq req = new OrderCreateReq();
         req.setCompanyId(f.company);
-        req.setOrderType("STOCK");
+        req.setOrderType("FIRST");
         req.setOrderDate(LocalDate.now());
         req.setRequiredDate(LocalDate.now().plusDays(30));
         req.setSalesId(f.user);

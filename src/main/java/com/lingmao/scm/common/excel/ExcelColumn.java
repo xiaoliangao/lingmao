@@ -60,6 +60,7 @@ public final class ExcelColumn<R, V> {
     /** 额外的校验：返回给用户看的问题，没问题返回 null */
     private final List<Function<V, String>> rules = new ArrayList<>();
 
+    private List<String> aliases = List.of();
     private boolean required;
     private boolean code;
     private boolean percent;
@@ -174,6 +175,16 @@ public final class ExcelColumn<R, V> {
     }
 
     // ---------- 下面给 Excel 内部用 ----------
+
+    /** 兼容旧模板的表头，只在导入时使用。 */
+    public ExcelColumn<R, V> aliases(String... headers) {
+        this.aliases = List.of(headers);
+        return this;
+    }
+
+    List<String> aliases() {
+        return aliases;
+    }
 
     String header() {
         return header;

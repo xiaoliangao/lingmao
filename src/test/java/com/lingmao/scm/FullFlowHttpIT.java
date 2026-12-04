@@ -71,7 +71,7 @@ class FullFlowHttpIT {
                 warehouse2 = account("warehouse", f);
 
         // 业务员录单（M 60、L 40）、提交
-        long order = id(ok(sales, "POST", "/api/orders", map("companyId", f.company, "orderType", "STOCK", "orderDate", today,
+        long order = id(ok(sales, "POST", "/api/orders", map("companyId", f.company, "orderType", "FIRST", "orderDate", today,
                 "requiredDate", today.plusDays(45), "salesId", sales.id, "merchId", merch.id, "currency", "CNY",
                 "items", List.of(map("styleSkuId", f.skuM, "qty", 60, "price", "89"), map("styleSkuId", f.skuL, "qty", 40, "price", "89")))
         ).path("id"));
