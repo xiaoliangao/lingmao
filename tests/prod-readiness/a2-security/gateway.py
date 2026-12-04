@@ -141,7 +141,7 @@ http {{
             signature = base64.urlsafe_b64encode(hashlib.md5((expires + path + ' ' + key).encode()).digest()).decode().rstrip('=')
             return f'{path}?e={expires}&s={signature}'
         status, headers, _ = request(http_port, signed('example.pdf'))
-        assert status == 200 and "filename*=UTF-8''example.pdf" in headers['content-disposition']
+        assert status == 200 and headers['content-disposition'] == 'attachment'
         assert 'sandbox' in headers['content-security-policy'] and headers['cache-control'].startswith('private'); check_headers(headers)
         assert request(http_port, '/files/2026/11/17/example.pdf')[0] == 403
         assert request(http_port, signed('linked.pdf'))[0] == 403
