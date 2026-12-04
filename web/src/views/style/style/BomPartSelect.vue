@@ -16,7 +16,8 @@ const parts = useDict('bom_part')
 async function onChange(value: string | undefined) {
   const text = (value ?? '').trim()
   if (!text || parts.options.value.some((o) => o.value === text)) return
-  const same = parts.options.value.find((o) => o.label === text)
+  // 同名的有启用的用启用的；只有停用的也用它（不自动启用，显示"已停用"，和后端 bom-parts 一样）
+  const same = parts.options.value.find((o) => o.label === text && o.status === 1) ?? parts.options.value.find((o) => o.label === text)
   if (same) {
     model.value = same.value
     return
