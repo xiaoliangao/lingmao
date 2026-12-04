@@ -5,6 +5,7 @@ import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.basic.dto.MaterialCreateReq;
 import com.lingmao.scm.module.basic.dto.MaterialDetailVO;
 import com.lingmao.scm.module.basic.dto.MaterialDupVO;
+import com.lingmao.scm.module.basic.dto.MaterialGroupPickRow;
 import com.lingmao.scm.module.basic.dto.MaterialListVO;
 import com.lingmao.scm.module.basic.dto.MaterialPickQuery;
 import com.lingmao.scm.module.basic.dto.MaterialPickVO;
@@ -82,6 +83,8 @@ public interface MaterialService {
     List<MaterialDupVO> duplicates(Long categoryId, String name, Long defaultSupplierId, String supplierItemNo, Long excludeId);
 
     /** 选物料 SKU（DataPick）：启用物料的启用 SKU */
+    PageResult<MaterialGroupPickRow> pickGroups(MaterialPickQuery query);
+
     PageResult<MaterialPickVO> pick(MaterialPickQuery query);
 
     /** 物料：给下游用。有不存在的 id 抛 404 */

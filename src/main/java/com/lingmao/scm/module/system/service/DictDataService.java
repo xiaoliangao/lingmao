@@ -38,6 +38,8 @@ public interface DictDataService {
      */
     List<String> requireValues(String typeCode, Collection<String> values, Collection<String> previous, String what);
 
+    DictOption findOrCreateOption(String typeCode, String label);
+
     Long create(DictDataSaveReq req);
 
     /** value、类型建好不改；内置项不能停用（RFC 003 §4.2） */

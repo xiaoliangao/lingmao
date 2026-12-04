@@ -1,6 +1,7 @@
 package com.lingmao.scm.module.techpack.controller;
 
 import com.lingmao.scm.config.SecurityConfig;
+import com.lingmao.scm.module.system.dto.DictOption;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.PermissionService;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
@@ -49,6 +50,9 @@ class TechPackControllerTest {
 
     @MockitoBean
     private TechPackService techPackService;
+
+    @MockitoBean
+    private com.lingmao.scm.module.system.service.DictDataService dictDataService;
 
     @MockitoBean
     private TechPackCostService costService;
@@ -112,6 +116,29 @@ class TechPackControllerTest {
         mockMvc.perform(multipart("/api/tech-packs/7/bom-import").file(file).param("picks", "7-12")
                         .with(loginAs("techpack:pack:edit")))
                 .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void bomPartsAcceptsEitherBomOwner() throws Exception {
+        when(dictDataService.findOrCreateOption("bom_part", "袋盖")).thenReturn(new DictOption("袋盖", "POCKET", 1));
+        for (String permission : List.of("techpack:bom:dev", "techpack:bom:prod")) {
+            mockMvc.perform(post("/api/tech-packs/bom-parts").with(loginAs(permission)).contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"label\":\"袋盖\"}")).andExpect(jsonPath("$.data.value").value("POCKET"))
+                    .andExpect(jsonPath("$.data.label").value("袋盖"));
+        }
+    }
+
+    @Test
+    void recognizeAndImportCheckedBom() throws Exception {
+        mockMvc.perform(post("/api/tech-packs/7/bom-recognize").with(loginAs("techpack:pack:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"files\":[{\"url\":\"/files/b.png\",\"name\":\"b.png\"}]}")).andExpect(jsonPath("$.code").value(0));
+        verify(techPackService).recognizeBom(eq(7L), any());
+        String table = "{\"taskId\":\"1\",\"rows\":[[\"棉布\"]],\"picks\":{\"1\":\"3\"}}";
+        mockMvc.perform(post("/api/tech-packs/7/bom-import-table").with(loginAs("techpack:pack:list")).contentType(MediaType.APPLICATION_JSON)
+                        .content(table)).andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(post("/api/tech-packs/7/bom-import-table").with(loginAs("techpack:pack:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content(table)).andExpect(jsonPath("$.code").value(0));
+        verify(techPackService).importTable(7L, new com.lingmao.scm.module.techpack.dto.BomImportTableReq(1L, List.of(List.of("棉布")), Map.of(1, 3L)));
     }
 
     private static RequestPostProcessor loginAs(String... permissions) {

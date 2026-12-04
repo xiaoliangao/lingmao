@@ -3,11 +3,12 @@ package com.lingmao.scm.module.techpack.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.lingmao.scm.common.doc.StatusCas;
+import com.lingmao.scm.common.doc.StatusFlow;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelPreview;
-import com.lingmao.scm.common.doc.StatusFlow;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.basic.dto.ColorOption;
@@ -22,32 +23,35 @@ import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
-import com.lingmao.scm.module.style.entity.TechPackStatus;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.dto.StyleOrderInfo;
+import com.lingmao.scm.module.style.entity.TechPackStatus;
 import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.service.FileService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.module.techpack.dto.BomDefaultReq;
-import com.lingmao.scm.module.techpack.dto.BomItemForm;
 import com.lingmao.scm.module.techpack.dto.BomDefaultVO;
+import com.lingmao.scm.module.techpack.dto.BomImportTableReq;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
+import com.lingmao.scm.module.techpack.dto.BomItemForm;
 import com.lingmao.scm.module.techpack.dto.BomItemVO;
+import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.BomSkuVO;
+import com.lingmao.scm.module.techpack.dto.PackBrief;
 import com.lingmao.scm.module.techpack.dto.PackDraftVO;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
 import com.lingmao.scm.module.techpack.dto.PackOwner;
 import com.lingmao.scm.module.techpack.dto.PackRequirement;
 import com.lingmao.scm.module.techpack.dto.PublishProblem;
-import com.lingmao.scm.module.techpack.dto.PackBrief;
 import com.lingmao.scm.module.techpack.dto.TechPackBriefVO;
 import com.lingmao.scm.module.techpack.dto.TechPackDetailVO;
 import com.lingmao.scm.module.techpack.dto.TechPackOverviewVO;
 import com.lingmao.scm.module.techpack.dto.TechPackSaveReq;
 import com.lingmao.scm.module.techpack.entity.BomItemSku;
+import com.lingmao.scm.module.techpack.entity.BomOcrTask;
 import com.lingmao.scm.module.techpack.entity.CostMode;
 import com.lingmao.scm.module.techpack.entity.PackStage;
 import com.lingmao.scm.module.techpack.entity.PackStatus;
@@ -135,6 +139,7 @@ public class TechPackServiceImpl implements TechPackService {
     private final CostCalculator costCalculator;
     private final TechPackFiles techPackFiles;
     private final BomImporter bomImporter;
+    private final BomRecognition recognition;
     private final StyleService styleService;
     private final MaterialService materialService;
     private final ColorService colorService;
@@ -197,6 +202,7 @@ public class TechPackServiceImpl implements TechPackService {
         vo.setCreateTime(pack.getCreateTime());
         vo.setUpdateTime(pack.getUpdateTime());
         vo.setVersionLock(pack.getVersionLock());
+        vo.setBomRecognizable(pack.getStatus() == DRAFT && recognition.enabled());
         vo.setContextSource(PackOwners.contextSource(pack));
         vo.setSizes(ctx.sizes());
         vo.setBaseSize(ctx.baseSize());
@@ -284,6 +290,7 @@ public class TechPackServiceImpl implements TechPackService {
         packContent.clear(id, true);
         attachmentService.deleteByDoc(BizType.TECH_PACK, id);
         docLogService.deleteByDoc(BizType.TECH_PACK, id);
+        recognition.delete(id);
         techPackMapper.deleteById(id);
     }
 
@@ -403,11 +410,35 @@ public class TechPackServiceImpl implements TechPackService {
     }
 
     @Override
-    public BomImportVO bomImport(long id, InputStream file, Integer sheet, Map<Integer, Long> picks) {
-        TechPack pack = getEntity(id);
+    public OcrTaskVO recognizeBom(long id, BomRecognizeReq req) {
+        importContext(getEntity(id));
+        return recognition.recognize(id, req);
+    }
+
+    @Override
+    @Transactional
+    public BomImportVO importTable(long id, BomImportTableReq req) {
+        Ctx ctx = importContext(lock(id));
+        BomOcrTask task = recognition.checked(id, req.taskId());
+        try (Workbook book = BomRecognizer.toWorkbook(req.rows(), "识别的表")) {
+            BomImportVO result = bomImporter.parse(book, ctx, 0, req.picks() == null ? Map.of() : req.picks());
+            recognition.confirm(task, req.rows());
+            return result;
+        } catch (IOException e) {
+            throw new UncheckedIOException("读 BOM 表失败", e);
+        }
+    }
+
+    private Ctx importContext(TechPack pack) {
         FLOW.next("edit", pack.getStatus());
         Ctx ctx = packOwners.context(packOwners.of(pack));
         rejectLocked(ctx.owner());
+        return ctx;
+    }
+
+    @Override
+    public BomImportVO bomImport(long id, InputStream file, Integer sheet, Map<Integer, Long> picks) {
+        Ctx ctx = importContext(getEntity(id));
         try (Workbook workbook = Excel.openAny(file)) {
             return bomImporter.parse(workbook, ctx, sheet, picks == null ? Map.of() : picks);
         } catch (IOException e) {

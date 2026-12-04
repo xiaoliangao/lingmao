@@ -41,7 +41,7 @@ class TechPackFiles {
         pattern.add("prj");
         pattern.add("plt"); // 甲方 11-18 答 Q48：打版文件是 .prj 和 .plt
         GROUPS.put(PATTERN, new Group("纸样和其他", Set.copyOf(pattern)));
-        GROUPS.put(BOM_SOURCE, new Group("导入的 BOM 表", Set.of("xls", "xlsx")));
+        GROUPS.put(BOM_SOURCE, new Group("导入的 BOM 表", SHEET_TYPES));
     }
 
     /** 每组最多挂几个 */

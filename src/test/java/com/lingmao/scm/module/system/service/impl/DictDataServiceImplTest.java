@@ -249,6 +249,22 @@ class DictDataServiceImplTest {
         assertThat(saved.getValue().getTextValue()).isNull();
     }
 
+    @Test
+    void addingExistingBomPartReusesItsCode() {
+        DictType parts = type("bom_part", null, null);
+        parts.setStatus(1);
+        DictData pocket = item(4L, "bom_part", "POCKET", false);
+        pocket.setLabel("袋盖");
+        when(dictTypeMapper.selectOne(any())).thenReturn(parts);
+        DictData inactive = item(2L, "bom_part", "OLD_POCKET", false);
+        inactive.setLabel("袋盖");
+        inactive.setStatus(0);
+        when(dictDataMapper.selectList(any())).thenReturn(List.of(inactive), List.of(inactive, pocket));
+        assertThat(dictDataService.findOrCreateOption("bom_part", "袋盖")).isEqualTo(new DictOption("袋盖", "OLD_POCKET", 0));
+        assertThat(dictDataService.findOrCreateOption("bom_part", " 袋盖 ")).isEqualTo(new DictOption("袋盖", "POCKET", 1));
+        verify(dictDataMapper, never()).insert(any(DictData.class));
+    }
+
     private static DictType type(String code, String textLabel, String textDict) {
         DictType t = new DictType();
         t.setCode(code);

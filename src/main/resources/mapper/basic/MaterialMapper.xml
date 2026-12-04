@@ -106,11 +106,24 @@
         LIMIT 10
     </select>
 
-    <select id="selectPickPage" resultType="com.lingmao.scm.module.basic.dto.MaterialPickVO">
-        SELECT k.id AS sku_id, k.code AS sku_code, m.id AS material_id, m.code AS material_code, m.name AS material_name,
-               m.material_type, m.category_id, c.name AS category_name,
-               k.color_id, cl.code AS color_code, cl.name AS color_name, cl.hex AS color_hex, k.spec,
-               m.stock_unit, m.purchase_unit, m.conversion_factor, COALESCE(k.price, m.ref_price) AS price
+    <sql id="materialPickKeyword">
+        upper(m.code) LIKE #{keywordCode} OR m.name ILIKE #{keywordContains} OR upper(m.legacy_code) LIKE #{keywordCode}
+                   OR upper(m.supplier_item_no) LIKE #{keywordCode}
+                <if test="codes != null">OR upper(m.code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+                    OR upper(m.legacy_code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach></if>
+    </sql>
+
+    <sql id="pickFilters">
+        <if test="q.categoryId != null">AND (m.category_id = #{q.categoryId} OR c.parent_id = #{q.categoryId})</if>
+        <if test="q.materialTypes != null and !q.materialTypes.isEmpty()">
+            AND m.material_type IN <foreach collection="q.materialTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
+        </if>
+        <if test="q.excludeMaterialTypes != null and !q.excludeMaterialTypes.isEmpty()">
+            AND m.material_type NOT IN <foreach collection="q.excludeMaterialTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
+        </if>
+    </sql>
+
+    <sql id="pickFrom">
         FROM <choose>
             <when test="q.keyword != null and q.keyword.trim() != ''">
             <bind name="keywordCode" value="@com.lingmao.scm.common.page.Keywords@codeContains(q.keyword)"/>
@@ -120,11 +133,8 @@
                 <if test="codes != null">OR upper(kk.code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
                     OR upper(kk.legacy_code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach></if>
                 UNION
-                SELECT kk.* FROM bas_material mm JOIN bas_material_sku kk ON kk.material_id=mm.id
-                WHERE upper(mm.code) LIKE #{keywordCode} OR mm.name ILIKE #{keywordContains} OR upper(mm.legacy_code) LIKE #{keywordCode}
-                   OR upper(mm.supplier_item_no) LIKE #{keywordCode}
-                <if test="codes != null">OR upper(mm.code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
-                    OR upper(mm.legacy_code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach></if>
+                SELECT kk.* FROM bas_material m JOIN bas_material_sku kk ON kk.material_id=m.id
+                WHERE <include refid="materialPickKeyword"/>
                 UNION
                 SELECT kk.* FROM bas_color kc JOIN bas_material_sku kk ON kk.color_id=kc.id WHERE kk.color_id IS NOT NULL AND kc.name ILIKE #{keywordContains}
             )
@@ -135,14 +145,43 @@
         JOIN bas_material_category c ON c.id = m.category_id
         LEFT JOIN bas_color cl ON cl.id = k.color_id
         WHERE k.status = 1 AND m.status = 1
-        <if test="q.categoryId != null">AND (m.category_id = #{q.categoryId} OR c.parent_id = #{q.categoryId})</if>
-        <if test="q.materialTypes != null and !q.materialTypes.isEmpty()">
-            AND m.material_type IN <foreach collection="q.materialTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
-        </if>
-        <if test="q.excludeMaterialTypes != null and !q.excludeMaterialTypes.isEmpty()">
-            AND m.material_type NOT IN <foreach collection="q.excludeMaterialTypes" item="t" open="(" separator="," close=")">#{t}</foreach>
-        </if>
+        <include refid="pickFilters"/>
+    </sql>
+
+    <select id="selectPickPage" resultType="com.lingmao.scm.module.basic.dto.MaterialPickVO">
+        SELECT k.id AS sku_id, k.code AS sku_code, m.id AS material_id, m.code AS material_code, m.name AS material_name,
+               m.material_type, m.category_id, c.name AS category_name,
+               k.color_id, cl.code AS color_code, cl.name AS color_name, cl.hex AS color_hex, k.spec,
+               m.stock_unit, m.purchase_unit, m.conversion_factor, COALESCE(k.price, m.ref_price) AS price
+        <include refid="pickFrom"/>
         ORDER BY m.code, k.code
+    </select>
+
+    <select id="pickGroups" resultType="com.lingmao.scm.module.basic.dto.MaterialGroupPickRow">
+        SELECT m.id AS material_id, m.code, m.name, c.name AS category_name, m.material_type, m.stock_unit AS unit,
+               m.default_supplier_id, coalesce(s.short_name, s.name) AS default_supplier_name, m.ref_price
+        FROM bas_material m JOIN bas_material_category c ON c.id = m.category_id
+        LEFT JOIN sup_supplier s ON s.id = m.default_supplier_id
+        WHERE m.status = 1
+        <include refid="pickFilters"/>
+        <if test="q.keyword != null and q.keyword.trim() != ''">
+            <bind name="keywordCode" value="@com.lingmao.scm.common.page.Keywords@codeContains(q.keyword)"/>
+            <bind name="keywordContains" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword, 255)"/>
+            AND (<include refid="materialPickKeyword"/> OR m.id IN (
+                SELECT k.material_id FROM bas_material_sku k LEFT JOIN bas_color cl ON cl.id = k.color_id
+                WHERE k.status = 1 AND (upper(k.code) LIKE #{keywordCode} OR upper(k.legacy_code) LIKE #{keywordCode} OR cl.name ILIKE #{keywordContains}
+                <if test="codes != null">OR upper(k.code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach>
+                    OR upper(k.legacy_code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach></if>)))
+        </if>
+        ORDER BY m.code
+    </select>
+
+    <select id="pickGroupSkus" resultType="com.lingmao.scm.module.basic.dto.MaterialGroupPickRow$Sku">
+        SELECT k.material_id, k.id, k.code, k.color_id, c.code AS color_code, c.name AS color_name,
+               c.hex AS color_hex, k.spec, k.status
+        FROM bas_material_sku k LEFT JOIN bas_color c ON c.id = k.color_id
+        WHERE k.status = 1 AND k.material_id IN <foreach collection="ids" item="id" open="(" separator="," close=")">#{id}</foreach>
+        ORDER BY k.code
     </select>
 
     <select id="selectSuppliersByCodes" resultType="com.lingmao.scm.module.basic.dto.SupplierBrief">

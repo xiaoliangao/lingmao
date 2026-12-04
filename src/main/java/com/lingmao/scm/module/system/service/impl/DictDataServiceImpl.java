@@ -111,6 +111,30 @@ public class DictDataServiceImpl implements DictDataService {
 
     @Override
     @Transactional
+    public DictOption findOrCreateOption(String typeCode, String name) {
+        String label = name.strip();
+        DictType type = dictTypeMapper.selectOne(new LambdaQueryWrapper<DictType>()
+                .eq(DictType::getCode, typeCode).last("FOR UPDATE"));
+        if (type == null || type.getStatus() != 1) throw new BizException(400, "字典类型不存在或已停用");
+        List<DictData> options = listWithText(typeCode);
+        DictData inactive = null;
+        for (DictData data : options) {
+            if (!label.equals(data.getLabel().strip())) continue;
+            if (data.getStatus() == 1) return new DictOption(data.getLabel(), data.getValue(), data.getStatus());
+            if (inactive == null) inactive = data;
+        }
+        if (inactive != null) return new DictOption(inactive.getLabel(), inactive.getValue(), inactive.getStatus());
+        DictDataSaveReq item = new DictDataSaveReq();
+        item.setTypeCode(typeCode);
+        item.setLabel(label);
+        item.setValue("CUSTOM_" + java.util.UUID.randomUUID().toString().replace("-", ""));
+        item.setSort(options.stream().mapToInt(DictData::getSort).max().orElse(0) + 1);
+        create(item);
+        return new DictOption(label, item.getValue(), 1);
+    }
+
+    @Override
+    @Transactional
     public Long create(DictDataSaveReq req) {
         DictType type = typeOf(req.getTypeCode());
         ensureValueUnique(req.getTypeCode(), req.getValue(), null);

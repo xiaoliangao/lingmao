@@ -1,4 +1,4 @@
-package com.lingmao.scm.module.settle.dto;
+package com.lingmao.scm.common.llm;
 
 import java.util.List;
 

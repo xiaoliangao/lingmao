@@ -4,9 +4,9 @@ import com.baomidou.mybatisplus.annotation.IdType;
 import com.baomidou.mybatisplus.annotation.TableField;
 import com.baomidou.mybatisplus.annotation.TableId;
 import com.baomidou.mybatisplus.annotation.TableName;
+import com.lingmao.scm.common.llm.OcrFile;
+import com.lingmao.scm.common.llm.OcrTable;
 import com.lingmao.scm.common.mybatis.JsonbTypeHandler;
-import com.lingmao.scm.module.settle.dto.OcrFile;
-import com.lingmao.scm.module.settle.dto.OcrTable;
 import lombok.Data;
 
 import java.time.OffsetDateTime;

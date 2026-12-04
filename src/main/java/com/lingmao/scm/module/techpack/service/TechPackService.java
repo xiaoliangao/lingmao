@@ -1,6 +1,7 @@
 package com.lingmao.scm.module.techpack.service;
 
 import com.lingmao.scm.common.excel.ExcelPreview;
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
@@ -8,7 +9,9 @@ import com.lingmao.scm.module.style.dto.StyleCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.techpack.dto.BomDefaultReq;
 import com.lingmao.scm.module.techpack.dto.BomDefaultVO;
+import com.lingmao.scm.module.techpack.dto.BomImportTableReq;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
+import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.PackBrief;
 import com.lingmao.scm.module.techpack.dto.PackDraftVO;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
@@ -70,6 +73,10 @@ public interface TechPackService {
      * sheet 指定用第几张（从 0 起），null = 按款号、款名自动对；picks：Excel 行号 → 人工挑的物料 id。
      * 文件打不开、认不出表头 → 1000
      */
+    OcrTaskVO recognizeBom(long id, BomRecognizeReq req);
+
+    BomImportVO importTable(long id, BomImportTableReq req);
+
     BomImportVO bomImport(long id, InputStream file, Integer sheet, Map<Integer, Long> picks);
 
     /** 工艺单页签上一个 Excel 文件的表格数据（RFC 011 §2.3）。不是这一版的文件 404；不是 xls、xlsx、打不开 → 1000 */

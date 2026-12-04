@@ -10,6 +10,9 @@ import com.lingmao.scm.common.excel.ExcelSchema;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.file.FileUrlSigner;
+import com.lingmao.scm.common.llm.OcrFile;
+import com.lingmao.scm.common.llm.OcrTable;
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.llm.VisionClient;
 import com.lingmao.scm.common.llm.VisionSettings;
 import com.lingmao.scm.common.page.PageQuery;
@@ -26,10 +29,7 @@ import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.CompareTableReq;
-import com.lingmao.scm.module.settle.dto.OcrFile;
-import com.lingmao.scm.module.settle.dto.OcrTable;
 import com.lingmao.scm.module.settle.dto.OcrTaskRow;
-import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;
@@ -55,10 +55,10 @@ import com.lingmao.scm.module.settle.service.StatementService;
 import com.lingmao.scm.module.supplier.dto.SupplierRef;
 import com.lingmao.scm.module.supplier.service.SupplierService;
 import com.lingmao.scm.module.system.dto.FileVO;
-import com.lingmao.scm.module.system.service.DictDataService;
-import com.lingmao.scm.module.system.service.FileService;
 import com.lingmao.scm.module.system.service.AiModelService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
+import com.lingmao.scm.module.system.service.DictDataService;
+import com.lingmao.scm.module.system.service.FileService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.DataScope;
 import com.lingmao.scm.security.LineScope;
@@ -600,7 +600,7 @@ public class StatementServiceImpl implements StatementService {
         long size = Math.min(Math.max(query.getSize(), 1), 100);
         long page = Math.max(query.getPage(), 1);
         List<OcrTaskRow> rows = ocrTaskMapper.selectRows((int) size, (page - 1) * size);
-        return new PageResult<>(rows, ocrTaskMapper.selectCount(null));
+        return new PageResult<>(rows, ocrTaskMapper.countAllKinds());
     }
 
     @Override

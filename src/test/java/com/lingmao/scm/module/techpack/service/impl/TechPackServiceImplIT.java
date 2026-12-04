@@ -1,17 +1,27 @@
 package com.lingmao.scm.module.techpack.service.impl;
 
 import com.lingmao.scm.IntegrationTest;
+import com.lingmao.scm.TestColors;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.TestStyleColors;
-import com.lingmao.scm.TestColors;
+import com.lingmao.scm.common.excel.ExcelPreview;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
-import com.lingmao.scm.common.excel.ExcelPreview;
+import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.module.basic.entity.MaterialSource;
+import com.lingmao.scm.module.biz.dto.AttachmentReq;
+import com.lingmao.scm.module.settle.service.StatementService;
+import com.lingmao.scm.module.system.dto.AiModelReq;
+import com.lingmao.scm.module.system.service.AiModelService;
+import com.lingmao.scm.module.system.service.AiSwitchService;
+import com.lingmao.scm.module.system.service.DictDataService;
+import com.lingmao.scm.module.system.service.FileService;
 import com.lingmao.scm.module.techpack.dto.BomDefaultReq;
 import com.lingmao.scm.module.techpack.dto.BomDefaultVO;
+import com.lingmao.scm.module.techpack.dto.BomImportTableReq;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
 import com.lingmao.scm.module.techpack.dto.BomItemForm;
+import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.BomSkuForm;
 import com.lingmao.scm.module.techpack.dto.PackFileForm;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
@@ -30,8 +40,9 @@ import com.lingmao.scm.module.techpack.entity.PackStage;
 import com.lingmao.scm.module.techpack.entity.PackStatus;
 import com.lingmao.scm.module.techpack.service.TechPackCostService;
 import com.lingmao.scm.module.techpack.service.TechPackService;
-import com.lingmao.scm.security.LoginUser;
 import com.lingmao.scm.security.LineScope;
+import com.lingmao.scm.security.LoginUser;
+import com.sun.net.httpserver.HttpServer;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -45,14 +56,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import tools.jackson.databind.json.JsonMapper;
 
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.OutputStream;
 import java.math.BigDecimal;
+import java.net.InetSocketAddress;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.ThreadLocalRandom;
@@ -67,6 +81,13 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  */
 @IntegrationTest
 class TechPackServiceImplIT {
+
+    @Autowired private FileService files;
+    @Autowired private AiModelService models;
+    @Autowired private AiSwitchService switches;
+    @Autowired private StatementService statements;
+    @Autowired private JsonMapper json;
+    @Autowired private DictDataService dicts;
 
     private static final long USER = 900_201L;
 
@@ -557,6 +578,84 @@ class TechPackServiceImplIT {
     // ---------------------------------------------------------------- 数据
 
     /** 一个款式（两个颜色、S/M/L 基码 M）、一个面料（两个颜色的 SKU，SKU 价 18.5）、一家供应商 */
+    @Test
+    void recognizeBomPhotoCorrectCellAndPickMaterial() throws Exception {
+        Fixture f = fixture();
+        long id = techPackService.create(f.style);
+        String code = styleCode(f.style);
+        var header = List.of("项目", "", "物料名称", "规格", "颜色", "单价", "单位", "单件用量", "损耗", "预估价", "工厂", "备注");
+        var original = List.of(List.of(code + " BOM"), header, List.of("A料", "面料A", "手选面料", "", "", "20", "米", "1.2"));
+        String table = json.writeValueAsString(Map.of("rows", original, "unclear", List.of("单件用量")));
+        byte[] reply = json.writeValueAsBytes(Map.of("choices", List.of(Map.of("message", Map.of("content", table))),
+                "usage", Map.of("prompt_tokens", 120, "completion_tokens", 30)));
+        HttpServer model = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        model.createContext("/v1/chat/completions", exchange -> {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, reply.length);
+            exchange.getResponseBody().write(reply);
+            exchange.close();
+        });
+        model.start();
+        try {
+            var png = new ByteArrayOutputStream();
+            javax.imageio.ImageIO.write(new java.awt.image.BufferedImage(40, 30, java.awt.image.BufferedImage.TYPE_INT_RGB), "png", png);
+            var photo = files.save("导入的物料清单.png", png.toByteArray());
+            AttachmentReq file = new AttachmentReq();
+            file.setUrl(photo.url());
+            file.setName(photo.name());
+            file.setSize(photo.size());
+            var request = new BomRecognizeReq(List.of(file));
+            assertThat(techPackService.detail(id).isBomRecognizable()).isFalse();
+            assertThatThrownBy(() -> techPackService.recognizeBom(id, request)).hasMessageContaining("AI 功能关着");
+            switches.set(true, USER);
+            models.save(new AiModelReq("http://127.0.0.1:" + model.getAddress().getPort() + "/v1", "it-fake", "model", "vision"), USER);
+            assertThat(techPackService.detail(id).isBomRecognizable()).isTrue();
+            var task = techPackService.recognizeBom(id, request);
+            assertThat(task.unclear()).containsExactly("单件用量");
+            assertThat(task.rows()).hasSize(3);
+            var edited = new ArrayList<>(task.rows());
+            var row = new ArrayList<>(edited.get(2));
+            row.set(7, "1.5");
+            edited.set(2, row);
+            var parsed = techPackService.importTable(id, new BomImportTableReq(task.id(), edited, null));
+            assertThat(parsed.sheets()).extracting(BomImportVO.Sheet::name).containsExactly("识别的表");
+            assertThat(parsed.rows().getFirst().status()).isEqualTo("UNMATCHED");
+            var picked = techPackService.importTable(id, new BomImportTableReq(task.id(), edited, Map.of(3, f.material)));
+            assertThat(picked.rows().getFirst().item().getMaterialId()).isEqualTo(f.material);
+            assertThat(picked.rows().getFirst().item().getUsageQty()).isEqualByComparingTo("1.5");
+            assertThat(statements.ocrTasks(new PageQuery()).getList()).filteredOn(r -> r.kind().equals("BOM") && r.id() == task.id())
+                    .singleElement().satisfies(r -> {
+                        assertThat(r.techPackId()).isEqualTo(id);
+                        assertThat(r.styleId()).isEqualTo(f.style);
+                        assertThat(r.styleCode()).isEqualTo(code);
+                        assertThat(r.statementId()).isNull();
+                        assertThat(r.statementNo()).isNull();
+                        assertThat(r.partnerName()).isNull();
+                        assertThat(r.status()).isEqualTo("CONFIRMED");
+                        assertThat(r.editedCells()).isOne();
+                        assertThat(r.inputTokens()).isEqualTo(120);
+                    });
+            TechPackSaveReq save = saveReq(0, f, null);
+            save.setFiles(List.of(file("BOM_SOURCE", photo.url(), photo.name())));
+            techPackService.save(id, save);
+            assertThat(techPackService.detail(id).getFiles()).extracting(PackFileVO::name).contains(photo.name());
+        } finally {
+            models.clear();
+            switches.set(false, USER);
+            model.stop(0);
+        }
+    }
+
+    @Test
+    void newBomPartReusesLabelAndSortsLast() {
+        String label = "测试部位" + suffix();
+        var custom = dicts.findOrCreateOption("bom_part", label);
+        assertThat(custom.value()).isNotBlank();
+        assertThat(dicts.findOrCreateOption("bom_part", " " + label + " ")).isEqualTo(custom);
+        assertThat(jdbcTemplate.queryForObject("SELECT value FROM sys_dict_data WHERE type_code = 'bom_part' AND NOT deleted ORDER BY sort DESC LIMIT 1", String.class))
+                .isEqualTo(custom.value());
+    }
+
     private record Fixture(long style, long colorA, long colorB, long material, long skuA, long skuB, long supplier) {
     }
 

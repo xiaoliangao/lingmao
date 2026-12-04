@@ -1,18 +1,21 @@
 package com.lingmao.scm.module.techpack.controller;
 
-import com.lingmao.scm.security.NoAssistant;
-import com.lingmao.scm.common.idempotency.IdempotentCreate;
-import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
-import tools.jackson.databind.JsonNode;
-
-import com.lingmao.scm.common.exception.BizException;
+import jakarta.validation.constraints.Size;
+import jakarta.validation.constraints.NotBlank;
 import com.lingmao.scm.common.excel.ExcelPreview;
+import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
+import com.lingmao.scm.common.idempotency.IdempotentCreate;
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
+import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.techpack.dto.BomDefaultVO;
 import com.lingmao.scm.module.techpack.dto.BomDefaultsReq;
+import com.lingmao.scm.module.techpack.dto.BomImportTableReq;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
+import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
 import com.lingmao.scm.module.techpack.dto.TechPackCostVO;
 import com.lingmao.scm.module.techpack.dto.TechPackCreateReq;
@@ -22,6 +25,7 @@ import com.lingmao.scm.module.techpack.dto.TechPackSaveReq;
 import com.lingmao.scm.module.techpack.dto.VersionLockReq;
 import com.lingmao.scm.module.techpack.service.TechPackCostService;
 import com.lingmao.scm.module.techpack.service.TechPackService;
+import com.lingmao.scm.security.NoAssistant;
 import io.swagger.v3.oas.annotations.Operation;
 import io.swagger.v3.oas.annotations.Parameter;
 import io.swagger.v3.oas.annotations.tags.Tag;
@@ -39,6 +43,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -55,7 +60,21 @@ import java.util.Map;
 public class TechPackController extends IdempotencyReplayGuard {
 
     private final TechPackService techPackService;
+    private final DictDataService dictDataService;
     private final TechPackCostService costService;
+
+    /** 新部位的显示名称。 */
+    public record PartReq(@NotBlank(message = "请填部位名称")
+                          @Size(max = 64, message = "部位名称最多 64 个字") String label) {}
+    public record PartOption(String value, String label) {}
+
+    @Operation(summary = "添加 BOM 部位，同名部位返回已有选项")
+    @PostMapping("/bom-parts")
+    @PreAuthorize("hasAnyAuthority('techpack:bom:dev','techpack:bom:prod')")
+    public R<PartOption> addPart(@Valid @RequestBody PartReq req) {
+        var option = dictDataService.findOrCreateOption("bom_part", req.label());
+        return R.ok(new PartOption(option.value(), option.label()));
+    }
 
     @Operation(summary = "一个款的版本列表和概况（默认选哪一版、能建哪个阶段、单件成本）")
     @GetMapping
@@ -128,6 +147,20 @@ public class TechPackController extends IdempotencyReplayGuard {
     public R<TechPackCostVO> cost(@PathVariable("id") long id,
                                   @Parameter(description = "按哪个颜色算，不给 = 款式第一个颜色") @RequestParam(value = "colorId", required = false) Long colorId) {
         return R.ok(costService.cost(id, colorId));
+    }
+
+    @Operation(summary = "识别草稿资料包的 BOM 照片或 PDF")
+    @PostMapping("/{id}/bom-recognize")
+    @PreAuthorize("hasAuthority('techpack:pack:edit')")
+    public R<OcrTaskVO> recognize(@PathVariable long id, @Valid @RequestBody BomRecognizeReq req) {
+        return R.ok(techPackService.recognizeBom(id, req));
+    }
+
+    @Operation(summary = "用核对后的识别表导入 BOM")
+    @PostMapping("/{id}/bom-import-table")
+    @PreAuthorize("hasAuthority('techpack:pack:edit')")
+    public R<BomImportVO> importTable(@PathVariable long id, @Valid @RequestBody BomImportTableReq req) {
+        return R.ok(techPackService.importTable(id, req));
     }
 
     @Operation(summary = "从甲方的 BOM 表认出物料清单（只解析、不写库；只有草稿能调）")

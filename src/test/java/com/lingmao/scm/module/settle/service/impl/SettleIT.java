@@ -5,6 +5,7 @@ import com.lingmao.scm.TestColors;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
@@ -18,7 +19,6 @@ import com.lingmao.scm.module.settle.dto.CompareTableReq;
 import com.lingmao.scm.module.settle.dto.DeductionQuery;
 import com.lingmao.scm.module.settle.dto.DeductionReq;
 import com.lingmao.scm.module.settle.dto.DeductionRowVO;
-import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;
@@ -33,11 +33,11 @@ import com.lingmao.scm.module.settle.entity.StatementSourceType;
 import com.lingmao.scm.module.settle.entity.StatementStatus;
 import com.lingmao.scm.module.settle.service.DeductionService;
 import com.lingmao.scm.module.settle.service.StatementService;
-import com.lingmao.scm.module.system.dto.FileVO;
 import com.lingmao.scm.module.system.dto.AiModelReq;
-import com.lingmao.scm.module.system.service.FileService;
+import com.lingmao.scm.module.system.dto.FileVO;
 import com.lingmao.scm.module.system.service.AiModelService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
+import com.lingmao.scm.module.system.service.FileService;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -289,8 +289,12 @@ class SettleIT {
                     + "result -> 'rows' -> 2 ->> 5 AS raw FROM stl_ocr_task WHERE id = ?", task.id());
             assertThat(saved).containsEntry("status", "COMPARED").containsEntry("edited_cells", 1)
                     .containsEntry("fixed", "150").containsEntry("raw", "105");
-            assertThat(statementService.ocrTasks(new PageQuery()).getList()).filteredOn(r -> r.id() == task.id()).singleElement()
+            assertThat(statementService.ocrTasks(new PageQuery()).getList()).filteredOn(r -> r.kind().equals("STATEMENT") && r.id() == task.id()).singleElement()
                     .satisfies(r -> {
+                        assertThat(r.kind()).isEqualTo("STATEMENT");
+                        assertThat(r.styleId()).isNull();
+                        assertThat(r.styleCode()).isNull();
+                        assertThat(r.techPackId()).isNull();
                         assertThat(r.statementNo()).isEqualTo(sup.no());
                         assertThat(r.partnerName()).isNotBlank();
                         assertThat(r.inputTokens()).isEqualTo(900);

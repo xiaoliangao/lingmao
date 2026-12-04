@@ -1,6 +1,7 @@
 package com.lingmao.scm.module.settle.controller;
 
 import com.lingmao.scm.common.excel.Excel;
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.result.R;
@@ -12,7 +13,6 @@ import com.lingmao.scm.module.biz.service.DocCommonService;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.CompareTableReq;
-import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;

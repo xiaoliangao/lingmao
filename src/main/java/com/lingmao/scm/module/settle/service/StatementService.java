@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.settle.service;
 
+import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
@@ -8,7 +9,6 @@ import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.CompareTableReq;
 import com.lingmao.scm.module.settle.dto.OcrTaskRow;
-import com.lingmao.scm.module.settle.dto.OcrTaskVO;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;

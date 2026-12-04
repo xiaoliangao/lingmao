@@ -43,8 +43,8 @@ class TechPackFilesTest {
 
         assertThatThrownBy(() -> files.replace(9L, List.of(form("PATTERN", "/files/a/p.prj"), form("CRAFT_SHEET", "/files/a/p.prj"))))
                 .isInstanceOf(BizException.class).hasMessageContaining("工艺单不收 .prj");
-        assertThatThrownBy(() -> files.replace(9L, List.of(form("BOM_SOURCE", "/files/a/b.pdf"))))
-                .isInstanceOf(BizException.class).hasMessageContaining("不收 .pdf");
+        assertThatThrownBy(() -> files.replace(9L, List.of(form("BOM_SOURCE", "/files/a/b.txt"))))
+                .isInstanceOf(BizException.class).hasMessageContaining("不收 .txt");
         assertThatThrownBy(() -> files.replace(9L, List.of(form("SIZE", "/files/a/b.xlsx"))))
                 .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(400));
         assertThatThrownBy(() -> files.replace(9L, Collections.nCopies(21, form("CRAFT_SHEET", "/files/a/c.pdf"))))

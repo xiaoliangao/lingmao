@@ -3,6 +3,7 @@ package com.lingmao.scm.module.basic.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lingmao.scm.module.basic.dto.MaterialDupVO;
+import com.lingmao.scm.module.basic.dto.MaterialGroupPickRow;
 import com.lingmao.scm.module.basic.dto.MaterialListVO;
 import com.lingmao.scm.module.basic.dto.MaterialPickQuery;
 import com.lingmao.scm.module.basic.dto.MaterialPickVO;
@@ -41,6 +42,10 @@ public interface MaterialMapper extends BaseMapper<Material> {
     /** 选物料 SKU：启用物料的启用 SKU；codes 是关键字里的几个 SKU 码 / 物料编码（Keywords） */
     IPage<MaterialPickVO> selectPickPage(IPage<MaterialPickVO> page, @Param("q") MaterialPickQuery query,
                                          @Param("codes") List<String> codes);
+
+    IPage<MaterialGroupPickRow> pickGroups(IPage<MaterialGroupPickRow> page, @Param("q") MaterialPickQuery query,
+                                           @Param("codes") List<String> codes);
+    List<MaterialGroupPickRow.Sku> pickGroupSkus(@Param("ids") Collection<Long> ids);
 
     /** 按编码找供应商（导入），不看状态 */
     List<SupplierBrief> selectSuppliersByCodes(@Param("codes") Collection<String> codes);

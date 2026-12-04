@@ -1,17 +1,16 @@
 package com.lingmao.scm.module.basic.controller;
 
-import com.lingmao.scm.common.idempotency.IdempotentCreate;
-import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
-import tools.jackson.databind.JsonNode;
-
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
+import com.lingmao.scm.common.idempotency.IdempotentCreate;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.basic.dto.MaterialCreateReq;
 import com.lingmao.scm.module.basic.dto.MaterialDetailVO;
 import com.lingmao.scm.module.basic.dto.MaterialDupVO;
+import com.lingmao.scm.module.basic.dto.MaterialGroupPickRow;
 import com.lingmao.scm.module.basic.dto.MaterialListVO;
 import com.lingmao.scm.module.basic.dto.MaterialPickQuery;
 import com.lingmao.scm.module.basic.dto.MaterialPickVO;
@@ -44,6 +43,7 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RequestParam;
 import org.springframework.web.bind.annotation.RestController;
 import org.springframework.web.multipart.MultipartFile;
+import tools.jackson.databind.JsonNode;
 
 import java.time.Clock;
 import java.time.LocalDate;
@@ -82,6 +82,12 @@ public class MaterialController extends IdempotencyReplayGuard {
                                            @Parameter(description = "供应商货号：同默认供应商下同货号的算重复") @RequestParam(name = "supplierItemNo", required = false) String supplierItemNo,
                                            @RequestParam(name = "excludeId", required = false) Long excludeId) {
         return R.ok(materialService.duplicates(categoryId, name, defaultSupplierId, supplierItemNo, excludeId));
+    }
+
+    @Operation(summary = "按物料分页挑选，返回各物料全部启用的 SKU")
+    @GetMapping("/pick-groups")
+    public R<PageResult<MaterialGroupPickRow>> pickGroups(@Valid MaterialPickQuery query) {
+        return R.ok(materialService.pickGroups(query));
     }
 
     @Operation(summary = "选物料 SKU：启用物料的启用 SKU，分页（登录即可）")

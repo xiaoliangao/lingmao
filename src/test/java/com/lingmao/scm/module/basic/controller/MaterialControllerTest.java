@@ -111,6 +111,16 @@ class MaterialControllerTest {
                 .andExpect(jsonPath("$.code").value(401));
     }
 
+    @Test
+    void pickGroupsUsesSameTypeFilters() throws Exception {
+        when(materialService.pickGroups(any())).thenReturn(new PageResult<>(List.of(), 0));
+        mockMvc.perform(get("/api/materials/pick-groups").with(loginAs()).param("keyword", "M001")
+                        .param("materialTypes", "FABRIC").param("excludeMaterialTypes", "PACK"))
+                .andExpect(jsonPath("$.data.list").isArray());
+        verify(materialService).pickGroups(org.mockito.ArgumentMatchers.argThat(q -> q.getMaterialTypes().equals(List.of("FABRIC"))
+                && q.getExcludeMaterialTypes().equals(List.of("PACK")) && q.getKeyword().equals("M001")));
+    }
+
     private static RequestPostProcessor loginAs(String... permissions) {
         return authentication(new UsernamePasswordAuthenticationToken(new LoginUser(2L, "jti-2"), null,
                 Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList()));

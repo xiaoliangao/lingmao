@@ -1,9 +1,9 @@
 package com.lingmao.scm.module.settle.service.impl;
 
 import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.llm.OcrFile;
 import com.lingmao.scm.common.llm.VisionClient;
 import com.lingmao.scm.common.llm.VisionSettings;
-import com.lingmao.scm.module.settle.dto.OcrFile;
 import com.lingmao.scm.module.system.service.FileService;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
@@ -15,7 +15,6 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 import tools.jackson.databind.json.JsonMapper;
 
-import javax.imageio.ImageIO;
 import java.awt.image.BufferedImage;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -26,6 +25,7 @@ import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Optional;
+import javax.imageio.ImageIO;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;

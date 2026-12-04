@@ -21,7 +21,6 @@ import java.util.ArrayList;
 import java.util.EnumMap;
 import java.util.HashMap;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -296,7 +295,7 @@ final class TheirSheetReader {
 
     /** 去掉空白、全角括号里的单位，小写："金额（元）" → "金额" */
     static String normalize(String s) {
-        return s.replaceAll("[\\s:：]", "").replaceAll("[(（][^)）]*[)）]", "").toLowerCase(Locale.ROOT);
+        return com.lingmao.scm.common.llm.TableRecognizer.normalizeHeader(s);
     }
 
     static String text(Row row, int col, DataFormatter f) {

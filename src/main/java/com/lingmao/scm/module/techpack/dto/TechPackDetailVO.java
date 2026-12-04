@@ -14,6 +14,8 @@ import java.util.List;
 @Data
 public class TechPackDetailVO {
     private Long id;
+    /** 草稿可使用已配置的 AI 识别模型。 */
+    private boolean bomRecognizable;
     private Long styleId;
     private String styleCode;
     private String styleName;

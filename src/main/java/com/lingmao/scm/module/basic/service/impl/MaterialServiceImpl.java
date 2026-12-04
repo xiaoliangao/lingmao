@@ -2,6 +2,8 @@ package com.lingmao.scm.module.basic.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.lingmao.scm.common.doc.FieldChange;
+import com.lingmao.scm.common.doc.FieldDiff;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.exception.BizException;
@@ -12,6 +14,7 @@ import com.lingmao.scm.config.TradeFeature;
 import com.lingmao.scm.module.basic.dto.MaterialCreateReq;
 import com.lingmao.scm.module.basic.dto.MaterialDetailVO;
 import com.lingmao.scm.module.basic.dto.MaterialDupVO;
+import com.lingmao.scm.module.basic.dto.MaterialGroupPickRow;
 import com.lingmao.scm.module.basic.dto.MaterialListVO;
 import com.lingmao.scm.module.basic.dto.MaterialPickQuery;
 import com.lingmao.scm.module.basic.dto.MaterialPickVO;
@@ -32,10 +35,6 @@ import com.lingmao.scm.module.basic.entity.Material;
 import com.lingmao.scm.module.basic.entity.MaterialCategory;
 import com.lingmao.scm.module.basic.entity.MaterialSku;
 import com.lingmao.scm.module.basic.entity.MaterialSource;
-import com.lingmao.scm.common.doc.FieldChange;
-import com.lingmao.scm.common.doc.FieldDiff;
-import com.lingmao.scm.security.FieldPermissions;
-import org.springframework.beans.BeanUtils;
 import com.lingmao.scm.module.basic.mapper.ColorMapper;
 import com.lingmao.scm.module.basic.mapper.MaterialCategoryMapper;
 import com.lingmao.scm.module.basic.mapper.MaterialMapper;
@@ -52,10 +51,12 @@ import com.lingmao.scm.module.system.dto.DictDataSaveReq;
 import com.lingmao.scm.module.system.dto.DictOption;
 import com.lingmao.scm.module.system.entity.DictData;
 import com.lingmao.scm.module.system.service.DictDataService;
+import com.lingmao.scm.security.FieldPermissions;
 import lombok.RequiredArgsConstructor;
+import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
-import org.springframework.util.StringUtils;
 import org.springframework.transaction.annotation.Transactional;
+import org.springframework.util.StringUtils;
 import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
@@ -400,6 +401,23 @@ public class MaterialServiceImpl implements MaterialService {
         Map<Long, AttachmentVO> materialImages = attachmentService.firsts(BizType.MATERIAL,
                 rows.stream().map(MaterialPickVO::getMaterialId).distinct().toList(), Attachment.IMAGE);
         rows.forEach(r -> r.setImage(skuImages.getOrDefault(r.getSkuId(), materialImages.get(r.getMaterialId()))));
+        return PageResult.of(page);
+    }
+
+    @Override
+    public PageResult<MaterialGroupPickRow> pickGroups(MaterialPickQuery query) {
+        query.setKeyword(Texts.trim(query.getKeyword()));
+        IPage<MaterialGroupPickRow> page = materialMapper.pickGroups(query.toPage(), query, Keywords.codes(query.getKeyword()));
+        List<Long> ids = page.getRecords().stream().map(MaterialGroupPickRow::getMaterialId).toList();
+        if (!ids.isEmpty()) {
+            var skus = materialMapper.pickGroupSkus(ids).stream().collect(Collectors.groupingBy(MaterialGroupPickRow.Sku::materialId));
+            var images = attachmentService.firsts(BizType.MATERIAL, ids, Attachment.IMAGE);
+            for (MaterialGroupPickRow row : page.getRecords()) {
+                row.setSkus(skus.getOrDefault(row.getMaterialId(), List.of()));
+                row.setImage(images.get(row.getMaterialId()));
+                if (!FieldPermissions.has(FieldPermissions.COST)) row.setRefPrice(null);
+            }
+        }
         return PageResult.of(page);
     }
 

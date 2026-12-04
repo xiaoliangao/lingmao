@@ -276,6 +276,16 @@ class MaterialServiceImplIT {
                 String.class, id, colorA);
         pick.setKeyword(skuA.toLowerCase() + "\r\nNO-SUCH-SKU");
         assertThat(materialService.pick(pick).getList()).extracting(MaterialPickVO::getSkuCode).containsExactly(skuA);
+        pick.setMaterialTypes(List.of(req.getMaterialType()));
+        assertThat(materialService.pickGroups(pick).getList()).singleElement().satisfies(group -> {
+            assertThat(group.getMaterialId()).isEqualTo(id);
+            assertThat(group.getSkus()).singleElement().satisfies(sku -> {
+                assertThat(sku.code()).isEqualTo(skuA);
+                assertThat(sku.colorId()).isEqualTo(colorA);
+            });
+        });
+        pick.setExcludeMaterialTypes(pick.getMaterialTypes());
+        assertThat(materialService.pickGroups(pick).getTotal()).isZero();
     }
 
     // ---------- 造数据 ----------
