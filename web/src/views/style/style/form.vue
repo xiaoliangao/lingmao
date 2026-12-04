@@ -7,31 +7,29 @@ import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { categoryApi, sizeGroupApi } from '@/api/basic'
 import { styleApi, type StyleCreateForm } from '@/api/style'
 import { sampleApi } from '@/api/sample'
-import type { MaterialPickRow, SizeGroup, TreeNode } from '@/types/basic'
-import type { StyleDetail, StylePickRow } from '@/types/style'
+import type { SizeGroup, TreeNode } from '@/types/basic'
+import type { SkuPrices, StyleDetail } from '@/types/style'
 import PageHeader from '@/components/PageHeader.vue'
 import BlankState from '@/components/BlankState.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
-import ColorSelect from '@/components/ColorSelect.vue'
-import ImageUpload from '@/components/ImageUpload.vue'
-import DataPick from '@/components/DataPick.vue'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
 import { ApiError } from '@/utils/request'
 import { orNull } from '@/views/basic/common'
-import DesignFiles from './DesignFiles.vue'
-import { useFieldAccess } from '@/composables/useFieldAccess'
-const { canSeeCost } = useFieldAccess()
+import ColorImages, { type ColorDraft } from './ColorImages.vue'
+import SkuPriceFields from './SkuPriceFields.vue'
+import { sizeGroupLabel } from './sizeGroupLabel'
 
 /**
  * 新建、编辑款式（/styles/new、/styles/:id/edit，RFC 005 §9）：字段多，整页表单，照原型 StyleForm 的分组。
  * - 款号：新建时选"自动编号"（大类 + 今天 + 设计师编号 + 2 位流水，保存时才取号，这里只是预览）或"手填"；建好不改
  * - 大类进了款号，建好不改；已经生成 SKU 的不能换尺码组（后端也拦）
- * - 新建时能带颜色、图片、设计附件：按 颜色 × 尺码组 当场生成 SKU。编辑时颜色、图片、附件在详情页改
+ * - 新建时带颜色（每个颜色一张图，RFC 023 §12）和一组价格（RFC 023 §14）：按 颜色 × 尺码组 当场生成 SKU，都带上这组价格。
+ *   编辑时颜色、图片、价格在详情页改。主力面料、吊牌品名、设计附件、款式上的价格去掉了（RFC 023 §8–10、§14）
  * 一个地址一个页签（router/index.ts 的 DETAIL_ROUTES）：id 在这里取一次
  */
 const route = useRoute()
@@ -51,7 +49,10 @@ const classes = useDict('style_class')
 const sources = useDict('style_source')
 
 const thisYear = Number(businessToday().slice(0, 4))
-const form = reactive<StyleCreateForm>({
+const emptyPrices = (): SkuPrices => ({ tagPrice: null, listPrice: null, costPrice: null, agentPrice: null, barePrice: null, baseSalePrice: null, guidePrice: null })
+/** 表单上颜色先是草稿（图可能还没传），保存时才变成 StyleCreateForm.colors */
+type FormState = Omit<StyleCreateForm, 'colors'> & { colors: ColorDraft[] }
+const form = reactive<FormState>({
   codeMode: 'AUTO',
   code: '',
   name: '',
@@ -69,20 +70,19 @@ const form = reactive<StyleCreateForm>({
   patternMakerId: null,
   source: 'OWN',
   sizeGroupId: null,
-  mainMaterialId: null,
-  productName: '',
   composition: '',
   execStandard: null,
   safetyCategory: null,
-  tagPrice: null,
-  refCost: null,
   defaultFactoryId: null,
   launchDate: null,
   remark: '',
-  colorIds: [],
+  colors: [],
+  prices: emptyPrices(),
   images: [],
-  files: [],
 })
+/** 样衣转款：颜色在样衣上改过名的，卡片上提示"样衣上叫 xx"（RFC 023 §11） */
+const colorHints = ref<Record<string, string>>({})
+const colorsRef = ref<InstanceType<typeof ColorImages>>()
 const guard = useUnsavedChanges(form)
 /** 默认加工厂只列成衣厂、加工厂（RFC 005 §9）；只是默认值，存的时候不查（架构 A23） */
 const FACTORY_CATEGORIES = ['GARMENT', 'PROCESSOR']
@@ -93,7 +93,6 @@ const names = reactive({
   designer: (user.info?.nickname ?? null) as string | null,
   patternMaker: null as string | null,
   factory: null as string | null,
-  material: null as string | null,
   categoryName: null as string | null,
   /** 复制成新款时老款的款号 */
   copyCode: null as string | null,
@@ -142,9 +141,12 @@ async function load() {
     }
     if (!sizeGroups.value.some((g) => g.id === d.sizeGroupId)) form.sizeGroupId = sizeGroups.value[0]?.id ?? null
     Object.assign(form, {
-      colorIds: d.colors.filter((c) => c.status === 1 && c.colorStatus === 1).map((c) => c.colorId),
+      colors: d.colors.filter((c) => c.status === 1 && c.colorStatus === 1).map((c) => ({
+        colorId: c.colorId, code: c.code, name: c.name, hex: c.hex,
+        image: c.image ? { url: c.image.url, thumbUrl: c.image.thumbUrl, name: c.image.name, size: c.image.size } : null,
+      })),
+      prices: { ...emptyPrices(), tagPrice: d.tagPrice },
       images: d.images.map(({ url, thumbUrl, name, size }) => ({ url, thumbUrl, name, size })),
-      files: d.files.map(({ url, thumbUrl, name, size }) => ({ url, thumbUrl, name, size })),
     })
     names.copyCode = d.code
     tabs.rename(path, `复制 ${d.code}`)
@@ -156,9 +158,11 @@ async function load() {
     Object.assign(form, {
       name: d.name, brand: d.brand, categoryId: d.categoryId, year: d.year, season: d.season, wave: d.wave, designerId: d.designerId,
       patternMakerId: d.patternMakerId, source: d.source, sizeGroupId: d.sizeGroupId ?? sizeGroups.value[0]?.id ?? null,
-      defaultFactoryId: d.defaultFactoryId, remark: d.remark, colorIds: d.colorIds,
+      defaultFactoryId: d.defaultFactoryId, remark: d.remark,
+      colors: d.colors.map((c) => ({ colorId: c.colorId, code: c.code, name: c.name, hex: c.hex, image: null })),
       images: d.images.map(({ url, thumbUrl, name, size }) => ({ url, thumbUrl, name, size })),
     })
+    colorHints.value = Object.fromEntries(d.colors.filter((c) => c.sampleName).map((c) => [c.colorId, `样衣上叫 ${c.sampleName}`]))
     Object.assign(names, { designer: d.designerName, patternMaker: d.patternMakerName, factory: d.defaultFactoryName,
       categoryName: d.categoryName, sampleCode: d.sampleCode })
     const firstClass = classes.enabled.value[0]?.value
@@ -198,13 +202,12 @@ function fill(d: StyleDetail) {
   Object.assign(form, {
     name: d.name, aliasName: d.aliasName ?? '', styleClass: d.styleClass, brand: d.brand, categoryId: d.categoryId, year: d.year,
     season: d.season, wave: d.wave, styleTag: d.styleTag, series: d.series, gender: d.gender, designerId: d.designerId,
-    patternMakerId: d.patternMakerId, source: d.source, sizeGroupId: d.sizeGroupId, mainMaterialId: d.mainMaterialId,
-    productName: d.productName ?? '', composition: d.composition ?? '', execStandard: d.execStandard, safetyCategory: d.safetyCategory,
-    tagPrice: d.tagPrice, refCost: d.refCost, defaultFactoryId: d.defaultFactoryId, launchDate: d.launchDate, remark: d.remark ?? '',
+    patternMakerId: d.patternMakerId, source: d.source, sizeGroupId: d.sizeGroupId,
+    composition: d.composition ?? '', execStandard: d.execStandard, safetyCategory: d.safetyCategory,
+    defaultFactoryId: d.defaultFactoryId, launchDate: d.launchDate, remark: d.remark ?? '',
   })
   Object.assign(names, {
-    designer: d.designerName, patternMaker: d.patternMakerName, factory: d.defaultFactoryName,
-    material: d.mainMaterialCode ? `${d.mainMaterialCode} ${d.mainMaterialName}` : null, categoryName: d.categoryName,
+    designer: d.designerName, patternMaker: d.patternMakerName, factory: d.defaultFactoryName, categoryName: d.categoryName,
   })
 }
 
@@ -254,26 +257,10 @@ watch(
   { immediate: true },
 )
 
-// ---------- 主力面料：从物料库挑一个 SKU，记它的物料 ----------
-const materialPicking = ref(false)
-
-function pickMaterial(rows: MaterialPickRow[] | StylePickRow[]) {
-  const row = (rows as MaterialPickRow[])[0]
-  if (!row) return
-  form.mainMaterialId = row.materialId
-  names.material = `${row.materialCode} ${row.materialName}`
-  if ((rows as MaterialPickRow[]).length > 1) ElMessage.info(`主力面料只要一个，用了第一个：${row.materialCode}`)
-}
-
-function clearMaterial() {
-  form.mainMaterialId = null
-  names.material = null
-}
-
 // ---------- 颜色 → SKU 预览 ----------
 const skuPreview = computed(() => {
   const sizes = sizeGroup.value?.sizes.length ?? 0
-  return { colors: form.colorIds.length, sizes, total: form.colorIds.length * sizes }
+  return { colors: form.colors.length, sizes, total: form.colors.length * sizes }
 })
 
 // ---------- 校验、保存 ----------
@@ -301,15 +288,15 @@ const rules: FormRules = {
 
 const saving = ref(false)
 
-function body() {
+function body(): StyleCreateForm {
   return {
     ...form,
     code: form.codeMode === 'MANUAL' ? (form.code ?? '').trim().toUpperCase() : null,
     name: form.name.trim(),
     aliasName: orNull(form.aliasName),
-    productName: orNull(form.productName),
     composition: orNull(form.composition),
     remark: orNull(form.remark),
+    colors: form.colors.map((c) => ({ colorId: c.colorId, image: c.image! })),
   }
 }
 
@@ -321,10 +308,15 @@ async function save() {
     ElMessage.warning('有几项没填对，看标红的地方')
     return
   }
+  const noImage = editing ? 0 : (colorsRef.value?.missing ?? form.colors.filter((c) => !c.image).length)
+  if (noImage) {
+    ElMessage.warning(`还有 ${noImage} 个颜色没传图：每个颜色要一张图，同一颜色的 SKU 都用它`)
+    return
+  }
   saving.value = true
   try {
     if (editing) {
-      const { codeMode: _m, code: _c, colorIds: _ids, images: _i, files: _f, ...data } = body()
+      const { codeMode: _m, code: _c, colors: _cs, prices: _p, images: _i, ...data } = body()
       await styleApi.update(id!, data)
       guard.markSaved()
       ElMessage.success(`${names.code} 已保存`)
@@ -401,8 +393,8 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
           <el-form-item label="款式名称" prop="name">
             <el-input v-model="form.name" maxlength="100" placeholder="如：双排扣短风衣" />
           </el-form-item>
-          <el-form-item label="花名">
-            <el-input v-model="form.aliasName" maxlength="50" placeholder="选填，款式的俗称" />
+          <el-form-item label="简称">
+            <el-input v-model="form.aliasName" maxlength="50" placeholder="选填，款式的简称" />
           </el-form-item>
           <el-form-item label="大类" prop="styleClass">
             <DictSelect v-model="form.styleClass" type="style_class" :disabled="editing" :title="editing ? '大类进了款号，建好不改' : ''" />
@@ -446,27 +438,14 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
           </el-form-item>
         </div>
 
-        <h3 class="sec">尺码、价格、生产</h3>
+        <h3 class="sec">尺码、生产</h3>
         <div class="grid">
           <el-form-item label="尺码组" prop="sizeGroupId">
             <el-select v-model="form.sizeGroupId" filterable :disabled="editing && skuCount > 0">
-              <el-option v-for="g in sizeGroupOptions" :key="g.id" :label="`${g.name}\u3000${g.sizes.join(' ')}`" :value="g.id" />
+              <el-option v-for="g in sizeGroupOptions" :key="g.id" :label="sizeGroupLabel(g)" :value="g.id" />
             </el-select>
             <p v-if="editing && skuCount > 0" class="hint">已经生成 {{ skuCount }} 个 SKU，不能换尺码组</p>
             <p v-else-if="copyFrom" class="hint">可以换。资料包草稿里新尺码的用量要补，老款有、新款没有的尺码不带</p>
-          </el-form-item>
-          <el-form-item label="吊牌价（元）">
-            <el-input-number v-model="form.tagPrice" :min="0" :precision="2" :controls="false" :value-on-clear="null" />
-          </el-form-item>
-          <el-form-item v-if="canSeeCost" label="参考成本价（元）">
-            <el-input-number v-model="form.refCost" :min="0" :precision="4" :controls="false" :value-on-clear="null" placeholder="一期手填" />
-          </el-form-item>
-          <el-form-item label="主力面料">
-            <div class="pick-row">
-              <span v-if="names.material" class="picked">{{ names.material }}</span>
-              <el-button size="small" @click="materialPicking = true">{{ names.material ? '换一个' : '从物料库选' }}</el-button>
-              <el-button v-if="names.material" link size="small" @click="clearMaterial">不填</el-button>
-            </div>
           </el-form-item>
           <el-form-item label="默认加工厂">
             <SupplierSelect v-model="form.defaultFactoryId" :category="FACTORY_CATEGORIES" :label="names.factory" clearable />
@@ -478,9 +457,6 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
 
         <h3 class="sec">吊牌</h3>
         <div class="grid">
-          <el-form-item label="品名">
-            <el-input v-model="form.productName" maxlength="50" placeholder="吊牌上的品名，如 风衣" />
-          </el-form-item>
           <el-form-item label="执行标准">
             <DictSelect v-model="form.execStandard" type="exec_standard" clearable />
           </el-form-item>
@@ -496,25 +472,22 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
         </div>
 
         <template v-if="!editing">
-          <h3 class="sec">颜色、图片、附件</h3>
-          <el-form-item label="颜色">
-            <ColorSelect v-model="form.colorIds" />
+          <h3 class="sec">颜色和图片</h3>
+          <el-form-item label="颜色（每个颜色传一张图，第一个颜色的图是主图）">
+            <ColorImages ref="colorsRef" v-model="form.colors" :hints="colorHints" />
             <p class="hint">
               <template v-if="skuPreview.total">{{ skuPreview.colors }} 个颜色 × {{ skuPreview.sizes }} 个尺码 = 建好就生成 {{ skuPreview.total }} 个 SKU</template>
               <template v-else>不选也能建，之后在详情的「颜色尺码」里加颜色、生成 SKU</template>
             </p>
           </el-form-item>
-          <el-form-item label="款式图片（第一张是主图）">
-            <ImageUpload v-model="form.images" :max="20" />
-          </el-form-item>
-          <el-form-item label="设计附件（图稿、设计说明）">
-            <DesignFiles v-model="form.files" />
-          </el-form-item>
+
+          <h3 class="sec">价格</h3>
+          <SkuPriceFields v-model="form.prices" />
+          <p class="hint">生成的 SKU 都带上这组价格；建好以后在「颜色尺码」里按颜色、尺码筛出来分别改</p>
         </template>
       </el-form>
     </div>
 
-    <DataPick v-model="materialPicking" kind="sku" @pick="pickMaterial" />
   </div>
 </template>
 
@@ -571,18 +544,6 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
 
 .warn {
   color: var(--lm-pending-text);
-}
-
-.pick-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  min-height: 32px;
-}
-
-.picked {
-  font-size: 13px;
 }
 
 .style-form :deep(.el-select),

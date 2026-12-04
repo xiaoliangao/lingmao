@@ -1,14 +1,13 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { routeId } from '@/utils/entityId'
-import { computed, ref } from 'vue'
+import { computed, onActivated, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { supplierApi } from '@/api/supplier'
 import {
   CHANGE_STATUS, SUPPLIER_STATUS, type SupplierAction, type SupplierCert, type SupplierChange, type SupplierDetail,
-  type SupplierSaveResult,
 } from '@/types/supplier'
 import { useDict } from '@/composables/useDict'
 import { showBizError } from '@/composables/useBizError'
@@ -23,7 +22,6 @@ import BlankState from '@/components/BlankState.vue'
 import ContractList from '@/views/contract/contract/ContractList.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import PriceHistory from '@/components/price/PriceHistory.vue'
-import SupplierFormDialog from './SupplierFormDialog.vue'
 import CertDialog from './CertDialog.vue'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
@@ -231,14 +229,8 @@ function onMore(command: string) {
 }
 
 // ---------- 编辑 ----------
-const formRef = ref<InstanceType<typeof SupplierFormDialog>>()
-
 function edit() {
-  if (supplier.value) void formRef.value?.open(supplier.value)
-}
-
-function onSaved(_result: SupplierSaveResult) {
-  reloadAll()
+  void router.push(`/suppliers/${id}/edit`)
 }
 
 // ---------- 待批的改动 ----------
@@ -353,6 +345,15 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(SUPPLIER_STATUS).map(([ke
 
 // 放在最后：要用到上面的 certs、changes、logsRef
 reloadAll()
+// 从编辑页保存回来、从别的页签切回来：重新取一遍（第一次由上面取）
+let activated = false
+onActivated(() => {
+  if (!activated) {
+    activated = true
+    return
+  }
+  if (!notFound.value) reloadAll()
+})
 </script>
 
 <template>
@@ -549,7 +550,6 @@ reloadAll()
 
     <div v-else v-loading="loading" class="placeholder" />
 
-    <SupplierFormDialog ref="formRef" @saved="onSaved" />
     <CertDialog ref="certRef" @saved="onCertSaved" />
   </div>
 </template>

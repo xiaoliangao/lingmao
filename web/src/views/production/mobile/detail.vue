@@ -67,6 +67,8 @@ const reportForm = reactive({
   doneQty: null as number | null,
   remark: '',
   photos: [] as FileVO[],
+  /** "裁剪"节点（RFC 023 §21）：明细 id → 到现在为止的裁床数，空 = 没登记；和"登记实裁数"同一份 */
+  cutQtys: {} as Record<string, number | null>,
 })
 const issueForm = reactive({
   issueType: '',
@@ -136,6 +138,7 @@ function openNodeReport(node: ProductionNode) {
     doneQty: node.doneQty ?? null,
     remark: '',
     photos: [],
+    cutQtys: Object.fromEntries((detail.value?.items ?? []).map((i) => [i.id, i.cutQty ?? null])),
   })
   view.value = 'report'
 }
@@ -164,6 +167,16 @@ const lastReportText = computed(() => {
   return n?.lastReportByName && n.lastReportTime ? ` · 上次 ${n.lastReportByName} ${formatDate(n.lastReportTime).slice(5)} 报的` : ''
 })
 
+const isCutNode = computed(() => selectedNode.value?.nodeCode === 'CUT')
+const cutTotal = computed(() => Object.values(reportForm.cutQtys).reduce<number>((s, q) => s + (q && q > 0 ? q : 0), 0))
+
+/** 改了的裁床数（0 和空一样当"没登记"，和电脑上一样） */
+function changedCuts(values: Record<string, number | null>) {
+  return (detail.value?.items ?? [])
+    .filter((i) => (values[i.id] || null) !== (i.cutQty ?? null))
+    .map((i) => ({ prdOrderItemId: i.id, cutQty: values[i.id] || null }))
+}
+
 async function submitNode(action: NodeReportAction) {
   if (!(await reportGuard.waitForUploads())) return
   const node = selectedNode.value
@@ -175,8 +188,10 @@ async function submitNode(action: NodeReportAction) {
       action,
       actualStart: reportForm.actualStart || null,
       actualFinish: action === 'START' ? null : reportForm.actualFinish || null,
-      // 数量不预填整单件数：原来点"只报开始"就把整单件数记成完成数（走查 T-7d453c）。只报开始只发填了的；报完成没填按整单
-      doneQty: action === 'FINISH' ? (reportForm.doneQty ?? detail.value?.totalQty ?? null) : reportForm.doneQty,
+      // 数量不预填整单件数：原来点"只报开始"就把整单件数记成完成数（走查 T-7d453c）。只报开始只发填了的；报完成没填按整单。
+      // 裁剪节点不发件数，发裁床数（后端加起来当件数）
+      doneQty: isCutNode.value ? null : action === 'FINISH' ? (reportForm.doneQty ?? detail.value?.totalQty ?? null) : reportForm.doneQty,
+      cutItems: isCutNode.value ? changedCuts(reportForm.cutQtys) : undefined,
       remark: orNull(reportForm.remark),
       photos: reportForm.photos,
     })
@@ -223,17 +238,14 @@ function openCut() {
 }
 
 /** 超出能填的范围（件数的 105%、已回良品）：标红，不拦，后端回 400 说哪个 SKU */
-function cutOut(item: ProductionItem): boolean {
-  const v = cutForm[item.id]
+function cutOut(item: ProductionItem, values: Record<string, number | null> = cutForm): boolean {
+  const v = values[item.id]
   return v != null && (v > item.maxCutQty || v < item.minCutQty)
 }
 
 async function submitCut() {
   if (!detail.value) return
-  const changed = detail.value.items
-    .filter((i) => (cutForm[i.id] || null) !== (i.cutQty ?? null))
-    // 0 和空一样当"没登记"，和电脑上的登记裁床数一样
-    .map((i) => ({ prdOrderItemId: i.id, cutQty: cutForm[i.id] || null }))
+  const changed = changedCuts(cutForm)
   if (!changed.length) return void ElMessage.info('没有改动')
   submitting.value = true
   try {
@@ -318,9 +330,6 @@ function openDesktopPage() {
           计划 {{ formatDate(selectedNode.planStart).slice(5) }} ~ {{ formatDate(selectedNode.planFinish).slice(5) }}{{ lastReportText }}
         </p>
         <p v-if="finished" class="sub-hint warn-text">这个节点已经报过完成</p>
-        <p v-else-if="selectedNode.nodeCode === 'CUT' && can('cut')" class="sub-hint dim">
-          裁完了按颜色尺码<button type="button" class="link-btn" @click="reportGuard.beforeClose(openCut)">登记实裁数</button>，回货按实裁数算
-        </p>
 
         <label class="m-field">
           <span>实际开始</span>
@@ -332,7 +341,18 @@ function openDesktopPage() {
           <input v-model="reportForm.actualFinish" type="date" :max="today" class="native-date" />
         </label>
 
-        <label class="m-field">
+        <div v-if="isCutNode && detail" class="m-field">
+          <span>裁床数（到现在为止每个颜色尺码裁了多少，合计 <b class="num">{{ formatQty(cutTotal) }}</b> 件）</span>
+          <div v-for="item in detail.items" :key="item.id" class="cut-row" :class="{ out: cutOut(item, reportForm.cutQtys) }">
+            <div class="cut-label">
+              <strong>{{ item.colorName }} · {{ item.sizeCode }}</strong>
+              <span class="dim num">件数 {{ formatQty(item.qty) }}<template v-if="item.returnedQty - item.defectQty > 0"> · 已回良品 {{ formatQty(item.returnedQty - item.defectQty) }}</template></span>
+            </div>
+            <el-input-number v-model="reportForm.cutQtys[item.id]" :min="0" :precision="0" :controls="false" :value-on-clear="null" :placeholder="String(item.qty)" class="cut-input" />
+            <span v-if="cutOut(item, reportForm.cutQtys)" class="cut-hint">能填 {{ item.minCutQty }} ~ {{ item.maxCutQty }}</span>
+          </div>
+        </div>
+        <label v-else class="m-field">
           <span>完成数量</span>
           <el-input-number v-model="reportForm.doneQty" :min="0" :precision="0" :controls="false" :placeholder="detail ? `报完成不填按整单 ${detail.totalQty} 件` : ''" />
         </label>

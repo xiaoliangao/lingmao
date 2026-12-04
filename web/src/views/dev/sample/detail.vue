@@ -20,7 +20,6 @@ import { confirmRemove } from '@/views/basic/common'
 import { routeId } from '@/utils/entityId'
 import { formatDate, formatDateTime } from '@/utils/format'
 import { ApiError } from '@/utils/request'
-import SampleFormDialog from './SampleFormDialog.vue'
 
 /**
  * 样衣详情（/samples/:id，RFC 021）：基础信息、图片、颜色、转出的款式、操作记录。
@@ -39,7 +38,6 @@ const sources = useDict('style_source')
 const detail = ref<SampleDetail | null>(null)
 const notFound = ref(false)
 const logRef = ref<InstanceType<typeof DocLogList>>()
-const formRef = ref<InstanceType<typeof SampleFormDialog>>()
 const can = (a: SampleAction) => detail.value?.actions.includes(a) ?? false
 
 const reader = useLatestRequest()
@@ -114,7 +112,8 @@ const props = computed(() => {
     ['设计师', d.designerName ?? '—'],
     ['版师', d.patternMakerName ?? '—'],
     ['打样工厂', d.sampleFactoryName ?? '—'],
-    ['打样日期', d.sampleDate ? formatDate(d.sampleDate) : '—'],
+    // 打样日期新建时不填了（RFC 023 §5），以前填过的照样显示
+    ...(d.sampleDate ? [['打样日期', formatDate(d.sampleDate)]] : []),
     ['尺码组', d.sizeGroupName ?? '还没定'],
   ] as [string, string][]
 })
@@ -130,7 +129,7 @@ const props = computed(() => {
         <el-button v-if="can('delete')" @click="remove">删除</el-button>
         <el-button v-if="can('eliminate')" @click="eliminate">淘汰</el-button>
         <el-button v-if="can('restore')" @click="restore">恢复开发</el-button>
-        <el-button v-if="can('edit')" @click="formRef?.open(detail)">修改</el-button>
+        <el-button v-if="can('edit')" @click="router.push(`/samples/${detail!.id}/edit`)">修改</el-button>
         <el-button v-if="can('convert')" type="primary" @click="convert">{{ detail.styleCount ? '再转一个款' : '转成款式' }}</el-button>
       </template>
     </PageHeader>
@@ -160,12 +159,10 @@ const props = computed(() => {
             <dd>
               <template v-if="detail.colors.length">
                 <span v-for="c in detail.colors" :key="c.colorId" class="chip" :class="{ off: c.status !== 1 }"
-                  :title="c.status !== 1 ? '颜色已停用，转款时不带' : ''">{{ c.code }} {{ c.name }}</span>
+                  :title="c.status !== 1 ? '颜色已停用，转款时不带' : c.customName ? `基础资料叫 ${c.baseName}，转款时用基础资料的` : ''">{{ c.name }} · {{ c.code }}</span>
               </template>
               <span v-else class="dim">还没定</span>
             </dd>
-            <dt>面料说明</dt>
-            <dd>{{ detail.fabricDesc ?? '—' }}</dd>
             <dt>备注</dt>
             <dd class="pre">{{ detail.remark ?? '—' }}</dd>
           </dl>
@@ -210,7 +207,6 @@ const props = computed(() => {
       </aside>
     </div>
 
-    <SampleFormDialog ref="formRef" @saved="load" />
   </div>
 </template>
 

@@ -76,9 +76,21 @@ export interface SampleRow {
 export interface SampleColor {
   colorId: string
   code: string
+  /** 显示用：样衣上自己的叫法，没有就是基础资料的名字（RFC 023 §11） */
   name: string
+  /** 样衣上自己的叫法；null = 跟着基础资料 */
+  customName: string | null
+  /** 基础资料里的名字 */
+  baseName: string
+  hex: string | null
   /** 颜色档案：1 启用 0 停用 */
   status: number
+}
+
+/** 样衣表单上的一个颜色：name 空 = 跟着基础资料，填了 = 只在这个样衣上这么叫，不改基础资料 */
+export interface SampleColorForm {
+  colorId: string
+  name: string | null
 }
 
 export interface SampleStyle {
@@ -111,10 +123,9 @@ export interface SampleForm {
   source: string
   sizeGroupId: string | null
   sampleFactoryId: string | null
-  fabricDesc: string
   sampleDate: string | null
   remark: string
-  colorIds: string[]
+  colors: SampleColorForm[]
   /** 只在新建时用 */
   images: FileVO[]
   /** 修改时带上 */
@@ -141,5 +152,7 @@ export interface SampleStyleDraft {
   defaultFactoryName: string | null
   remark: string
   colorIds: string[]
+  /** 颜色：name 是基础资料的名字（款式用它），sampleName 是样衣上改过的叫法（RFC 023 §11，只做提示） */
+  colors: { colorId: string; code: string; name: string; hex: string | null; sampleName: string | null }[]
   images: Attachment[]
 }

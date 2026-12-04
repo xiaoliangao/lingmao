@@ -91,7 +91,7 @@ async function fetchView(): Promise<View> {
         typeLabel: '需求订单', no: d.no, status: d.status, ...tone(ORDER_STATUS[d.status]), version: d.version, actions: d.actions,
         approval: d.approval, image: d.styles[0]?.image ?? null,
         fields: [
-          ['业务员', d.salesName ?? '—'], ['跟单', d.merchName ?? '—'], ['要求交期', formatDate(d.requiredDate)],
+          ['商品专员', d.salesName ?? '—'], ['跟单', d.merchName ?? '—'], ['要求交期', formatDate(d.requiredDate)],
           ['件数', `${formatQty(d.totalQty)} 件`], ...money('金额', d.totalAmount, d.currency), ['制单', d.createByName ?? '—'],
           ...(d.remark ? [['备注', d.remark] as [string, string]] : []),
         ],

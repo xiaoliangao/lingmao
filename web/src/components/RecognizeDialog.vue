@@ -1,26 +1,33 @@
-<script setup lang="ts">
+<script setup lang="ts" generic="T">
 import { computed, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import type { OcrTask } from '@/types/ocr'
-import type { CompareResult } from '@/types/settle'
 import type { FileVO } from '@/types/system'
 
 /**
- * 识别对方的照片、PDF 对账单（RFC 022 §4）：两步。
+ * 照片、PDF 认成一张表，人核对后交给后面的步骤（RFC 022 §4 对账单比对、RFC 023 §3 BOM 导入），两步：
  * 1. 传照片、PDF（几页一起传，按页的顺序）→「开始识别」：一页十几秒，最多 20 页
- * 2. 左边原件、右边认出的表，对着改（拿不准的地方列在上面）；第一行是表头 →「用这个表比对」：和上传 Excel 一样比
- * 接口由详情页传进来（绑好了对账单的主体、版本号）：
- *   <RecognizeDialog v-model="visible" :title="no" :recognize="recognizeFiles" :compare="compareChecked" @compared="onCompared" />
- * compare 返回 undefined 是对账单被别人改了（详情页已经刷新、提示过），对话框直接关
+ * 2. 左边原件、右边认出的表，对着改（拿不准的地方列在上面）；第一行是表头 → 点 submitText 的按钮：调 submit，成功发出 done
+ * 接口由用的地方传进来（绑好了单据、版本号）：
+ *   <RecognizeDialog v-model="visible" :title="`识别对方的对账单：${no}`" submit-text="用这个表比对"
+ *                    :recognize="recognizeFiles" :submit="compareChecked" @done="onCompared" />
+ * submit 返回 undefined 是单据被别人改了（用的地方已经刷新、提示过），对话框直接关、不发 done。
+ * hint、checkHint 是两步各自的一句提示，不给用默认的
  */
-const props = defineProps<{
+const props = withDefaults(defineProps<{
   title: string
+  submitText: string
+  hint?: string
+  checkHint?: string
   recognize: (files: FileVO[]) => Promise<OcrTask>
-  compare: (taskId: string, rows: string[][]) => Promise<CompareResult | undefined>
-}>()
-const emit = defineEmits<{ compared: [result: CompareResult] }>()
+  submit: (taskId: string, rows: string[][]) => Promise<T | undefined>
+}>(), {
+  hint: '拍清楚、拍全，几页一起传（按页的顺序）。照片会发给管理员配的模型服务，一页大概十几秒',
+  checkHint: '对着原件改，第一行是表头',
+})
+const emit = defineEmits<{ done: [result: T, task: OcrTask, rows: string[][]] }>()
 const visible = defineModel<boolean>({ required: true })
 
 const files = ref<FileVO[]>([])
@@ -86,9 +93,9 @@ async function runCompare() {
   }
   comparing.value = true
   try {
-    const r = await props.compare(t.id, table)
+    const r = await props.submit(t.id, table)
     visible.value = false
-    if (r) emit('compared', r)
+    if (r !== undefined) emit('done', r, t, table)
   } finally {
     comparing.value = false
   }
@@ -102,11 +109,11 @@ const usage = computed(() => {
 </script>
 
 <template>
-  <el-dialog v-model="visible" :title="`识别对方的对账单：${title}`" :width="task ? 'min(1280px, 96vw)' : 'min(560px, 94vw)'"
+  <el-dialog v-model="visible" :title="title" :width="task ? 'min(1280px, 96vw)' : 'min(560px, 94vw)'"
     :before-close="guard.beforeClose" :close-on-click-modal="false" top="4vh">
     <template v-if="!task">
       <DocAttachments v-model="files" :max="10" accept="image/jpeg,image/png,image/webp,.pdf" />
-      <p class="dim small">拍清楚、拍全，几页一起传（按页的顺序）。照片会发给管理员配的模型服务，一页大概十几秒</p>
+      <p class="dim small">{{ hint }}</p>
     </template>
 
     <div v-else class="check">
@@ -122,7 +129,7 @@ const usage = computed(() => {
             <li v-for="(u, i) in task.unclear" :key="i">{{ u }}</li>
           </ul>
         </el-alert>
-        <p class="dim small">认出来的表（{{ usage }}）：对着原件改，第一行是表头。合计行留着也行，比的时候会跳过</p>
+        <p class="dim small">认出来的表（{{ usage }}）：{{ checkHint }}</p>
         <div class="grid-wrap">
           <table class="grid">
             <tbody>
@@ -152,7 +159,7 @@ const usage = computed(() => {
       </template>
       <template v-else>
         <el-button @click="task = null">重新传</el-button>
-        <el-button type="primary" :loading="comparing" @click="runCompare">用这个表比对</el-button>
+        <el-button type="primary" :loading="comparing" @click="runCompare">{{ submitText }}</el-button>
       </template>
     </template>
   </el-dialog>

@@ -67,7 +67,10 @@ export const useTabsStore = defineStore('tabs', () => {
   function open(route: RouteLocationNormalizedLoaded) {
     const cacheName = cacheNameOf(route)
     if (!cacheName || has(route.path)) return
-    tabs.value.push({ path: route.path, title: (route.meta.title as string | undefined) ?? '', cacheName })
+    // 新建页能并排开几个（RFC 023 §2）：/styles/new/2 这种，页签标题带上序号
+    const n = typeof route.params?.n === 'string' ? route.params.n : ''
+    const title = (route.meta.title as string | undefined) ?? ''
+    tabs.value.push({ path: route.path, title: n ? `${title} ${n}` : title, cacheName })
     if (tabs.value.length > MAX_TABS) {
       const oldest = tabs.value.findIndex((tab, i) => i > 0 && tab.path !== route.path && !isDirty(tab.path))
       if (oldest > 0) tabs.value.splice(oldest, 1)

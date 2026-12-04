@@ -4,7 +4,7 @@ import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import type { TableInstance } from 'element-plus'
 import { supplierApi } from '@/api/supplier'
-import { SUPPLIER_STATUS, type SupplierRow, type SupplierSaveResult, type SupplierStatus } from '@/types/supplier'
+import { SUPPLIER_STATUS, type SupplierRow, type SupplierStatus } from '@/types/supplier'
 import { useTable } from '@/composables/useTable'
 import { useDict } from '@/composables/useDict'
 import { useUserStore } from '@/stores/user'
@@ -16,7 +16,7 @@ import UserSelect from '@/components/UserSelect.vue'
 import BatchBar from '@/components/BatchBar.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
 import type { BatchAction } from '@/components/batchBar'
-import SupplierFormDialog from './SupplierFormDialog.vue'
+import { nextNewPath } from '@/utils/newTab'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
 const { canSeeSupplierContact } = useFieldAccess()
@@ -114,14 +114,6 @@ function onRowClick(row: SupplierRow, column: { type?: string } | null) {
 }
 
 // ---------- 新建 ----------
-const formRef = ref<InstanceType<typeof SupplierFormDialog>>()
-
-function onSaved(result: SupplierSaveResult, created: boolean) {
-  if (created) {
-    void router.push(`/suppliers/${result.id}`)
-  }
-  void load()
-}
 
 // ---------- 导入：合作中（领猫里在用的，要准入权限）或待准入 ----------
 const canAdmit = computed(() => store.hasPerm('supplier:supplier:admit'))
@@ -180,7 +172,7 @@ async function exportSelected() {
           <el-button v-else icon="Upload" @click="openImport('PENDING_ADMIT')">导入</el-button>
         </template>
         <el-button v-perm="'supplier:supplier:export'" icon="Download" :loading="exporting" @click="exportFile">导出</el-button>
-        <el-button v-perm="'supplier:supplier:add'" type="primary" icon="Plus" @click="formRef?.open()">新建供应商</el-button>
+        <el-button v-perm="'supplier:supplier:add'" type="primary" icon="Plus" @click="router.push(nextNewPath('/suppliers/new'))">新建供应商</el-button>
       </template>
     </PageHeader>
 
@@ -266,7 +258,6 @@ async function exportSelected() {
       <el-button v-perm="'supplier:supplier:export'" size="small" :loading="exportingSelected" @click="exportSelected">导出选中</el-button>
     </BatchBar>
 
-    <SupplierFormDialog ref="formRef" @saved="onSaved" />
     <ImportDialog
       v-model="importVisible"
       :title="importStatus === 'ACTIVE' ? '导入供应商（合作中）' : '导入供应商（待准入）'"

@@ -7,7 +7,7 @@ import { materialApi } from '@/api/basic'
 import type { MaterialPickRow } from '@/types/basic'
 import type { StylePickRow } from '@/types/style'
 import { PRICE_TYPE_LABEL, type CurrentPrice, type PriceRow, type PriceType } from '@/types/price'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { useDict } from '@/composables/useDict'
@@ -134,7 +134,7 @@ async function loadSkus() {
   if (mine === skuSeq) skus.value = result.list.filter((row) => row.materialId === id)
 }
 
-function onPickMaterial(rows: MaterialPickRow[] | StylePickRow[]) {
+function onPickMaterial(rows: PickedRows) {
   const row = (rows as MaterialPickRow[])[0]
   if (!row || row.materialId === form.materialId) return
   form.materialId = row.materialId
@@ -147,7 +147,7 @@ function onPickMaterial(rows: MaterialPickRow[] | StylePickRow[]) {
 // ---------- 款式 ----------
 const pickingStyle = ref(false)
 
-function onPickStyle(rows: MaterialPickRow[] | StylePickRow[]) {
+function onPickStyle(rows: PickedRows) {
   const row = (rows as StylePickRow[])[0]
   if (!row) return
   form.styleId = row.id

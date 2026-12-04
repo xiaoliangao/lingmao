@@ -46,7 +46,10 @@ export interface StyleRow {
   sizeCount: number
   colorCount: number
   skuCount: number
+  /** 启用 SKU 里最低的吊牌价（RFC 023 §14）；都没填是 null */
   tagPrice: number | null
+  /** 最高的吊牌价；和 tagPrice 不一样时显示范围 */
+  tagPriceMax: number | null
   status: StyleStatus
   techPackStatus: TechPackStatus
   updateTime: string
@@ -66,9 +69,35 @@ export interface StyleColor {
   status: EnableStatus
   colorStatus: EnableStatus
   skuCount: number
+  /** 这个颜色的图（RFC 023 §12）：同一颜色的 SKU 都用它；导入的老款可能没有 */
+  image: Attachment | null
 }
 
-export interface StyleSku {
+/** SKU 上的 7 种价格（RFC 023 §14），元/件，都选填。只存、只显示，不参与计算；成本价没有"看成本"权限时是 null */
+export interface SkuPrices {
+  tagPrice: number | null
+  listPrice: number | null
+  costPrice: number | null
+  agentPrice: number | null
+  barePrice: number | null
+  baseSalePrice: number | null
+  guidePrice: number | null
+}
+
+export type SkuPriceKey = keyof SkuPrices
+
+/** 显示顺序和叫法；cost = 只给有"看成本"的人 */
+export const SKU_PRICES: { key: SkuPriceKey; label: string; cost?: boolean }[] = [
+  { key: 'tagPrice', label: '吊牌价' },
+  { key: 'listPrice', label: '标价' },
+  { key: 'costPrice', label: '成本价', cost: true },
+  { key: 'agentPrice', label: '代理价' },
+  { key: 'barePrice', label: '裸价' },
+  { key: 'baseSalePrice', label: '基础售价' },
+  { key: 'guidePrice', label: '指导价' },
+]
+
+export interface StyleSku extends SkuPrices {
   id: string
   /** 款号-颜色编码-尺码 */
   code: string
@@ -78,8 +107,6 @@ export interface StyleSku {
   colorHex: string | null
   sizeCode: string
   barcode: string | null
-  /** 空 = 用款式的吊牌价 */
-  tagPrice: number | null
   status: EnableStatus
 }
 
@@ -113,15 +140,12 @@ export interface StyleDetail {
   sizeGroupId: string
   sizeGroupName: string
   sizes: string[]
-  mainMaterialId: string | null
-  mainMaterialCode: string | null
-  mainMaterialName: string | null
-  productName: string | null
   composition: string | null
   execStandard: string | null
   safetyCategory: string | null
+  /** 启用 SKU 里最低的吊牌价（RFC 023 §14） */
   tagPrice: number | null
-  refCost?: number | null
+  tagPriceMax: number | null
   defaultFactoryId: string | null
   defaultFactoryCode: string | null
   /** 简称 */
@@ -139,9 +163,12 @@ export interface StyleDetail {
   updateTime: string
   colors: StyleColor[]
   skuCount: number
+  /** 主图：排在最前、启用、有图的颜色的图；一个都没有用"其他图片"的第一张（RFC 023 §12） */
+  image: Attachment | null
+  /** 启用的颜色里还没有图的个数 */
+  missingColorImages: number
+  /** 其他图片（背面、细节图）；不是主图 */
   images: Attachment[]
-  /** 设计附件：图稿、设计说明 */
-  files: Attachment[]
   actions: StyleAction[]
 }
 

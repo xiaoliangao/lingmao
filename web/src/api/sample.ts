@@ -29,7 +29,13 @@ export const sampleApi = {
   replaceImages: (id: string, files: FileVO[]) => http.put<Attachment[]>(`${base}/${id}/images`, attachmentBody(files)),
   /** 转成款式的预填（要 dev:sample:convert） */
   styleDraft: (id: string) => http.get<SampleStyleDraft>(`${base}/${id}/style-draft`),
+  /** 别的样衣给这个颜色起过的名字，最近用的在前、最多 10 个（RFC 023 §11）；改名时给人挑 */
+  colorNames: (colorId: string) => http.get<string[]>(`${base}/color-names`, { colorId }),
   /** 转成款式：请求体同新建款式 */
-  convert: (id: string, { images, files, ...data }: StyleCreateForm) =>
-    http.post<StyleCreateResult>(`${base}/${id}/convert`, { ...data, images: attachmentBody(images), files: attachmentBody(files) }),
+  convert: (id: string, { images, colors, ...data }: StyleCreateForm) =>
+    http.post<StyleCreateResult>(`${base}/${id}/convert`, {
+      ...data,
+      colors: colors.map(({ colorId, image }) => ({ colorId, image: attachmentBody([image])[0] })),
+      images: attachmentBody(images),
+    }),
 }

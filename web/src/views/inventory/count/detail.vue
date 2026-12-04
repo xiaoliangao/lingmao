@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { countApi as countApiBase } from '@/api/inventory'
 import BlankState from '@/components/BlankState.vue'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -29,7 +29,6 @@ import {
   type CountDetail,
   type CountItem,
 } from '@/types/inventory'
-import type { StylePickRow } from '@/types/style'
 import type { FileVO } from '@/types/system'
 import { formatDate, formatDateTime, formatQty } from '@/utils/format'
 import { ApiError } from '@/utils/request'
@@ -202,7 +201,7 @@ async function saveDraft(silent = false): Promise<boolean> {
   }
 }
 
-async function onPickedSkus(rows: MaterialPickRow[] | StylePickRow[]) {
+async function onPickedSkus(rows: PickedRows) {
   if (!detail.value) return
   if (guard.dirty.value) {
     const ok = await saveDraft(true)

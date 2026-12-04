@@ -32,7 +32,7 @@ export type OrderSource = 'MANUAL' | 'IMPORT' | 'REPEAT'
 export const ORDER_SOURCE: Record<OrderSource, string> = {
   MANUAL: '手工',
   IMPORT: 'Excel 导入',
-  REPEAT: '翻单 / 补单',
+  REPEAT: '返单',
 }
 
 /** 操作记录里订单自己的动作叫法（通用的提交、审核……DocLogList 自带） */
@@ -113,7 +113,7 @@ export interface OrderQuery {
   orderDateTo?: string
   /** 待排单：已审核、一件都还没排的（首页"待排单"点进来带上，口径和原型一样） */
   unscheduled?: boolean
-  /** 只看我是制单人、业务员、跟单员的 */
+  /** 只看我是制单人、商品专员、跟单员的 */
   mine?: boolean
   /** 导出选中的 */
   ids?: string[]
@@ -278,6 +278,8 @@ export interface OrderStyleSku {
   code: string
   /** 停用的 SKU 那一格灰掉、不能填 */
   status: EnableStatus
+  /** 这个 SKU 的吊牌价（RFC 023 §14），单价格子的提示；没填是 null */
+  tagPrice: number | null
 }
 
 /** 录单矩阵里一个款的一个颜色（行） */
@@ -307,7 +309,7 @@ export interface OrderStyleOption {
   /** 款上的颜色，按顺序（停用的也在，orderable = false） */
   colors: OrderStyleColor[]
   skus: OrderStyleSku[]
-  /** 吊牌价，单价输入框的提示 */
+  /** 款式的吊牌价（启用 SKU 里最低的）；单价提示先看 SKU 自己的，SKU 都没填用它 */
   tagPrice: number | null
   /** 不能下单的原因："草稿款不能下单""已停用""没有生效的生产 BOM：先在款式的资料包里建好……"；能下是 null */
   problem: string | null
@@ -321,9 +323,9 @@ export interface OrderImportHead {
   brand: string | null
   /** 要求交期；行交期没填的用它 */
   requiredDate: string
-  /** 业务员；不给 = 导入的人（原型的导入对话框里没有这一项） */
+  /** 商品专员；不给 = 导入的人（原型的导入对话框里没有这一项） */
   salesId: string | null
-  /** 跟单员；不给 = 导入的人（同业务员） */
+  /** 跟单员；不给 = 导入的人（同商品专员） */
   merchId: string | null
 }
 
@@ -392,7 +394,7 @@ export interface OrderReview {
 
 // ---------------------------------------------------------------- 排单（后端在 production 域：POST /api/production-orders/schedule）
 
-/** 加工方式字典 process_mode 的内置项：包工包料。选它生成成品采购单，别的（清加工、半包）生成外发加工单 */
+/** 加工方式字典 process_mode 的内置项：经销（原包工包料）。选它生成成品采购单，别的（加工）生成外发加工单 */
 export const PROCESS_MODE_FULL = 'FULL'
 
 /** 排单对话框里一个款的一个 SKU */

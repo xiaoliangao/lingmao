@@ -6,7 +6,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { companyApi, warehouseApi } from '@/api/basic'
 import { purchaseApi as purchaseApiBase } from '@/api/purchase'
 import BlankState from '@/components/BlankState.vue'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
@@ -189,7 +189,7 @@ function onTypeChange(type: PurchaseType) {
   if (type !== 'STOCK') head.planStyles = []
 }
 
-async function onPickedSkus(rows: MaterialPickRow[] | StylePickRow[]) {
+async function onPickedSkus(rows: PickedRows) {
   for (const r of rows as MaterialPickRow[]) {
     if (lines.value.some((l) => l.materialSkuId === r.skuId)) continue
     lines.value.push({
@@ -214,7 +214,7 @@ async function onPickedSkus(rows: MaterialPickRow[] | StylePickRow[]) {
   await applyDefaults(false)
 }
 
-function onPickedPlanStyles(rows: MaterialPickRow[] | StylePickRow[]) {
+function onPickedPlanStyles(rows: PickedRows) {
   for (const s of rows as StylePickRow[]) {
     if (!head.planStyles.some((x) => x.id === s.id)) head.planStyles.push({ id: s.id, code: s.code, name: s.name })
   }

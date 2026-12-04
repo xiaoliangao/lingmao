@@ -53,24 +53,34 @@ const building = () => import('@/views/error/building.vue')
  * - 地址是 parent/:id，id 只认数字。页面在 setup 里取一次 id，不要 watch 路由：
  *   keep-alive 留着的别的详情页也看得到路由变化（AppLayout 给每个详情页签套一层按地址起名的壳）
  * - path：地址不是 parent/:id 的（整页的新建、编辑表单 form.vue，RFC 005 §9）写在这里，同样一个地址一个页签
+ * - 新建页能并排开几个（RFC 023 §2）：/xxx/new 之外再挂 /xxx/new/:n，"新建"按钮用 utils/newTab.ts 的 nextNewPath 挑一个没开着的
  */
 const DETAIL_ROUTES: { parent: string; file: string; title: string; path?: string }[] = [
   { parent: '/materials', file: 'basic/material/detail', title: '物料' },
+  // 物料、供应商的新建、修改从对话框改成整页（RFC 023 §2）
+  { parent: '/materials', path: '/materials/new', file: 'basic/material/form', title: '新建物料' },
+  { parent: '/materials', path: '/materials/new/:n(\\d+)', file: 'basic/material/form', title: '新建物料' },
+  { parent: '/materials', path: '/materials/:id(\\d+)/edit', file: 'basic/material/form', title: '编辑物料' },
   { parent: '/suppliers', file: 'supplier/supplier/detail', title: '供应商' },
+  { parent: '/suppliers', path: '/suppliers/new', file: 'supplier/supplier/form', title: '新建供应商' },
+  { parent: '/suppliers', path: '/suppliers/new/:n(\\d+)', file: 'supplier/supplier/form', title: '新建供应商' },
+  { parent: '/suppliers', path: '/suppliers/:id(\\d+)/edit', file: 'supplier/supplier/form', title: '编辑供应商' },
   { parent: '/styles', file: 'style/style/detail', title: '款式' },
   { parent: '/styles', path: '/styles/new', file: 'style/style/form', title: '新建款式' },
+  { parent: '/styles', path: '/styles/new/:n(\\d+)', file: 'style/style/form', title: '新建款式' },
   { parent: '/styles', path: '/styles/:id(\\d+)/edit', file: 'style/style/form', title: '编辑款式' },
   // 第 3、4 批（docs/api 各模块文档的"页面"一节）
   { parent: '/orders', file: 'order/order/detail', title: '需求订单' },
   { parent: '/orders', path: '/orders/new', file: 'order/order/form', title: '新建需求订单' },
+  { parent: '/orders', path: '/orders/new/:n(\\d+)', file: 'order/order/form', title: '新建需求订单' },
   { parent: '/orders', path: '/orders/:id(\\d+)/edit', file: 'order/order/form', title: '编辑需求订单' },
-  // 翻单、补单（RFC 016 §2）：每张原单自己一个页签（keep-alive 和本地草稿都按地址分），不和"新建需求订单"挤在一起
-  { parent: '/orders', path: '/orders/:id(\\d+)/repeat', file: 'order/order/form', title: '翻单' },
-  { parent: '/orders', path: '/orders/:id(\\d+)/replenish', file: 'order/order/form', title: '补单' },
+  // 返单（RFC 016 §2、RFC 023 §19）：每张原单自己一个页签（keep-alive 和本地草稿都按地址分），不和"新建需求订单"挤在一起
+  { parent: '/orders', path: '/orders/:id(\\d+)/repeat', file: 'order/order/form', title: '返单' },
   { parent: '/order-changes', file: 'order/change/detail', title: '订单变更' },
   { parent: '/mrp', file: 'purchase/mrp/detail', title: '算料单' },
   { parent: '/purchases', file: 'purchase/order/detail', title: '采购单' },
   { parent: '/purchases', path: '/purchases/new', file: 'purchase/order/form', title: '新建采购单' },
+  { parent: '/purchases', path: '/purchases/new/:n(\\d+)', file: 'purchase/order/form', title: '新建采购单' },
   { parent: '/purchases', path: '/purchases/:id(\\d+)/edit', file: 'purchase/order/form', title: '编辑采购单' },
   { parent: '/stock', path: '/reorder', file: 'purchase/reorder/detail', title: '补货提醒' },
   { parent: '/stock-in', file: 'inventory/doc/detail', title: '物料入库单' },
@@ -84,6 +94,10 @@ const DETAIL_ROUTES: { parent: string; file: string; title: string; path?: strin
   { parent: '/statements', file: 'settle/statement/detail', title: '对账单' },
   { parent: '/contracts', file: 'contract/contract/detail', title: '合同' },
   { parent: '/samples', file: 'dev/sample/detail', title: '样衣' },
+  // 样衣的新建、修改从对话框改成整页（RFC 023 §2）
+  { parent: '/samples', path: '/samples/new', file: 'dev/sample/form', title: '新建样衣' },
+  { parent: '/samples', path: '/samples/new/:n(\\d+)', file: 'dev/sample/form', title: '新建样衣' },
+  { parent: '/samples', path: '/samples/:id(\\d+)/edit', file: 'dev/sample/form', title: '修改样衣' },
 ]
 const detailPages = import.meta.glob('../views/**/{detail,form}.vue')
 /** 加过的菜单页面：地址 → 所在目录名，挂详情路由时查 */

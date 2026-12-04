@@ -1,5 +1,6 @@
 import { http, upload, type RequestOptions } from '@/utils/request'
-import type { PageResult } from '@/types/system'
+import type { DictOption, FileVO, PageResult } from '@/types/system'
+import type { OcrTask } from '@/types/ocr'
 import type { DocLog } from '@/types/biz'
 import type {
   BomDefault, BomDefaultReq, BomImport, ExcelBook, PackFile, StyleCostQuery, StyleCostRow,
@@ -54,6 +55,17 @@ export const techPackApi = {
     const qs = query.toString()
     return upload<BomImport>(`${base}/${id}/bom-import${qs ? '?' + qs : ''}`, file)
   },
+  /**
+   * 照片、PDF 认 BOM 表（RFC 023 §3）：后端一页一页问模型，照原样抄成一张表给人核对，不写物料清单。
+   * 只有草稿能调；AI 功能关着、没配识别模型回 1000。最多 10 个文件、20 页，慢的要几分钟
+   */
+  bomRecognize: (id: string, files: FileVO[], options?: RequestOptions) =>
+    http.post<OcrTask>(`${base}/${id}/bom-recognize`, { files: files.map(({ url, name, size }) => ({ url, name, size })) }, { timeout: 300_000, ...options }),
+  /** 核对好的表当成 Excel 的一张表导入（认表头、认物料和 bomImport 一样）；picks 的键是 rows 的行号（从 1 起） */
+  bomImportTable: (id: string, taskId: string, rows: string[][], picks?: Record<number, string>) =>
+    http.post<BomImport>(`${base}/${id}/bom-import-table`, { taskId, rows, picks: picks ?? {} }),
+  /** 物料清单的部位下拉里新加一个（RFC 023 §17）：同名已有就返回已有的 */
+  addBomPart: (label: string) => http.post<DictOption>(`${base}/bom-parts`, { label }),
   /** 一个版本的工艺单文件（生产单详情上发工厂用） */
   files: (id: string) => http.get<PackFile[]>(`${base}/${id}/files`),
   /** 工艺单页签上一个 Excel 的表格数据。不是 Excel 回 1000 */

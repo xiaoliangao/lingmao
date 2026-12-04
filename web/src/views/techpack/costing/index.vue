@@ -98,7 +98,7 @@ function openCostTab(row: StyleCostRow) {
   <div>
     <PageHeader />
 
-    <FilterBar v-model:keyword="query.keyword" placeholder="款号、名称、花名" :columns="cols" @search="search">
+    <FilterBar v-model:keyword="query.keyword" placeholder="款号、名称、简称" :columns="cols" @search="search">
       <FilterItem label="品类" :text="categoryName" @clear="query.categoryId = undefined">
         <el-tree-select
           v-model="query.categoryId"

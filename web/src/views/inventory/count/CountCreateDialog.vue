@@ -3,14 +3,13 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { companyApi, materialCategoryApi, warehouseApi } from '@/api/basic'
 import { countApi } from '@/api/inventory'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import { todayStr } from '@/components/doc/docUtils'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
 import type { CompanyOption, MaterialPickRow, TreeNode, WarehouseOption } from '@/types/basic'
 import { COUNT_PURPOSE_LABEL, COUNT_SCOPE_LABEL, type CountOpenWarehouse, type CountPurpose, type CountScope } from '@/types/inventory'
-import type { StylePickRow } from '@/types/style'
 import { orNull } from '@/views/basic/common'
 
 /**
@@ -116,7 +115,7 @@ watch(
   },
 )
 
-function onPickedSkus(rows: MaterialPickRow[] | StylePickRow[]) {
+function onPickedSkus(rows: PickedRows) {
   for (const r of rows as MaterialPickRow[]) {
     if (!pickedSkus.value.some((s) => s.id === r.skuId)) {
       pickedSkus.value.push({ id: r.skuId, code: r.skuCode, name: r.materialName })

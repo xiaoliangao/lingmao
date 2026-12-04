@@ -14,8 +14,12 @@ import { MAX_UPLOAD_SIZE } from '@/utils/request'
  *   <ImageUpload v-model="form.images" />                      最多 9 张
  *   <ImageUpload v-model="form.images" :max="3" />
  *   <ImageUpload :model-value="detail.images" disabled />       只看，不能改
+ *   <ImageUpload v-model="images" single compact />             只有一张、只能换不能删（款式颜色的图，RFC 023 §12），小方块
  */
-const props = withDefaults(defineProps<{ max?: number; disabled?: boolean; save?: (files: FileVO[]) => Promise<void> }>(), { max: 9, disabled: false })
+const props = withDefaults(
+  defineProps<{ max?: number; disabled?: boolean; single?: boolean; compact?: boolean; save?: (files: FileVO[]) => Promise<void> }>(),
+  { max: 9, disabled: false, single: false, compact: false },
+)
 const model = defineModel<FileVO[]>({ default: () => [] })
 
 /** 正在压缩、上传的图，传完以后换成真的图 */
@@ -33,7 +37,7 @@ watch(uploads.generation, () => { pending.value = [] })
 
 const input = ref<HTMLInputElement>()
 /** 还能再加几张 */
-const room = computed(() => props.max - model.value.length - pending.value.length)
+const room = computed(() => (props.single ? 1 : props.max) - model.value.length - pending.value.length)
 const previews = computed(() => model.value.map((image) => image.url))
 
 async function onPick(event: Event) {
@@ -45,8 +49,9 @@ async function onPick(event: Event) {
   if (images.length < files.length) {
     ElMessage.warning('只能传图片，选中的其他文件没有添加')
   }
-  const accepted = images.slice(0, Math.max(room.value, 0))
-  if (accepted.length < images.length) {
+  // single：选了就换掉原来那张，只要一张
+  const accepted = props.single ? images.slice(0, pending.value.length ? 0 : 1) : images.slice(0, Math.max(room.value, 0))
+  if (!props.single && accepted.length < images.length) {
     ElMessage.warning(`最多 ${props.max} 张，多出来的 ${images.length - accepted.length} 张没有添加`)
   }
   if (accepted.length > 0) {
@@ -77,7 +82,7 @@ async function add(files: File[]) {
       if (!current()) return
       if (result) uploaded.push(result)
     }
-    if (uploaded.length) await applyImages((files) => [...files, ...uploaded], current)
+    if (uploaded.length) await applyImages((files) => (props.single ? uploaded.slice(0, 1) : [...files, ...uploaded]), current)
     success = uploaded.length === files.length
   } catch {
     if (current()) ElMessage.error('图片处理失败，请重新选择图片')
@@ -114,7 +119,7 @@ function remove(index: number) {
 </script>
 
 <template>
-  <div class="image-upload">
+  <div class="image-upload" :class="{ compact }">
     <ul class="grid">
       <li v-for="(image, index) in model" :key="image.url" class="tile">
         <el-image
@@ -127,8 +132,11 @@ function remove(index: number) {
           preview-teleported
           hide-on-click-modal
         />
-        <span v-if="index === 0" class="main-badge">主图</span>
-        <div v-if="!disabled" class="actions">
+        <span v-if="index === 0 && !single" class="main-badge">主图</span>
+        <div v-if="!disabled && single" class="actions">
+          <button type="button" :disabled="pending.length > 0" @click="input?.click()">换</button>
+        </div>
+        <div v-else-if="!disabled" class="actions">
           <button v-if="index > 0" type="button" @click="setMain(index)">设为主图</button>
           <button type="button" class="danger" @click="remove(index)">删除</button>
         </div>
@@ -140,13 +148,13 @@ function remove(index: number) {
       <li v-if="!disabled && room > 0">
         <button type="button" class="tile add" @click="input?.click()">
           <el-icon><Plus /></el-icon>
-          <span>添加图片</span>
-          <small class="num">{{ model.length + pending.length }} / {{ max }}</small>
+          <span>{{ single ? '传图' : '添加图片' }}</span>
+          <small v-if="!single" class="num">{{ model.length + pending.length }} / {{ max }}</small>
         </button>
       </li>
     </ul>
     <p v-if="disabled && model.length === 0" class="empty">暂无图片</p>
-    <input ref="input" type="file" accept="image/*" multiple hidden @change="onPick" />
+    <input ref="input" type="file" accept="image/*" :multiple="!single" hidden @change="onPick" />
   </div>
 </template>
 
@@ -285,5 +293,14 @@ function remove(index: number) {
   margin: 0;
   font-size: 13px;
   color: var(--lm-muted);
+}
+.compact .tile {
+  width: 64px;
+  height: 64px;
+  font-size: 11px;
+}
+
+.compact .grid {
+  gap: 6px;
 }
 </style>

@@ -69,7 +69,7 @@ const SHEET_TYPES = ['xls', 'xlsx', 'pdf', 'jpg', 'jpeg', 'png', 'webp']
 export const PACK_FILE_GROUPS: { category: PackFileCategory; label: string; types: string[] }[] = [
   { category: 'CRAFT_SHEET', label: '工艺单', types: SHEET_TYPES },
   { category: 'PATTERN', label: '纸样和其他', types: [...SHEET_TYPES, 'prj', 'plt'] },
-  { category: 'BOM_SOURCE', label: '导入的 BOM 表', types: ['xls', 'xlsx'] },
+  { category: 'BOM_SOURCE', label: '导入的 BOM 表', types: SHEET_TYPES },
 ]
 
 /** 一组最多挂几个 */
@@ -283,13 +283,15 @@ export interface PackFileForm {
 
 /** GET /api/tech-packs/{id}：一个版本的单头、物料清单、工艺单文件。核价另取（要看成本的权限） */
 export interface TechPackDetail {
+  /** 物料清单能从照片、PDF 识别（AI 功能开着、配了识别模型，RFC 023 §3）：导入对话框里多一个"传照片、PDF" */
+  bomRecognizable: boolean
   /** 颜色尺码取自哪里：LIVE 草稿取款式现在的，SNAPSHOT 生效时记下的，LEGACY 升级前生效的老版本 */
   contextSource: 'LIVE' | 'SNAPSHOT' | 'LEGACY'
   id: string
   styleId: string
   styleCode: string
   styleName: string
-  /** 花名 */
+  /** 简称 */
   aliasName: string | null
   stage: PackStage
   version: number

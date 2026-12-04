@@ -3,16 +3,17 @@ import { computed, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { fileApi } from '@/api/system'
 import { techPackApi } from '@/api/techpack'
-import DataPick from '@/components/DataPick.vue'
-import DictSelect from '@/components/DictSelect.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
+import RecognizeDialog from '@/components/RecognizeDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useUploadScope } from '@/composables/usePendingUploads'
-import type { MaterialPickRow } from '@/types/basic'
-import type { StylePickRow } from '@/types/style'
+import type { MaterialGroupPickRow } from '@/types/basic'
+import type { OcrTask } from '@/types/ocr'
 import type { FileVO } from '@/types/system'
 import { BOM_IMPORT_STATUS, BOM_SKU_MODE, type BomImport, type BomImportRow } from '@/types/techpack'
 import { MAX_UPLOAD_SIZE } from '@/utils/request'
 import { BOM_OWNER_SHORT, useBomOwner } from './bomOwner'
+import BomPartSelect from './BomPartSelect.vue'
 
 /** 加进物料清单的东西：行（和 bomItems 一个样子，没有 id）、替换还是接在后面、加工费、运费、导入的文件（挂到工艺单页签） */
 export interface BomImportApply {
@@ -22,12 +23,15 @@ export interface BomImportApply {
   /** 鞋类 BOM 的加工费是几块合起来的：各块的数 */
   laborNote: string | null
   fees: { name: string; amount: number }[]
-  file: FileVO | null
+  /** 导入的原件：Excel 一个，识别的是照片、PDF 几个（挂到工艺单页签"导入的 BOM 表"组） */
+  files: FileVO[]
 }
 
 /**
  * 从甲方的 BOM 表导入物料清单（docs/api/01 §3.12、§4.5，RFC 011 §4.3，原型 TpImport）。
  * 选文件 → 后端认（只解析不写库）→ 预览表上改部位、用量、损耗、单价，没认出来的挑物料或者不导 → 加进物料清单。
+ * 没有 Excel 只有照片、PDF 的（RFC 023 §3）：recognizable 时多一个"传照片、PDF"，识别成表、人核对过，
+ * 后端把这张表当 Excel 认（bom-import-table），后面一样；原件加进物料清单时一起挂到工艺单页签。
  * 不在这里新建物料（甲方 11-18 答 Q49：BOM 导入只认不建，新物料先到物料库建）。
  * 加进去以后只是改了资料包页面上的表单，和手填一样，点"保存"才存。
  *
@@ -37,7 +41,7 @@ export interface BomImportApply {
  * 挑了物料、换了 sheet 都带着原文件重新调一次；已经改过的行物料没变就留着改过的。
  * 只能填一块的人（RFC 012 §3.2）：另一块的行标"归生产填，不导"，挑物料也只列自己那块的类型；existing 只算自己那块的行
  */
-const props = defineProps<{ packId: string; existing: number; canSeeCost: boolean }>()
+const props = defineProps<{ packId: string; existing: number; canSeeCost: boolean; recognizable?: boolean }>()
 const emit = defineEmits<{ apply: [payload: BomImportApply] }>()
 
 const uploads = useUploadScope()
@@ -59,9 +63,13 @@ const sheet = ref<number | null>(null)
 const picks = ref<Record<number, string>>({})
 const skipped = ref<Set<number>>(new Set())
 const fileInput = ref<HTMLInputElement>()
+/** 识别来的表：挑了物料要带着这张表重新认 */
+const table = ref<{ taskId: string; rows: string[][]; files: FileVO[] } | null>(null)
+const recognizeVisible = ref(false)
 
 function open() {
   file.value = null
+  table.value = null
   result.value = null
   rows.value = []
   sheet.value = null
@@ -89,6 +97,7 @@ async function onFile(event: Event) {
     return
   }
   file.value = picked
+  table.value = null
   sheet.value = null
   picks.value = {}
   skipped.value = new Set()
@@ -98,23 +107,42 @@ async function onFile(event: Event) {
 
 /** 调后端认一次。keep = 同一张 sheet 重新认（挑了、建了物料）：改过的行物料没变就留着改过的 */
 async function parse(keep: boolean) {
-  if (!file.value) return
+  const t = table.value
+  if (!file.value && !t) return
   loading.value = true
   try {
-    const next = await techPackApi.bomImport(props.packId, file.value, sheet.value, picks.value)
-    const old = keep ? new Map(rows.value.map((r) => [r.line, r])) : new Map<number, BomImportRow>()
-    rows.value = next.rows.map((r) => {
-      const prev = old.get(r.line)
-      return prev?.item && r.item && prev.item.materialId === r.item.materialId ? { ...r, item: prev.item } : r
-    })
-    result.value = next
-    sheet.value = next.sheet
+    const next = t
+      ? await techPackApi.bomImportTable(props.packId, t.taskId, t.rows, picks.value)
+      : await techPackApi.bomImport(props.packId, file.value!, sheet.value, picks.value)
+    show(next, keep)
   } catch {
     // 认不出这张表、不是草稿了：消息 request.ts 弹过了，什么都不改
     if (!keep) file.value = null
   } finally {
     loading.value = false
   }
+}
+
+/** 认出来的结果放进预览表。keep：改过的行物料没变就留着改过的 */
+function show(next: BomImport, keep: boolean) {
+  const old = keep ? new Map(rows.value.map((r) => [r.line, r])) : new Map<number, BomImportRow>()
+  rows.value = next.rows.map((r) => {
+    const prev = old.get(r.line)
+    return prev?.item && r.item && prev.item.materialId === r.item.materialId ? { ...r, item: prev.item } : r
+  })
+  result.value = next
+  sheet.value = next.sheet
+}
+
+// ---------- 照片、PDF：识别成表，核对完当 Excel 认（RFC 023 §3） ----------
+const recognizeFiles = (files: FileVO[]) => techPackApi.bomRecognize(props.packId, files)
+const importTable = (taskId: string, rows: string[][]) => techPackApi.bomImportTable(props.packId, taskId, rows)
+function onRecognized(next: BomImport, task: OcrTask, checked: string[][]) {
+  file.value = null
+  table.value = { taskId: task.id, rows: checked, files: task.files.map((f) => ({ url: f.url, name: f.name, size: f.size ?? 0, thumbUrl: null })) }
+  picks.value = {}
+  skipped.value = new Set()
+  show(next, false)
 }
 
 async function onSheetChange() {
@@ -136,8 +164,8 @@ function startPick(line: number) {
   pickingLine.value = line
   picking.value = true
 }
-async function onPicked(picked: MaterialPickRow[] | StylePickRow[]) {
-  const row = (picked as MaterialPickRow[])[0]
+async function onPicked(picked: PickedRows) {
+  const row = (picked as MaterialGroupPickRow[])[0]
   if (!row || pickingLine.value == null) return
   picks.value = { ...picks.value, [pickingLine.value]: row.materialId }
   await parse(true)
@@ -171,24 +199,26 @@ async function apply() {
     }
   }
   applying.value = true
-  // 导入的表留一份在工艺单页签上；传不上去也照样加行
-  let saved: FileVO | null = null
-  const task = uploads.begin()
-  try {
-    saved = await fileApi.upload(file.value!)
-  } catch {
-    ElMessage.warning('BOM 表没传上去，物料清单照样加了；要留底的话在工艺单页签上自己传一份')
-  } finally {
-    task.finish(saved != null)
-    applying.value = false
+  // 导入的表留一份在工艺单页签上；传不上去也照样加行。识别的原件已经传过了
+  let saved: FileVO[] = table.value?.files ?? []
+  if (file.value) {
+    const task = uploads.begin()
+    try {
+      saved = [await fileApi.upload(file.value)]
+    } catch {
+      ElMessage.warning('BOM 表没传上去，物料清单照样加了；要留底的话在工艺单页签上自己传一份')
+    } finally {
+      task.finish(saved.length > 0)
+    }
   }
+  applying.value = false
   emit('apply', {
     items: importable.value.map((r) => r.item!),
     mode,
     laborPrice: props.canSeeCost ? (result.value?.laborPrice ?? null) : null,
     laborNote: props.canSeeCost ? (result.value?.laborNote ?? null) : null,
     fees: props.canSeeCost ? (result.value?.fees ?? []) : [],
-    file: saved,
+    files: saved,
   })
   visible.value = false
 }
@@ -208,8 +238,10 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
     <input ref="fileInput" type="file" accept=".xls,.xlsx" hidden @change="onFile" />
     <div v-loading="loading" class="body">
       <div class="toolbar">
-        <el-button :type="file ? 'default' : 'primary'" icon="Upload" @click="chooseFile">{{ file ? '换一个文件' : '选 BOM 表' }}</el-button>
+        <el-button :type="file || table ? 'default' : 'primary'" icon="Upload" @click="chooseFile">{{ file ? '换一个文件' : '选 BOM 表（Excel）' }}</el-button>
+        <el-button v-if="recognizable" icon="Camera" @click="recognizeVisible = true">{{ table ? '重新传照片、PDF' : '传照片、PDF' }}</el-button>
         <span v-if="file" class="dim name">{{ file.name }}</span>
+        <span v-else-if="table" class="dim name">识别的表（{{ table.files.length }} 个文件）</span>
         <template v-if="result && result.sheets.length > 1">
           <span class="dim">用哪张表</span>
           <el-select v-model="sheet" filterable class="sheet-sel" @change="onSheetChange">
@@ -218,7 +250,9 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
         </template>
       </div>
 
-      <p v-if="!file" class="dim hint">选甲方的 BOM 明细表（.xls、.xlsx）。系统按表头认列、按名称和规格对物料库，认不出的当场挑或者新建；导不了的照常手工填。</p>
+      <p v-if="!file && !table" class="dim hint">
+        选甲方的 BOM 明细表（.xls、.xlsx）。系统按表头认列、按名称和规格对物料库，认不出的当场挑；导不了的照常手工填。<template v-if="recognizable">只有纸质的、PDF 的，点「传照片、PDF」先识别成表。</template>
+      </p>
 
       <el-table v-else-if="result" :data="rows" row-key="line" scrollbar-always-on max-height="58vh" empty-text="这张表上没有物料行"
         :row-class-name="({ row }: { row: BomImportRow }) => (skipped.has(row.line) ? 'skipped' : '')">
@@ -242,7 +276,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
         </el-table-column>
         <el-table-column label="部位" width="120">
           <template #default="{ row }">
-            <DictSelect v-if="row.item" v-model="row.item.part" type="bom_part" size="small" placeholder="选部位" :class="{ missing: !row.item.part }" />
+            <BomPartSelect v-if="row.item" v-model="row.item.part" size="small" placeholder="选部位" :class="{ missing: !row.item.part }" />
           </template>
         </el-table-column>
         <el-table-column label="用量" width="104" class-name="num" align="right">
@@ -293,7 +327,11 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
       <el-button type="primary" :disabled="!importable.length || blocked > 0" :loading="applying" @click="apply">加进物料清单（{{ importable.length }} 行）</el-button>
     </template>
 
-    <DataPick v-model="picking" kind="sku" single :params="pickParams" @pick="onPicked" />
+    <DataPick v-model="picking" kind="material" single :params="pickParams" @pick="onPicked" />
+    <RecognizeDialog v-if="recognizable" v-model="recognizeVisible" title="识别 BOM 表" submit-text="用这个表导入"
+      hint="拍清楚、拍全，几页一起传（按页的顺序）。会发给管理员配的模型服务，一页大概十几秒"
+      check-hint="对着原件改，第一行是表头。面料、辅料、费用几块都留着，和 Excel 一样认"
+      :recognize="recognizeFiles" :submit="importTable" @done="onRecognized" />
   </el-dialog>
 </template>
 

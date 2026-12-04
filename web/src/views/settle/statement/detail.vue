@@ -7,7 +7,7 @@ import BlankState from '@/components/BlankState.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
-import RecognizeDialog from './RecognizeDialog.vue'
+import RecognizeDialog from '@/components/RecognizeDialog.vue'
 import { promptReason, showSilentError, todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useLatestRequest } from '@/composables/useLatestRequest'
@@ -557,8 +557,9 @@ const loadLogs = () => statementApiBase.logs(id)
         <el-button type="primary" :loading="dedSaving" @click="saveDeduction">加上</el-button>
       </template>
     </el-dialog>
-    <RecognizeDialog v-if="detail" v-model="recognizeVisible" :title="detail.no" :recognize="recognizeFiles" :compare="compareChecked"
-      @compared="onCompared" />
+    <RecognizeDialog v-if="detail" v-model="recognizeVisible" :title="`识别对方的对账单：${detail.no}`" submit-text="用这个表比对"
+      check-hint="对着原件改，第一行是表头。合计行留着也行，比的时候会跳过" :recognize="recognizeFiles" :submit="compareChecked"
+      @done="onCompared" />
   </div>
 </template>
 

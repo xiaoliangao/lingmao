@@ -2,6 +2,7 @@
 import ThumbImage from '@/components/ThumbImage.vue'
 import { onActivated, onMounted, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { nextNewPath } from '@/utils/newTab'
 import type { TableColumnCtx, TableInstance } from 'element-plus'
 import { materialApi, materialCategoryApi } from '@/api/basic'
 import type { MaterialRow, TreeNode } from '@/types/basic'
@@ -17,7 +18,6 @@ import { useTable } from '@/composables/useTable'
 import { useDict } from '@/composables/useDict'
 import { formatPrice, formatQty } from '@/utils/format'
 import { STATUS_OPTIONS, statusParam, type StatusFilter } from '../common'
-import MaterialForm from './MaterialForm.vue'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 const { canSeeCost } = useFieldAccess()
 
@@ -120,13 +120,8 @@ async function exportPicked() {
 }
 
 // ---------- 新建、导入 ----------
-const formDialog = ref<InstanceType<typeof MaterialForm>>()
 const importVisible = ref(false)
 
-function onSaved(id: string) {
-  load()
-  open({ id } as MaterialRow)
-}
 </script>
 
 <template>
@@ -135,7 +130,7 @@ function onSaved(id: string) {
       <template #actions>
         <el-button v-perm="'basic:material:import'" icon="Upload" @click="importVisible = true">导入</el-button>
         <el-button v-perm="'basic:material:export'" icon="Download" :loading="exporting" @click="exportFile">导出</el-button>
-        <el-button v-perm="'basic:material:add'" type="primary" icon="Plus" @click="formDialog?.openCreate(query.categoryId)">新建物料</el-button>
+        <el-button v-perm="'basic:material:add'" type="primary" icon="Plus" @click="router.push({ path: nextNewPath('/materials/new'), query: query.categoryId ? { categoryId: query.categoryId } : {} })">新建物料</el-button>
       </template>
     </PageHeader>
 
@@ -243,7 +238,6 @@ function onSaved(id: string) {
       <el-button v-perm="'basic:material:export'" size="small" :loading="exportingPicked" @click="exportPicked">导出选中</el-button>
     </BatchBar>
 
-    <MaterialForm ref="formDialog" @saved="onSaved" />
     <ImportDialog
       v-model="importVisible"
       title="导入物料"

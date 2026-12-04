@@ -28,7 +28,7 @@ interface ImportResult {
  *   <ImportDialog v-model="importVisible" title="导入供应商" template-url="/api/suppliers/import-template"
  *                 import-url="/api/suppliers/import" @success="search" />
  *
- * 一批共用的信息（需求订单导入的主体、订单类型、业务员……）放 #head 插槽，显示成第一步；import-url 由页面按填的值拼好，
+ * 一批共用的信息（需求订单导入的主体、订单类型、商品专员……）放 #head 插槽，显示成第一步；import-url 由页面按填的值拼好，
  * 没填好时 :ready="false"，"开始导入"灰掉：
  *
  *   <ImportDialog … :import-url="orderApi.importUrl(head)" :ready="headReady">

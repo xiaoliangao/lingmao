@@ -10,23 +10,24 @@ import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
-import { OCR_TASK_STATUS, type AiModelConfig, type AiModelForm, type OcrTaskRow } from '@/types/ocr'
+import { OCR_TASK_STATUS, ocrStatusLabel, type AiModelConfig, type AiModelForm, type OcrTaskRow } from '@/types/ocr'
 import type { AiSwitch } from '@/types/system'
 import { formatDateTime } from '@/utils/format'
 import { shortcut } from '@/utils/shortcut'
 
 /**
  * 管理后台 › AI 功能（RFC 017 §3.7、RFC 022 §7）：只给超级管理员。用户 11-30："Ai功能和识别功能是一个开关（同一个key）"。
- * - 一个总开关，管所有让模型碰系统的功能（助手、对账单识别…）。改了立刻生效（后端每次都读）；别人的入口看登录信息的
+ * - 一个总开关，管所有让模型碰系统的功能（助手、对账单和 BOM 表识别…）。改了立刻生效（后端每次都读）；别人的入口看登录信息的
  *   features.ai，刷新页面后才变。
  * - 一个模型服务：地址、Key 一套，助手用的模型和识别用的模型分开填（识别要能看图）。Key 加密存，只显示后 4 位；
  *   保存不调模型，"试一下"才调。助手服务几秒内跟上，不用重启。
  * - 助手服务起没起来（容器没起时助手点开说"没有启动"）。
- * - 最近的对账单识别：几页、用量、人改了几格（看识别准不准）、失败原因
+ * - 最近的识别（对账单、BOM 表一起列，RFC 023 §3）：几页、用量、人改了几格（看识别准不准）、失败原因
  */
 const FEATURES = [
   { name: '助手', what: `页面右下角的助手图标和 ${shortcut('K')} 里问单据、库存、进度，替用户查系统、回答带单据链接；只能查不能改`, live: true },
   { name: '对账单识别', what: '对方的对账单是照片、PDF 时，认成表格，人对着原件核对后比对', live: true },
+  { name: 'BOM 表识别', what: '资料包的物料清单只有纸质的、PDF 的时，认成表格，人对着原件核对后和 Excel 一样导入', live: true },
   { name: '识别预填', what: '拍码单、报价截图、工艺单，识别后填进新建表单，人核对了再保存', live: false },
   { name: '企查查自动排查', what: '定期查供应商的工商和风险，结果送回供应商档案', live: false },
   { name: '后台归因', what: '把超耗、生产异常按原因归类', live: false },
@@ -102,7 +103,7 @@ async function testModel() {
 }
 
 async function clearModel() {
-  await ElMessageBox.confirm('清掉以后助手用不了，对账单上也不能识别照片、PDF（只能传 Excel）。', '清掉模型服务', {
+  await ElMessageBox.confirm('清掉以后助手用不了，对账单、BOM 表也不能识别照片、PDF（只能传 Excel）。', '清掉模型服务', {
     confirmButtonText: '清掉', cancelButtonText: '取消', type: 'warning',
   })
   fill(await aiModelApi.clear())
@@ -155,17 +156,17 @@ onMounted(() => {
 async function toggle(): Promise<boolean> {
   if (!data.value || saving.value) return false
   const on = !data.value.enabled
-  let message = '关闭后，谁也问不了助手（正在答的那一句再查系统会被拒），对账单上也不能识别照片、PDF；对话记录、识别记录照常留着，再打开接着用。'
+  let message = '关闭后，谁也问不了助手（正在答的那一句再查系统会被拒），对账单、BOM 表也不能识别照片、PDF；对话记录、识别记录照常留着，再打开接着用。'
   if (on) {
     const c = model.value
     message = `打开后，角色里勾了"使用智能助手"的人能点页面右下角的助手图标、或在 ${shortcut('K')} 里问助手（只能查、不能改）；`
-      + '对账单上能识别对方的照片、PDF。'
+      + '对账单、BOM 表能识别照片、PDF。'
     if (!c?.assistantReady && !c?.visionReady) {
-      message += '下面的模型服务还没填好，填好之前助手是灰的、对账单上不能识别。'
+      message += '下面的模型服务还没填好，填好之前助手是灰的、对账单和 BOM 表不能识别。'
     } else if (c.mode === 'self-hosted') {
-      message += `问题、查到的数据和对账单照片发给公司内网部署的模型（${host.value}），不出公司。`
+      message += `问题、查到的数据和对账单、BOM 表的照片发给公司内网部署的模型（${host.value}），不出公司。`
     } else {
-      message += `问题、助手查到的数据和对账单照片会发给外部的模型服务（${host.value}），数据离开公司。`
+      message += `问题、助手查到的数据和对账单、BOM 表的照片会发给外部的模型服务（${host.value}），数据离开公司。`
     }
   }
   try {
@@ -192,7 +193,7 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
 
 <template>
   <div>
-    <PageHeader title="AI 功能" sub="一个开关、一个模型服务，管助手和对账单识别；改了立刻生效" />
+    <PageHeader title="AI 功能" sub="一个开关、一个模型服务，管助手和照片、PDF 识别；改了立刻生效" />
 
     <div class="page">
       <section v-loading="loading" class="panel switch-row">
@@ -221,7 +222,7 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
           <div class="status-line">
             <span>助手</span>
             <StatusTag :tone="model.assistantReady ? 'done' : 'off'">{{ model.assistantReady ? model.assistantModel : '没填' }}</StatusTag>
-            <span>对账单识别</span>
+            <span>照片、PDF 识别</span>
             <StatusTag :tone="model.visionReady ? 'done' : 'off'">{{ model.visionReady ? model.visionModel : '没填' }}</StatusTag>
             <span>助手服务</span>
             <StatusTag :tone="serviceText.tone">{{ serviceText.label }}</StatusTag>
@@ -266,19 +267,26 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
       </el-table>
 
       <div class="list-head">
-        <h3>最近的对账单识别</h3>
+        <h3>最近的识别</h3>
         <el-button icon="Refresh" :loading="tasksLoading" @click="search">刷新</el-button>
       </div>
-      <el-table v-loading="tasksLoading" :data="list" scrollbar-always-on empty-text="还没识别过：对账单详情里点「识别照片、PDF」才有">
+      <el-table v-loading="tasksLoading" :data="list" scrollbar-always-on empty-text="还没识别过：对账单详情里点「识别照片、PDF」、物料清单导入里点「传照片、PDF」才有">
         <el-table-column label="时间" width="150">
           <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
         </el-table-column>
-        <el-table-column label="对账单" width="150" class-name="code">
+        <el-table-column label="识别的" width="80">
+          <template #default="{ row }">{{ (row as OcrTaskRow).kind === 'BOM' ? 'BOM 表' : '对账单' }}</template>
+        </el-table-column>
+        <el-table-column label="单据" width="150" class-name="code">
           <template #default="{ row }">
-            <router-link class="link" :to="`/statements/${row.statementId}`">{{ row.statementNo }}</router-link>
+            <router-link v-if="(row as OcrTaskRow).kind === 'BOM'" class="link"
+              :to="{ path: `/styles/${row.styleId}`, query: { tab: 'techpack', techPackId: row.techPackId } }">{{ row.styleCode }}</router-link>
+            <router-link v-else class="link" :to="`/statements/${row.statementId}`">{{ row.statementNo }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column prop="partnerName" label="供应商" min-width="120" />
+        <el-table-column label="供应商" min-width="120">
+          <template #default="{ row }">{{ row.partnerName ?? '—' }}</template>
+        </el-table-column>
         <el-table-column prop="createByName" label="谁识别的" width="90" />
         <el-table-column prop="pages" label="页数" width="70" class-name="num" align="right" />
         <el-table-column label="用量（token）" width="130" class-name="num" align="right">
@@ -295,7 +303,7 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
         </el-table-column>
         <el-table-column label="状态" width="120" fixed="right">
           <template #default="{ row }">
-            <StatusTag :tone="OCR_TASK_STATUS[(row as OcrTaskRow).status].tone">{{ OCR_TASK_STATUS[(row as OcrTaskRow).status].label }}</StatusTag>
+            <StatusTag :tone="OCR_TASK_STATUS[(row as OcrTaskRow).status].tone">{{ ocrStatusLabel(row as OcrTaskRow) }}</StatusTag>
           </template>
         </el-table-column>
       </el-table>

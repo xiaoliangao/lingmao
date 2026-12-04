@@ -1,7 +1,7 @@
 import { download, http } from '@/utils/request'
 import type { PageResult } from '@/types/system'
 import type {
-  FactoryPerfRow, LineWipRow, OrderMarginPage, OrderMarginQuery, PerfQuery, PerfResult, PurchasePerfRow, StaleMaterialQuery,
+  ArrivalPage, ArrivalQuery, FactoryPerfRow, LineWipRow, OrderMarginPage, OrderMarginQuery, PerfQuery, PerfResult, PurchasePerfRow, StaleMaterialQuery,
   StaleMaterialRow,
 } from '@/types/report'
 import type { PageParams } from './system'
@@ -16,4 +16,6 @@ export const reportApi = {
   staleDays: () => http.get<number>('/api/reports/stale-materials/days'),
   setStaleDays: (days: number) => http.put<void>('/api/reports/stale-materials/days', { days }),
   orderMargins: (params: PageParams & OrderMarginQuery) => http.get<OrderMarginPage>('/api/reports/order-margins', params),
+  /** 采购到货（RFC 023 §18）：采购单每行明细的到货、待送货，带按单位的合计 */
+  purchaseArrival: (params: PageParams & ArrivalQuery) => http.get<ArrivalPage>('/api/reports/purchase-arrival', params),
 }

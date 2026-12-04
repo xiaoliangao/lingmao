@@ -2,7 +2,7 @@
 import ThumbImage from '@/components/ThumbImage.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { routeId } from '@/utils/entityId'
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { materialApi } from '@/api/basic'
@@ -21,7 +21,6 @@ import { useUserStore } from '@/stores/user'
 import { ApiError } from '@/utils/request'
 import { formatDateTime, formatPrice, formatQty } from '@/utils/format'
 import { confirmRemove, orNull, toggleStatus } from '../common'
-import MaterialForm from './MaterialForm.vue'
 import SkuPicker from './SkuPicker.vue'
 import { invalidSpecs, specsOf, type SpecCodeOverrides } from './sku'
 import { useFieldAccess } from '@/composables/useFieldAccess'
@@ -66,6 +65,15 @@ async function load() {
 }
 
 onMounted(load)
+// 从编辑页保存回来、从别的页签切回来：重新取一遍（第一次由上面取）
+let activated = false
+onActivated(() => {
+  if (!activated) {
+    activated = true
+    return
+  }
+  if (!notFound.value) void refresh()
+})
 
 /** 改了东西：重新取一遍，操作记录也刷新 */
 async function refresh() {
@@ -118,7 +126,6 @@ const subLine = computed(() => {
 })
 
 // ---------- 物料本身：编辑、启用停用、删除、图片 ----------
-const formDialog = ref<InstanceType<typeof MaterialForm>>()
 
 async function toggleMaterial() {
   const x = m.value!
@@ -233,7 +240,7 @@ const LOG_ACTIONS = {
         <el-button v-perm="'basic:material:remove'" type="danger" plain @click="removeMaterial">删除</el-button>
         <el-button v-perm="'basic:material:edit'" @click="toggleMaterial">{{ m.status === 1 ? '停用' : '启用' }}</el-button>
         <el-button v-perm="'basic:material:edit'" icon="Plus" @click="openAdd">批量加 SKU</el-button>
-        <el-button v-perm="'basic:material:edit'" type="primary" @click="formDialog?.openEdit(detail!)">编辑</el-button>
+        <el-button v-perm="'basic:material:edit'" type="primary" @click="router.push(`/materials/${id}/edit`)">编辑</el-button>
       </template>
     </PageHeader>
 
@@ -331,7 +338,6 @@ const LOG_ACTIONS = {
       </aside>
     </div>
 
-    <MaterialForm ref="formDialog" @saved="refresh" />
 
     <el-dialog v-model="addVisible" :title="`给 ${m?.code ?? ''} 批量加 SKU`" width="min(640px, 96vw)" :before-close="addGuard.beforeClose">
       <SkuPicker v-if="m" v-model:color-ids="addForm.colorIds" v-model:specs="addForm.specs" v-model:spec-codes="addForm.specCodes" :material-code="m.code" :existing="existingCodes" />

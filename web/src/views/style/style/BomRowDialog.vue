@@ -3,13 +3,12 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { materialApi } from '@/api/basic'
 import { techPackApi } from '@/api/techpack'
-import DataPick from '@/components/DataPick.vue'
-import DictSelect from '@/components/DictSelect.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
+import BomPartSelect from './BomPartSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
-import { MATERIAL_SOURCE_LABEL, type ColorOption, type MaterialPickRow, type MaterialSku, type MaterialSource } from '@/types/basic'
-import type { StylePickRow } from '@/types/style'
+import { MATERIAL_SOURCE_LABEL, type ColorOption, type MaterialGroupPickRow, type MaterialSku, type MaterialSource } from '@/types/basic'
 import {
   BOM_SKU_MODE,
   BOM_USAGE_MODE,
@@ -248,22 +247,28 @@ watch(
 )
 
 /** 从物料库换一种物料：配料清空，按选的 SKU 先配上，再整套取默认值 */
-async function onPickMaterial(rows: MaterialPickRow[] | StylePickRow[]) {
-  const picked = (rows as MaterialPickRow[])[0]
+async function onPickMaterial(rows: PickedRows) {
+  const picked = (rows as MaterialGroupPickRow[])[0]
   if (!picked) return
   Object.keys(skuMap).forEach((k) => delete skuMap[k])
   Object.assign(form, {
     materialId: picked.materialId,
-    materialCode: picked.materialCode,
-    materialName: picked.materialName,
+    materialCode: picked.code,
+    materialName: picked.name,
     materialType: picked.materialType,
-    unit: picked.stockUnit,
+    unit: picked.unit,
     supplierId: null,
     supplierName: null,
   })
   await loadMaterialSkus(picked.materialId)
-  if (form.skuMode === 'FIXED') skuMap.FIXED = { materialSkuId: picked.skuId, refPrice: null }
-  else autoMatch()
+  // 新加的行按物料定配料方式（RFC 023 §15）：有几个颜色的随款色，否则固定；改已有的行不动用户选的方式
+  const colored = new Set(picked.skus.map((k) => k.colorId).filter(Boolean)).size > 1
+  if (!props.editingRow && colored && form.skuMode === 'FIXED') form.skuMode = 'BY_COLOR'
+  if (form.skuMode === 'FIXED') {
+    if (picked.skus.length === 1) skuMap.FIXED = { materialSkuId: picked.skus[0]!.id, refPrice: null }
+  } else {
+    autoMatch()
+  }
   await applyDefaults(true)
 }
 
@@ -357,7 +362,7 @@ function submit() {
   >
     <el-form label-position="top" class="form-grid">
       <el-form-item label="部位">
-        <DictSelect v-model="form.part" type="bom_part" />
+        <BomPartSelect v-model="form.part" />
       </el-form-item>
       <el-form-item label="物料">
         <div class="mat-box">
@@ -448,7 +453,7 @@ function submit() {
     </template>
   </el-dialog>
 
-  <DataPick v-model="picking" kind="sku" single :params="pickParams" @pick="onPickMaterial" />
+  <DataPick v-model="picking" kind="material" single :params="pickParams" @pick="onPickMaterial" />
 </template>
 
 <style scoped>

@@ -398,6 +398,14 @@ const matrixColors = computed<MatrixColor[]>(() => {
 })
 const matrixCells = computed<MatrixCell[]>(() => (detail.value?.items ?? []).map((it) => ({ id: it.id, colorId: it.colorId, sizeCode: it.sizeCode })))
 const matrixQtys = computed(() => Object.fromEntries((detail.value?.items ?? []).map((it) => [it.id, it.qty])))
+/** 进度页签"裁剪"那一行展开的裁床数（RFC 023 §21）：登记过的才有 */
+const cutQtys = computed(() => Object.fromEntries((detail.value?.items ?? []).filter((it) => it.cutQty != null).map((it) => [it.id, it.cutQty!])))
+const hasCut = computed(() => Object.keys(cutQtys.value).length > 0)
+const cutOpen = ref(false)
+const cutSub = (itemId: string) => {
+  const it = detail.value?.items.find((x) => x.id === itemId)
+  return it ? `件数 ${it.qty}` : null
+}
 const lineSub = (itemId: string) => {
   if (!audited.value) return null
   const it = detail.value?.items.find((x) => x.id === itemId)
@@ -490,7 +498,8 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
                     <strong>{{ n.nodeName }}</strong>
                     <span class="dim num small">计划 {{ formatDate(n.planStart).slice(5) }} ~ {{ formatDate(n.planFinish).slice(5) }}</span>
                     <span class="num small">实际 {{ nodeDateText(n) }}</span>
-                    <span v-if="n.doneQty !== null" class="num small">完成 {{ formatQty(n.doneQty) }} 件</span>
+                    <span v-if="n.doneQty !== null" class="num small">{{ n.nodeCode === 'CUT' ? '裁了' : '完成' }} {{ formatQty(n.doneQty) }} 件</span>
+                    <button v-if="n.nodeCode === 'CUT' && hasCut" type="button" class="link-btn small" @click.stop="cutOpen = !cutOpen">{{ cutOpen ? '收起颜色尺码' : '看颜色尺码' }}</button>
                     <span class="gap" />
                     <span v-if="n.state === 'LATE'" class="danger small">{{ n.actualFinish ? `晚了 ${n.lateDays ?? 0} 天` : `延期 ${n.lateDays ?? 0} 天` }}</span>
                     <span v-else-if="n.state === 'WARN'" class="warn small">临期</span>
@@ -500,6 +509,9 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
                   <div v-if="nodeLastText(n) || n.reportCount > 1" class="tl-sub dim">
                     {{ nodeLastText(n) }}
                     <button v-if="n.reportCount > 1" type="button" class="link-btn" @click.stop="openHistory(n)">汇报记录 {{ n.reportCount }} 次</button>
+                  </div>
+                  <div v-if="n.nodeCode === 'CUT' && hasCut && cutOpen" class="tl-cut" @click.stop>
+                    <SkuMatrix :model-value="cutQtys" :sizes="detail.sizes" :colors="matrixColors" :skus="matrixCells" readonly :sub="cutSub" />
                   </div>
                   <p v-if="n.remark" class="tl-rmk">{{ n.remark }}</p>
                   <div v-if="n.photos.length" class="pics">
@@ -791,6 +803,8 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
         :company-id="detail.companyId"
         :total-qty="detail.totalQty"
         :nodes="detail.nodes"
+        :items="detail.items"
+        :sizes="detail.sizes"
         :plan-revision="detail.planRevision"
         :initial-node-id="targetNodeId"
         @updated="refresh"
@@ -824,6 +838,9 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
                 <template v-if="h.doneQty !== null"> · {{ formatQty(h.doneQty) }} 件</template>
               </span>
               <span class="dim small"> · {{ h.createByName ?? '—' }} {{ formatDateTime(h.createTime) }}</span>
+            </div>
+            <div v-if="h.cutItems?.length" class="small hist-cut">
+              裁床数：<span v-for="c in h.cutItems" :key="c.skuCode" class="num">{{ c.colorName }} {{ c.sizeCode }} {{ c.cutQty == null ? '清空' : formatQty(c.cutQty) }}</span>
             </div>
             <div v-if="h.remark" class="small">{{ h.remark }}</div>
             <div v-if="h.photos.length" class="pics">
@@ -1167,5 +1184,13 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
 
 .ledger-btn {
   margin-left: auto;
+}
+.tl-cut {
+  margin-top: 8px;
+  cursor: default;
+}
+
+.hist-cut span + span::before {
+  content: '、';
 }
 </style>

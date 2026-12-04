@@ -3,7 +3,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { warehouseApi } from '@/api/basic'
 import { fgDocApi as fgDocApiBase, fgStockApi } from '@/api/fg'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import SkuMatrix, { type MatrixCell } from '@/components/SkuMatrix.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
@@ -14,7 +14,6 @@ import { useUserStore } from '@/stores/user'
 import type { WarehouseOption } from '@/types/basic'
 import { FG_DOC_TYPE, type FgDocDetail, type FgDocItemForm, type FgDocType, type FgShipOrderOption, type FgShipPrefill, type FgStyleOption } from '@/types/fg'
 import type { StylePickRow } from '@/types/style'
-import type { MaterialPickRow } from '@/types/basic'
 import { isFutureBusinessDay } from '@/utils/businessDate'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { formatQty } from '@/utils/format'
@@ -168,7 +167,7 @@ async function init() {
 }
 
 // ---------- 其他入库、其他出库：选款 ----------
-async function onPicked(rows: MaterialPickRow[] | StylePickRow[]) {
+async function onPicked(rows: PickedRows) {
   const ids = (rows as StylePickRow[]).map((r) => r.id)
   if (!ids.length) return
   const options = await fgDocApi.styleOptions(ids)

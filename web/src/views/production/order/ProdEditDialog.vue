@@ -68,7 +68,7 @@ const form = reactive({
 const guard = useUnsavedChanges(form, visible)
 const kindMeta = computed(() => PRODUCTION_KIND[props.doc.kind])
 
-/** 外发加工单：FULL 以外的；成品采购单固定包工包料、灰掉 */
+/** 外发加工单：FULL 以外的；成品采购单固定经销、灰掉 */
 const modeOptions = computed(() =>
   modes.enabled.value.filter((m) => (props.doc.kind === 'BUY' ? m.value === PROCESS_MODE_FULL : m.value !== PROCESS_MODE_FULL)),
 )

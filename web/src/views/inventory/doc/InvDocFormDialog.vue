@@ -4,7 +4,7 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { companyApi, warehouseApi } from '@/api/basic'
 import { invDocApi as invDocApiBase, stockApi } from '@/api/inventory'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
@@ -14,7 +14,6 @@ import { useUserStore } from '@/stores/user'
 import type { CompanyOption, MaterialPickRow, WarehouseOption } from '@/types/basic'
 import { INV_DOC_TYPE, type InvDocDetail, type InvDocItemForm, type InvDocType } from '@/types/inventory'
 import type { IssueOption } from '@/types/production'
-import type { StylePickRow } from '@/types/style'
 import { formatMoney, formatQty } from '@/utils/format'
 import { lineAmount as amountOf } from '@/utils/money'
 import { orNull } from '@/views/basic/common'
@@ -227,7 +226,7 @@ watch(
   },
 )
 
-async function onPickedSkus(rows: MaterialPickRow[] | StylePickRow[]) {
+async function onPickedSkus(rows: PickedRows) {
   for (const r of rows as MaterialPickRow[]) {
     lines.value.push({
       id: null,

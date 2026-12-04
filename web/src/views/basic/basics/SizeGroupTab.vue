@@ -5,6 +5,7 @@ import { sizeGroupApi } from '@/api/basic'
 import type { SizeGroup } from '@/types/basic'
 import FilterBar from '@/components/FilterBar.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import ImportDialog from '@/components/ImportDialog.vue'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { confirmRemove, orNull, toggleStatus } from '../common'
 
@@ -26,10 +27,16 @@ async function load() {
 
 onMounted(load)
 
-/** 和后端一样拆尺码：空格、逗号、顿号隔开，转大写，去掉重复的 */
+/**
+ * 和后端一样拆尺码（RFC 023 §6）：空格（含全角）、换行、中英文逗号、顿号、中英文分号、竖线隔开，几个连着的算一个；
+ * 斜杠不拆（160/64A 是一个尺码）。转大写，去掉重复的
+ */
 function splitSizes(text: string) {
-  return [...new Set(text.split(/[\s,，、]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))]
+  return [...new Set(text.split(/[\s,，、;；|｜]+/).map((s) => s.trim().toUpperCase()).filter(Boolean))]
 }
+
+// ---------- 批量导入（RFC 023 §6）：一行一组，名称已有的只补没有的尺码 ----------
+const importVisible = ref(false)
 
 // ---------- 新建 ----------
 const createVisible = ref(false)
@@ -111,6 +118,7 @@ async function remove(row: SizeGroup) {
 <template>
   <FilterBar>
     <template #right>
+      <el-button v-perm="'basic:basics:add'" icon="Upload" @click="importVisible = true">导入</el-button>
       <el-button v-perm="'basic:basics:add'" type="primary" icon="Plus" @click="openCreate">新增尺码组</el-button>
     </template>
   </FilterBar>
@@ -176,6 +184,14 @@ async function remove(row: SizeGroup) {
       <el-button type="primary" @click="append">追加</el-button>
     </template>
   </el-dialog>
+
+  <ImportDialog
+    v-model="importVisible"
+    title="导入尺码组"
+    :template-url="sizeGroupApi.importTemplateUrl"
+    :import-url="sizeGroupApi.importUrl"
+    @success="load"
+  />
 </template>
 
 <style scoped>

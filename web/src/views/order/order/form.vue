@@ -6,7 +6,7 @@ import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { orderApi as orderApiBase } from '@/api/order'
 import BlankState from '@/components/BlankState.vue'
-import DataPick from '@/components/DataPick.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SkuMatrix from '@/components/SkuMatrix.vue'
@@ -17,7 +17,6 @@ import { addDaysStr, reloadOnConflict, showSilentError, todayStr } from '@/compo
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
-import type { MaterialPickRow } from '@/types/basic'
 import type { OrderDetail, OrderForm, OrderItemForm, OrderStyleOption } from '@/types/order'
 import { STYLE_STATUS, type StylePickRow } from '@/types/style'
 import type { FileVO } from '@/types/system'
@@ -35,7 +34,7 @@ const orderApi = bindCompanyApi(orderApiBase, () => savedCompanyId.value ?? head
  * - 单头两列；主体空着 = 后端用我的默认主体（登录信息里没有默认主体，前端选不上）
  * - 一个款一块，逐 SKU 保存单价/交期/备注；整款与尺码输入仅在显式应用时修改对应 SKU。
  * - 新建页带 ?styleId= 先把这个款加进来（款式详情的"下订单"）；页签留着时再带别的款进来，加到后面
- * - 翻单、补单（RFC 016 §2）：/orders/<原单 id>/repeat | replenish，照原单填单头和明细（单价照原单，看不到销售价的
+ * - 返单（RFC 016 §2，RFC 023 §19 把翻单、补单合成返单）：/orders/<原单 id>/repeat，照原单填单头和明细（单价照原单，看不到销售价的
  *   原单价本来就是空的）；不带合同号、交期、行交期、附件；停用的款、不能下的颜色（停用、新资料包没配料）、停用的 SKU 不带，
  *   顶上提示是哪几个。存的时候带 sourceOrderId。地址里就有原单，keep-alive 和本地草稿都按地址分，不会和别的新建串
  * - 存草稿 / 提交审核：新建成功后不管提交过没过，这张草稿已经有了——提交没过就转到它的编辑页再弹原因，
@@ -47,12 +46,10 @@ const tabs = useTabsStore()
 const user = useUserStore()
 
 const path = route.path
-/** 翻单、补单（RFC 016 §2）：/orders/<原单 id>/repeat | replenish，每张原单自己一个页签 */
-type CopyType = 'REPEAT' | 'REPLENISH'
-const copyMatch = /^\/orders\/(\d+)\/(repeat|replenish)$/.exec(path)
-const copySource: { from: string; type: CopyType } | null = copyMatch
-  ? { from: copyMatch[1]!, type: copyMatch[2] === 'repeat' ? 'REPEAT' : 'REPLENISH' }
-  : null
+/** 返单（RFC 016 §2、RFC 023 §19）：/orders/<原单 id>/repeat，每张原单自己一个页签；订单类型带返单 */
+type CopyType = 'REORDER'
+const copyMatch = /^\/orders\/(\d+)\/repeat$/.exec(path)
+const copySource: { from: string; type: CopyType } | null = copyMatch ? { from: copyMatch[1]!, type: 'REORDER' } : null
 const id = !copySource && route.params.id ? routeId(route.params.id) : null
 const editing = id !== null
 
@@ -80,7 +77,7 @@ const head = reactive({
   companyId: user.defaultCompanyId,
   customerId: null as string | null,
   customerOrderNo: null as string | null,
-  orderType: 'STOCK',
+  orderType: 'FIRST',
   brand: null as string | null,
   contractNo: '',
   orderDate: todayStr(),
@@ -91,7 +88,7 @@ const head = reactive({
   deliveryReq: '',
   remark: '',
 })
-/** 编辑时业务员、跟单员的名字（UserSelect 还没搜过，不知道 id 叫什么） */
+/** 编辑时商品专员、跟单员的名字（UserSelect 还没搜过，不知道 id 叫什么） */
 const names = reactive({ sales: user.info?.nickname ?? null, merch: user.info?.nickname ?? null })
 
 const files = ref<FileVO[]>([])
@@ -135,7 +132,14 @@ function blockAmount(b: StyleBlock): number {
 const totalQty = computed(() => blocks.value.reduce((s, b) => s + blockQty(b), 0))
 const totalAmount = computed(() => blocks.value.reduce((s, b) => s + blockAmount(b), 0))
 
-const pricePlaceholder = (opt: OrderStyleOption) => (opt.tagPrice == null ? '' : `吊牌价 ${formatPrice(opt.tagPrice)}`)
+/** 单价格子的提示：这个款（按尺码填时是这个尺码）启用 SKU 的吊牌价，几个不一样写范围；SKU 都没填用款式的（RFC 023 §14） */
+function pricePlaceholder(opt: OrderStyleOption, size?: string) {
+  const prices = opt.skus.filter((k) => k.status === 1 && (!size || k.sizeCode === size) && k.tagPrice != null).map((k) => k.tagPrice!)
+  if (!prices.length) return opt.tagPrice == null ? '' : `吊牌价 ${formatPrice(opt.tagPrice)}`
+  const min = Math.min(...prices)
+  const max = Math.max(...prices)
+  return min === max ? `吊牌价 ${formatPrice(min)}` : `吊牌价 ${formatPrice(min)}–${formatPrice(max)}`
+}
 
 /** 打开"按尺码填单价"：每个码先带统一单价，关掉时不动统一单价 */
 function onBySizeChange(b: StyleBlock, on: boolean) {
@@ -152,7 +156,7 @@ async function appendStyles(styleIds: string[]) {
   }
 }
 
-function onPickedStyles(rows: MaterialPickRow[] | StylePickRow[]) {
+function onPickedStyles(rows: PickedRows) {
   const picked = rows as StylePickRow[]
   if (new Set(picked.map((r) => r.productLine)).size > 1) {
     ElMessage.warning('一张订单只能放一条品类线的款，这次挑的里有几条线的：分开下单')
@@ -164,8 +168,8 @@ function onPickedStyles(rows: MaterialPickRow[] | StylePickRow[]) {
 
 const queryStyleId = (value: unknown) => (typeof value === 'string' && /^\d+$/.test(value) ? value : null)
 
-// ---------- 翻单、补单（RFC 016 §2） ----------
-const COPY_LABEL: Record<CopyType, string> = { REPEAT: '翻单', REPLENISH: '补单' }
+// ---------- 返单（RFC 016 §2、RFC 023 §19） ----------
+const COPY_LABEL: Record<CopyType, string> = { REORDER: '返单' }
 /** 原单加载好了才有：存的时候带它的 id */
 const copyFrom = ref<{ id: string; no: string; type: CopyType } | null>(null)
 
@@ -332,7 +336,7 @@ function buildItems(): OrderItemForm[] {
 
 function buildForm(): OrderForm | null {
   if (!head.companyId || !head.orderType || !head.orderDate || !head.requiredDate || !head.salesId || !head.merchId || !head.currency) {
-    ElMessage.warning('主体、订单类型、下单日期、要求交期、业务员、跟单员、币种要填')
+    ElMessage.warning('主体、订单类型、下单日期、要求交期、商品专员、跟单员、币种要填')
     return null
   }
   const items = buildItems()
@@ -454,7 +458,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
         <el-form-item label="要求交期" required>
           <el-date-picker v-model="head.requiredDate" type="date" value-format="YYYY-MM-DD" :clearable="false" />
         </el-form-item>
-        <el-form-item label="业务员" required>
+        <el-form-item label="商品专员" required>
           <UserSelect v-model="head.salesId" :label="names.sales" />
         </el-form-item>
         <el-form-item label="跟单员" required>
@@ -527,7 +531,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
               <tr class="price-row">
                 <td class="dim">单价</td>
                 <td v-for="sz in sizes" :key="sz">
-                  <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt)" />
+                  <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt, sz)" />
                   <el-button :data-testid="`order-apply-size-price-${sz}`" size="small" link @click="applyPrice(b, sz)">应用本尺码</el-button>
                 </td>
                 <td />

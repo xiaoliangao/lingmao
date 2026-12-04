@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextNewPath } from '@/utils/newTab'
 import { useUserStore } from '@/stores/user'
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
@@ -171,7 +172,7 @@ async function exportPicked() {
     <PageHeader>
       <template #actions>
         <el-button v-perm="'purchase:order:export'" icon="Download" :loading="exporting" @click="exportFile">导出</el-button>
-        <el-button v-perm="'purchase:order:add'" type="primary" icon="Plus" @click="router.push('/purchases/new')">新建采购单</el-button>
+        <el-button v-perm="'purchase:order:add'" type="primary" icon="Plus" @click="router.push(nextNewPath('/purchases/new'))">新建采购单</el-button>
       </template>
     </PageHeader>
 

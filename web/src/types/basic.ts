@@ -236,6 +236,35 @@ export interface MaterialPickRow {
   image: Attachment | null
 }
 
+/** 按物料挑（物料清单选料，RFC 023 §15）：一个物料一行，带它启用的 SKU */
+export interface MaterialGroupPickRow {
+  materialId: string
+  code: string
+  name: string
+  categoryName: string
+  materialType: string
+  /** 库存单位 */
+  unit: string
+  defaultSupplierId: string | null
+  defaultSupplierName: string | null
+  /** 参考单价，看成本才有 */
+  refPrice?: number | null
+  image: Attachment | null
+  /** 启用的 SKU，按 SKU 码排 */
+  skus: MaterialGroupPickSku[]
+}
+
+export interface MaterialGroupPickSku {
+  id: string
+  code: string
+  colorId: string | null
+  colorCode: string | null
+  colorName: string | null
+  colorHex: string | null
+  spec: string | null
+  status: EnableStatus
+}
+
 /** 建档查重的一条（只提示不拦） */
 export interface MaterialDup {
   id: string

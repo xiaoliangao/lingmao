@@ -114,7 +114,7 @@ const filtered = computed(
 )
 const emptyText = computed(() => {
   if (filtered.value) return '没有符合条件的：换个分段，或者清空筛选'
-  if (query.mine) return '没有你是制单人、业务员或跟单员的在手订单'
+  if (query.mine) return '没有你是制单人、商品专员或跟单员的在手订单'
   return '没有在手的需求订单：订单审核以后才出现在这里，做完了就不再列'
 })
 
@@ -191,8 +191,8 @@ function riskTags(row: OrderProgressRow): { label: string; tone: 'danger' | 'pen
       <FilterItem label="交期" :text="formatDateRange(dueRange)" @clear="onDueChange(null)">
         <DateRange :model-value="dueRange" @update:model-value="onDueChange" />
       </FilterItem>
-      <FilterItem label="业务员" :text="query.salesId ? (salesName ?? '已选') : ''" @clear="query.salesId = undefined">
-        <UserSelect v-model="query.salesId" v-model:label="salesName" clearable placeholder="全部业务员" />
+      <FilterItem label="商品专员" :text="query.salesId ? (salesName ?? '已选') : ''" @clear="query.salesId = undefined">
+        <UserSelect v-model="query.salesId" v-model:label="salesName" clearable placeholder="全部商品专员" />
       </FilterItem>
       <FilterItem label="跟单员" :text="query.merchId ? (merchName ?? '已选') : ''" @clear="query.merchId = undefined">
         <UserSelect v-model="query.merchId" v-model:label="merchName" clearable placeholder="全部跟单员" />

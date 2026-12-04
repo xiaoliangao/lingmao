@@ -1,11 +1,12 @@
 <script setup lang="ts">
+import { nextNewPath } from '@/utils/newTab'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { businessToday } from '@/utils/businessDate'
 import { computed, onActivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import type { TableColumnCtx, TableInstance } from 'element-plus'
 import { categoryApi } from '@/api/basic'
-import { styleApi } from '@/api/style'
+import { styleApi, type StyleQuery } from '@/api/style'
 import type { TreeNode } from '@/types/basic'
 import { STYLE_STATUS, TECH_PACK_STATUS, type StyleRow, type StyleStatus, type TechPackStatus } from '@/types/style'
 import PageHeader from '@/components/PageHeader.vue'
@@ -175,6 +176,20 @@ async function exportPicked() {
 }
 
 const importVisible = ref(false)
+
+// ---------- SKU 价格（RFC 023 §14）：价格在 SKU 上，列表的吊牌价是最低到最高 ----------
+const tagText = (r: { tagPrice: number | null; tagPriceMax: number | null }) =>
+  r.tagPrice == null ? '' : r.tagPriceMax != null && r.tagPriceMax !== r.tagPrice ? `${formatPrice(r.tagPrice)}–${formatPrice(r.tagPriceMax)}` : formatPrice(r.tagPrice)
+const exportingPrices = ref(false)
+async function exportSkuPrices() {
+  exportingPrices.value = true
+  try {
+    const params = Object.fromEntries(Object.entries(query).filter(([, v]) => v !== '' && v != null))
+    await styleApi.exportSkuPrices(params as StyleQuery)
+  } finally {
+    exportingPrices.value = false
+  }
+}
 </script>
 
 <template>
@@ -183,11 +198,12 @@ const importVisible = ref(false)
       <template #actions>
         <el-button v-perm="'style:style:import'" icon="Upload" @click="importVisible = true">导入</el-button>
         <el-button v-perm="'style:style:export'" icon="Download" :loading="exporting" @click="exportFile">导出</el-button>
-        <el-button v-perm="'style:style:add'" type="primary" icon="Plus" @click="router.push('/styles/new')">新建款式</el-button>
+        <el-button v-perm="'style:style:export'" icon="Download" :loading="exportingPrices" title="一个 SKU 一行、7 种价格，按现在的筛选条件" @click="exportSkuPrices">导出 SKU 价格</el-button>
+        <el-button v-perm="'style:style:add'" type="primary" icon="Plus" @click="router.push(nextNewPath('/styles/new'))">新建款式</el-button>
       </template>
     </PageHeader>
 
-    <FilterBar v-model:keyword="query.keyword" placeholder="款号、名称、花名、品名" @search="search">
+    <FilterBar v-model:keyword="query.keyword" placeholder="款号、名称、简称" @search="search">
       <template #left>
         <el-segmented v-model="query.status" :options="STATUS_OPTIONS" @change="search" />
       </template>
@@ -247,7 +263,7 @@ const importVisible = ref(false)
           <span class="line">
             <span class="code">{{ s.code }}</span>
             <span class="gap" />
-            <span class="dim num">{{ s.tagPrice == null ? '' : formatPrice(s.tagPrice) }}</span>
+            <span class="dim num">{{ tagText(s) }}</span>
           </span>
           <span class="ell">{{ s.name }}<span v-if="s.aliasName" class="dim"> · {{ s.aliasName }}</span></span>
           <span class="line">
@@ -303,8 +319,8 @@ const importVisible = ref(false)
           <StatusTag :tone="TECH_PACK_STATUS[row.techPackStatus as TechPackStatus].tone">{{ TECH_PACK_STATUS[row.techPackStatus as TechPackStatus].label }}</StatusTag>
         </template>
       </el-table-column>
-      <el-table-column label="吊牌价" width="96" class-name="num" align="right">
-        <template #default="{ row }">{{ row.tagPrice == null ? '—' : formatPrice(row.tagPrice) }}</template>
+      <el-table-column label="吊牌价" width="130" class-name="num" align="right">
+        <template #default="{ row }">{{ tagText(row as StyleRow) || '—' }}</template>
       </el-table-column>
       <el-table-column label="设计师" min-width="80">
         <template #default="{ row }">{{ row.designerName ?? '—' }}</template>

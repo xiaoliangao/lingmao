@@ -1,33 +1,41 @@
 <script setup lang="ts">
-import { computed, reactive, ref } from 'vue'
+import { computed, onMounted, reactive, ref } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { categoryTreeApi, supplierApi } from '@/api/supplier'
-import type { CategoryNode, SupplierDetail, SupplierForm, SupplierSaveResult } from '@/types/supplier'
+import type { CategoryNode, SupplierDetail, SupplierForm } from '@/types/supplier'
 import { useUserStore } from '@/stores/user'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import BlankState from '@/components/BlankState.vue'
 import DictSelect from '@/components/DictSelect.vue'
+import PageHeader from '@/components/PageHeader.vue'
+import { useTabsStore } from '@/stores/tabs'
+import { routeId } from '@/utils/entityId'
+import { ApiError } from '@/utils/request'
 import UserSelect from '@/components/UserSelect.vue'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
 const { canSeeSupplierContact } = useFieldAccess()
 
 /**
- * 新建、编辑供应商（RFC 004 §12）。编码自动编、状态走准入审批和停用拉黑，都不在这里改。
+ * 新建、编辑供应商（RFC 004 §12）：/suppliers/new、/suppliers/new/2、/suppliers/:id/edit。RFC 023 §2 从对话框改成整页，
+ * 能并排开几个新建；一个地址一个页签（router/index.ts 的 DETAIL_ROUTES），id 在这里取一次。
+ * 编码自动编、状态走准入审批和停用拉黑，都不在这里改。
  * 待准入以外的状态，★ 字段（全称、信用代码、结算、账期、发票、税率、银行三项）改了先挂起，另一个有准入权限的人批了才生效：
  * 这些字段旁边标"改了要审批"。信用代码原来是空的，补上直接生效（11-15 用户定），不标。
  * 账号：没有 bank 权限的人只读（后端也不收）；有的人打开编辑时取一次全号填进来（会记一条"查看银行账号"的日志）
- *
- *   const formRef = ref<InstanceType<typeof SupplierFormDialog>>()
- *   formRef.value?.open()            新建
- *   formRef.value?.open(detail)      编辑
- *   <SupplierFormDialog ref="formRef" @saved="onSaved" />
  */
-const emit = defineEmits<{ saved: [result: SupplierSaveResult, created: boolean] }>()
+const route = useRoute()
+const router = useRouter()
+const tabs = useTabsStore()
+const path = route.path
+const editId = route.params.id ? routeId(route.params.id) : null
+const notFound = ref(false)
+const loaded = ref(false)
 
 const store = useUserStore()
 const canSeeBank = computed(() => store.hasPerm('supplier:supplier:bank'))
 
-const visible = ref(false)
 const saving = ref(false)
 const editing = ref<SupplierDetail | null>(null)
 const formRef = ref<FormInstance>()
@@ -42,7 +50,7 @@ function blank(): SupplierForm {
 }
 
 const form = reactive<SupplierForm>(blank())
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form)
 
 const rules: FormRules = {
   name: [{ required: true, message: '请填全称', trigger: 'blur' }],
@@ -125,8 +133,27 @@ async function open(detail?: SupplierDetail) {
   if (!detail && lines.only.value) values.productLines = [lines.only.value]
   Object.assign(form, values)
   void loadTree()
-  visible.value = true
+  if (detail) tabs.rename(path, `编辑供应商 ${detail.shortName}`)
 }
+
+onMounted(async () => {
+  try {
+    await open(editId ? await supplierApi.get(editId) : undefined)
+    loaded.value = true
+    guard.markSaved()
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 404) notFound.value = true
+    else throw e
+  }
+})
+
+/** 去别的页，关掉这个表单页签（取消是明确不要了，不再问） */
+async function leave(to: string) {
+  guard.markSaved()
+  await router.push(to)
+  tabs.close(path, to)
+}
+const backTo = editId ? `/suppliers/${editId}` : '/suppliers'
 
 /** 空串 → null，字符串去掉首尾空格：后端"空 = 还没有" */
 function payload(): SupplierForm {
@@ -151,7 +178,6 @@ async function save() {
   try {
     const current = editing.value
     const result = current ? await supplierApi.update(current.id, payload()) : await supplierApi.create(payload())
-    visible.value = false
     if (!current) {
       ElMessage.success(`${form.shortName.trim()} 已建好，待准入；资料补齐后点「申请准入」`)
     } else if (result.pending.length > 0) {
@@ -159,22 +185,29 @@ async function save() {
     } else {
       ElMessage.success('已保存')
     }
-    emit('saved', result, !current)
+    await leave(`/suppliers/${result.id}`)
   } finally {
     saving.value = false
   }
 }
 
-defineExpose({ open })
 </script>
 
 <template>
-  <el-dialog
-    v-model="visible"
-    :title="editing ? `编辑供应商 ${editing.code}` : '新建供应商'"
-    width="min(680px, 94vw)"
-    :before-close="guard.beforeClose"
-  >
+  <div>
+    <PageHeader :title="editing ? `编辑供应商 ${editing.shortName}` : '新建供应商'"
+      :back="{ label: editing ? editing.shortName : '供应商', to: backTo }">
+      <template #actions>
+        <el-button @click="leave(backTo)">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ editing ? '保存' : '新建供应商' }}</el-button>
+      </template>
+    </PageHeader>
+
+    <BlankState v-if="notFound" title="这个供应商不存在，可能已经删了">
+      <el-button @click="leave('/suppliers')">回供应商列表</el-button>
+    </BlankState>
+
+    <div v-else v-loading="!loaded" class="page supplier-form">
     <el-alert
       v-if="editing?.pendingChange"
       type="warning"
@@ -276,14 +309,15 @@ defineExpose({ open })
         <el-input v-model="form.remark" type="textarea" :rows="2" maxlength="500" />
       </el-form-item>
     </el-form>
-    <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">{{ editing ? '保存' : '新建供应商' }}</el-button>
-    </template>
-  </el-dialog>
+    </div>
+  </div>
 </template>
 
 <style scoped>
+.supplier-form {
+  max-width: 760px;
+}
+
 .pending {
   margin-bottom: 14px;
 }

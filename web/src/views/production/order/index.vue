@@ -168,7 +168,7 @@ const filtered = computed(
 const emptyText = computed(() => {
   if (filtered.value) return `没有符合条件的${kindMeta.label}：换个状态，或者清空筛选`
   if (query.mine) return `还没有你跟单、你做的${kindMeta.label}，切到「全部」看所有人的`
-  const tail = kind === 'BUY' ? '，排单时加工方式选包工包料' : ''
+  const tail = kind === 'BUY' ? '，排单时加工方式选经销' : ''
   return `还没有${kindMeta.label}。需求订单审核后，在订单详情里点「排单」生成${tail}`
 })
 

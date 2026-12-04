@@ -7,19 +7,17 @@ import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { techPackApi } from '@/api/techpack'
 import BatchBar from '@/components/BatchBar.vue'
 import BlankState from '@/components/BlankState.vue'
-import DataPick from '@/components/DataPick.vue'
-import DictSelect from '@/components/DictSelect.vue'
+import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { reloadOnConflict, showSilentError } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
-import { MATERIAL_SOURCE_LABEL, type MaterialPickRow } from '@/types/basic'
+import { materialApi } from '@/api/basic'
+import { MATERIAL_SOURCE_LABEL, type MaterialGroupPickRow, type MaterialGroupPickSku } from '@/types/basic'
 import type { FileVO } from '@/types/system'
-import type { StylePickRow } from '@/types/style'
 import {
-  BOM_SKU_MODE,
   COST_MODE,
   PACK_STATUS,
   TECH_PACK_LOG_ACTIONS,
@@ -41,6 +39,8 @@ import { formatDateTime, formatMoney, formatPrice, formatQty } from '@/utils/for
 import { ApiError } from '@/utils/request'
 import { confirmRemove, orNull } from '@/views/basic/common'
 import BomImportDialog, { type BomImportApply } from './BomImportDialog.vue'
+import BomPartSelect from './BomPartSelect.vue'
+import BomSkuCell from './BomSkuCell.vue'
 import BomRowDialog, { type BomDraftRow } from './BomRowDialog.vue'
 import { BOM_OWNERS, BOM_OWNER_TITLE, useBomOwner, type BomOwner } from './bomOwner'
 import TechPackFiles from './TechPackFiles.vue'
@@ -506,7 +506,37 @@ const editingBomIdx = ref<number | null>(null)
 const editingBomRow = computed(() => (editingBomIdx.value != null ? (draft.bomItems[editingBomIdx.value] ?? null) : null))
 const skuPicking = ref(false)
 const importer = ref<InstanceType<typeof BomImportDialog>>()
-const bomSkuIds = computed(() => draft.bomItems.flatMap((b) => b.skus.map((s) => s.materialSkuId)))
+/** 选料弹窗里标"已加"的物料（同一块料能用在几个部位，照样能再勾） */
+const bomMaterialIds = computed(() => [...new Set(draft.bomItems.map((b) => b.materialId))])
+
+/** 物料的启用 SKU，"物料颜色"那一格的下拉用；按物料缓存，选料时带回来的直接放进来 */
+const materialSkuCache = new Map<string, Promise<MaterialGroupPickSku[]>>()
+function materialSkusOf(materialId: string): Promise<MaterialGroupPickSku[]> {
+  let hit = materialSkuCache.get(materialId)
+  if (!hit) {
+    hit = materialApi.get(materialId).then((d) => d.skus)
+    hit.catch(() => materialSkuCache.delete(materialId))
+    materialSkuCache.set(materialId, hit)
+  }
+  return hit
+}
+
+/** 在"物料颜色"格子里换了配料：换进行里，再问一次单价（和"改这一行"里换 SKU 一样，只覆盖单价那几项） */
+async function onBomSkus(row: BomItem, skus: BomSku[]) {
+  row.skus = skus
+  const d = detail.value
+  const read = loadedPackRead
+  if (!d || !read?.current() || !skus.length) return
+  try {
+    const [def] = await read.run(() => techPackApi.bomDefaults(d.id, [{ materialId: row.materialId, supplierId: row.supplierId, skuIds: skus.map((k) => k.materialSkuId) }]))
+    if (!def || !read.current()) return
+    Object.assign(row, { refPrice: def.refPrice, priceSourceId: def.priceSourceId, priceTaxIncluded: def.priceTaxIncluded, priceFreightIncluded: def.priceFreightIncluded })
+    const prices = new Map((def.skuPrices ?? []).map((p) => [p.materialSkuId, p.refPrice]))
+    row.skus.forEach((k) => (k.refPrice = prices.get(k.materialSkuId) ?? null))
+  } catch {
+    // 单价取不到不影响配料，保存时后端会再算
+  }
+}
 /** 新加的行还没有 id：给一个负数当 row-key，保存时不发 id */
 let tempId = 0
 
@@ -581,20 +611,20 @@ function onSaveBomRow(saved: BomDraftRow) {
 }
 
 /**
- * 从物料库一次勾几条加进来（01 §4.4）：一种物料一行。只勾了一个 SKU 的配料方式"固定"；勾了几个的"随款色"，
- * 物料 SKU 的颜色和款色一样就配上，配不上的空着。加完一起问一次默认值；部位要用户自己选
+ * 从物料库一次勾几种物料加进来（01 §4.4，RFC 023 §15）：一种物料一行。只有一个启用 SKU、或者 SKU 不分颜色的配料方式"固定"
+ * （一个 SKU 就配上，几个规格的空着在"物料颜色"里挑）；有几个颜色的"随款色"，和款色同色的配上，配不上的空着标红。
+ * 加完一起问一次默认值；部位要用户自己选
  */
-async function onPickSkus(rows: MaterialPickRow[] | StylePickRow[]) {
+async function onPickMaterials(rows: PickedRows) {
   const d = detail.value
   const read = loadedPackRead
   if (!d || !read?.current()) return
-  const groups = new Map<string, MaterialPickRow[]>()
-  for (const r of rows as MaterialPickRow[]) groups.set(r.materialId, [...(groups.get(r.materialId) ?? []), r])
   const added: BomItem[] = []
-  for (const picked of groups.values()) {
-    const first = picked[0]!
-    const fixed = picked.length === 1
-    const toSku = (p: MaterialPickRow, colorId: string | null): BomSku => {
+  for (const m of rows as MaterialGroupPickRow[]) {
+    materialSkuCache.set(m.materialId, Promise.resolve(m.skus))
+    const colored = new Set(m.skus.map((k) => k.colorId).filter(Boolean))
+    const fixed = colored.size <= 1
+    const toSku = (k: MaterialGroupPickSku, colorId: string | null): BomSku => {
       const color = colorOf(colorId)
       return {
         colorId,
@@ -602,47 +632,47 @@ async function onPickSkus(rows: MaterialPickRow[] | StylePickRow[]) {
         colorName: color?.name ?? null,
         colorHex: color?.hex ?? null,
         sizeCode: null,
-        materialSkuId: p.skuId,
-        skuCode: p.skuCode,
-        skuColorName: p.colorName,
-        skuSpec: p.spec,
+        materialSkuId: k.id,
+        skuCode: k.code,
+        skuColorName: k.colorName,
+        skuSpec: k.spec,
         skuStatus: 1,
         refPrice: null,
-        image: p.image,
+        image: m.image,
       }
     }
     const skus = fixed
-      ? [toSku(first, null)]
+      ? (m.skus.length === 1 ? [toSku(m.skus[0]!, null)] : [])
       : d.colors.flatMap((c) => {
-          const hit = picked.find((p) => p.colorId === c.id)
+          const hit = m.skus.find((k) => k.colorId === c.id)
           return hit ? [toSku(hit, c.id)] : []
         })
     added.push({
       id: String(--tempId),
       seq: 0,
       part: '',
-      materialId: first.materialId,
-      materialCode: first.materialCode,
-      materialName: first.materialName,
-      materialType: first.materialType,
+      materialId: m.materialId,
+      materialCode: m.code,
+      materialName: m.name,
+      materialType: m.materialType,
       materialStatus: 1,
       skuMode: fixed ? 'FIXED' : 'BY_COLOR',
       usageMode: 'UNIFORM',
       usageQty: null,
       sizeUsages: {},
-      unit: first.stockUnit,
+      unit: m.unit,
       lossPct: 0,
       source: 'PURCHASE',
       supplierId: null,
       supplierName: null,
-      refPrice: first.price,
+      refPrice: m.refPrice ?? null,
       priceSourceId: null,
       priceTaxIncluded: true,
       priceFreightIncluded: true,
       remark: null,
       skus,
       unitCost: null,
-      image: first.image,
+      image: m.image,
     })
   }
   draft.bomItems.push(...added)
@@ -674,7 +704,8 @@ async function onPickSkus(rows: MaterialPickRow[] | StylePickRow[]) {
     if (!read.current()) return
     // 取不到默认值也留着这几行，单价、供应商可以自己填
   }
-  ElMessage.success(`加了 ${added.length} 行，选好部位、填上用量`)
+  const unmatched = added.filter((b) => !b.skus.length || (b.skuMode === 'BY_COLOR' && b.skus.length < d.colors.length)).length
+  ElMessage.success(`加了 ${added.length} 行，选好部位、填上用量${unmatched ? `；${unmatched} 行有没配上的颜色，在「物料颜色」里挑` : ''}`)
 }
 
 /**
@@ -714,7 +745,7 @@ async function onImport(payload: BomImportApply) {
       notes.push('核价没加载，表里的加工费、运费没带上')
     }
   }
-  if (payload.file) draft.files.push({ category: 'BOM_SOURCE', ...payload.file })
+  for (const f of payload.files) draft.files.push({ category: 'BOM_SOURCE', ...f })
   ElMessage.success(`${notes.join('；')}。点「保存」才存`)
 }
 
@@ -734,6 +765,7 @@ function bomProblems(b: BomItem): string[] {
   if (!d) return []
   const out: string[] = []
   if (b.materialStatus === 0) out.push('物料已停用')
+  if (b.skuMode === 'FIXED' && !b.skus.length) out.push('没选物料颜色')
   if (b.skuMode === 'BY_COLOR_SIZE') {
     const missing = d.colors.flatMap((color) => d.sizes.filter((size) => !b.skus.some((sku) => sku.colorId === color.id && sku.sizeCode === size)).map((size) => `${color.name}/${size}`))
     if (missing.length) out.push(`${missing.join('、')} 没配料`)
@@ -967,7 +999,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               </el-table-column>
               <el-table-column label="部位" width="110">
                 <template #default="{ row }">
-                  <DictSelect v-if="blk.editable" v-model="row.part" type="bom_part" size="small" placeholder="选部位" :class="{ missing: !row.part }" />
+                  <BomPartSelect v-if="blk.editable" v-model="row.part" size="small" placeholder="选部位" :class="{ missing: !row.part }" />
                   <span v-else>{{ bomParts.labelOf(row.part) }}</span>
                 </template>
               </el-table-column>
@@ -977,11 +1009,9 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                   {{ row.materialName }}
                 </template>
               </el-table-column>
-              <el-table-column label="配料" min-width="170">
+              <el-table-column label="物料颜色" min-width="200" :show-overflow-tooltip="false">
                 <template #default="{ row }">
-                  <span class="dim">{{ BOM_SKU_MODE[(row as BomItem).skuMode] }}</span>
-                  <template v-if="row.skuMode === 'FIXED' && row.skus[0]"> <span class="code">{{ row.skus[0].skuCode }}</span></template>
-                  <template v-else> · {{ row.skus.length }} 个 SKU</template>
+                  <BomSkuCell :row="row as BomItem" :colors="detail.colors" :editable="blk.editable" :load="materialSkusOf" @change="(skus: BomSku[]) => onBomSkus(row as BomItem, skus)" />
                   <div v-for="p in bomProblems(row as BomItem)" :key="p" class="danger small">{{ p }}</div>
                 </template>
               </el-table-column>
@@ -1104,7 +1134,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                     size="small"
                     maxlength="255"
                     :disabled="!editable"
-                    placeholder="备注，如：清加工 38，半包 45"
+                    placeholder="备注，如：车缝 30，后整 8"
                     class="labor-note"
                   />
                 </template>
@@ -1216,9 +1246,9 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
       :editing-row="editingBomRow"
       @save="onSaveBomRow"
     />
-    <DataPick v-model="skuPicking" kind="sku" :have="bomSkuIds" :params="bomPickParams" @pick="onPickSkus" />
+    <DataPick v-model="skuPicking" kind="material" :have="bomMaterialIds" :params="bomPickParams" @pick="onPickMaterials" />
 
-    <BomImportDialog v-if="detail" ref="importer" :pack-id="detail.id" :existing="draft.bomItems.filter((b) => canFillBom(bomOwnerOf(b.materialType))).length" :can-see-cost="canSeeCost" @apply="onImport" />
+    <BomImportDialog v-if="detail" ref="importer" :pack-id="detail.id" :existing="draft.bomItems.filter((b) => canFillBom(bomOwnerOf(b.materialType))).length" :can-see-cost="canSeeCost" :recognizable="detail.bomRecognizable" @apply="onImport" />
   </div>
 </template>
 

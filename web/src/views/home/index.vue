@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextNewPath } from '@/utils/newTab'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { businessToday } from '@/utils/businessDate'
@@ -70,7 +71,7 @@ const quickActions = computed(() => QUICK.filter((a) => store.hasPerm(a.perm)))
 /** 快捷入口：单独成页的（手机报工）和侧边栏一样在新标签里打开 */
 function openQuick(to: string) {
   if (isStandalone(to)) window.open(to, '_blank')
-  else router.push(to)
+  else router.push(to.endsWith('/new') ? nextNewPath(to) : to)
 }
 
 // ---------- 三块分开取 ----------
@@ -294,7 +295,7 @@ const backupLine = computed(() => {
       </template>
       <template #actions>
         <el-button v-perm="'style:style:list'" @click="router.push('/styles')">款式库</el-button>
-        <el-button v-perm="'order:order:add'" type="primary" icon="Plus" @click="router.push('/orders/new')">新建需求订单</el-button>
+        <el-button v-perm="'order:order:add'" type="primary" icon="Plus" @click="router.push(nextNewPath('/orders/new'))">新建需求订单</el-button>
       </template>
     </PageHeader>
 

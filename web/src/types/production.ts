@@ -9,7 +9,7 @@ import type { FileVO } from '@/types/system'
 
 // ---------------------------------------------------------------- 种类、状态
 
-/** 种类：OUTSOURCE 外发加工单（清加工、半包，我方出料）/ BUY 成品采购单（包工包料，工厂买料）。排单时按加工方式定，之后不能改 */
+/** 种类：OUTSOURCE 外发加工单（加工，我方出料）/ BUY 成品采购单（经销，工厂买料）。排单时按加工方式定，之后不能改 */
 export type ProductionKind = 'OUTSOURCE' | 'BUY'
 
 /**
@@ -158,6 +158,8 @@ export interface NodeReport {
   doneQty: number | null
   remark: string | null
   photos: Attachment[]
+  /** "裁剪"节点这次报的裁床数（RFC 023 §21）；别的节点、老记录是 null */
+  cutItems: { skuCode: string; colorName: string; sizeCode: string; cutQty: number | null }[] | null
   createByName: string | null
   /** 2026-11-15 10:30:00 */
   createTime: string
@@ -178,6 +180,11 @@ export interface NodeReportForm {
   remark: string | null
   /** 最多 9 张，追加到这个节点上；先 fileApi.upload 拿 FileVO */
   photos: FileVO[]
+  /**
+   * 只有"裁剪"节点（CUT）发（RFC 023 §21）：到现在为止的裁床数，规则同登记裁床数，只发改了的；
+   * 发了后端不看 doneQty，节点件数 = 所有 SKU 裁床数加起来。别的节点发了回 400
+   */
+  cutItems?: CutQtyForm['items']
 }
 
 export interface NodeReportResult {
@@ -331,14 +338,14 @@ export interface ProductionDetail extends DocHeader<ProductionStatus, Production
   /** 打印用：工厂的联系人、电话，没有是 null */
   factoryContact?: string | null
   factoryPhone?: string | null
-  /** 字典 process_mode：外发加工单只会是清加工、半包，成品采购单只会是 FULL */
+  /** 字典 process_mode：外发加工单是加工（CMT，老单子还有半包 HALF），成品采购单只会是 FULL 经销 */
   processMode: string
   orderId: string
   orderNo: string
   styleId: string
   styleCode: string
   styleName: string
-  /** 花名，没有是 null */
+  /** 简称，没有是 null */
   aliasName: string | null
   /** 字典 brand，没有是 null */
   brand: string | null
@@ -402,7 +409,7 @@ export interface ProductionForm {
   companyId: string
   expectedCompanyId?: string
   factoryId: string
-  /** 只能在同一种单里换：外发加工单清加工 ↔ 半包；成品采购单固定 FULL */
+  /** 只能在同一种单里换：外发加工单在 FULL 以外的项里换；成品采购单固定 FULL */
   processMode: string
   unitPrice?: number | null
   /** 单价用的是档案现价时带上那条的 id（ScheduleModePrice.priceSourceId）；手填的发 null */

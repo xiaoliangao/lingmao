@@ -38,12 +38,26 @@ export const OCR_TASK_STATUS: Record<OcrTaskStatus, { label: string; tone: 'pend
   FAILED: { label: '失败', tone: 'danger' },
 }
 
-/** GET /api/admin/ocr/tasks 的一行 */
+/** BOM 表的识别"比对"了就是拿去导入了（RFC 023 §3） */
+export function ocrStatusLabel(row: Pick<OcrTaskRow, 'kind' | 'status'>): string {
+  if (row.kind === 'BOM' && row.status === 'DONE') return '识别完没导入'
+  if (row.kind === 'BOM' && row.status === 'COMPARED') return '已导入'
+  return OCR_TASK_STATUS[row.status].label
+}
+
+/** GET /api/admin/ocr/tasks 的一行：对账单、BOM 表的识别一起列，新的在前 */
 export interface OcrTaskRow {
   id: string
-  statementId: string
-  statementNo: string
-  partnerName: string
+  /** STATEMENT 对账单 / BOM 资料包的 BOM 表 */
+  kind: 'STATEMENT' | 'BOM'
+  /** 对账单的才有，BOM 的是 null */
+  statementId: string | null
+  statementNo: string | null
+  partnerName: string | null
+  /** BOM 的才有，对账单的是 null */
+  styleId: string | null
+  styleCode: string | null
+  techPackId: string | null
   pages: number
   model: string
   status: OcrTaskStatus

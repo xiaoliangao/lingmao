@@ -125,3 +125,60 @@ export interface OrderMarginPage {
   /** 外币单几张：不算毛利、不进合计 */
   foreignOrders: number
 }
+
+/** 采购到货（/purchase-arrival，RFC 023 §18）：一行是采购单的一行明细 */
+export type ArrivalState = 'NONE' | 'PARTIAL' | 'DONE'
+export const ARRIVAL_STATE: Record<ArrivalState, { label: string; tone: 'pending' | 'progress' | 'done' }> = {
+  NONE: { label: '未到货', tone: 'pending' },
+  PARTIAL: { label: '部分到货', tone: 'progress' },
+  DONE: { label: '已到齐', tone: 'done' },
+}
+
+export interface ArrivalQuery {
+  /** 采购单号、物料编码、名称、SKU 码 */
+  keyword?: string
+  supplierId?: string | null
+  buyerId?: string | null
+  companyId?: string | null
+  /** 下单日期 */
+  dateFrom?: string
+  dateTo?: string
+  /** OPEN 没到齐（页面默认）/ DONE 已到齐 / 不传全部 */
+  state?: 'OPEN' | 'DONE'
+}
+
+export interface ArrivalRow {
+  purchaseOrderId: string
+  purchaseNo: string
+  orderDate: string
+  companyName: string
+  supplierId: string
+  supplierName: string
+  materialCode: string
+  materialName: string
+  colorName: string | null
+  spec: string | null
+  /** 采购单位 */
+  unit: string
+  qty: number
+  /** 净入库（入库减退货） */
+  inQty: number
+  /** 冲抵（RFC 014）：别的单的货算到这单 / 这单的货算到别的单 */
+  offsetIn: number
+  offsetOut: number
+  /** 待送货 = 数量 − 净入库 − 冲入 + 冲出，不小于 0 */
+  pendingQty: number
+  /** 约定交货日 */
+  deliveryDate: string | null
+  /** 供应商说的预计到货日 */
+  expectedDate: string | null
+  state: ArrivalState
+  buyerName: string | null
+}
+
+export interface ArrivalPage {
+  list: ArrivalRow[]
+  total: number
+  /** 按单位合计（单位不同不能加在一起） */
+  sums: { unit: string; qty: number; inQty: number; pendingQty: number }[]
+}

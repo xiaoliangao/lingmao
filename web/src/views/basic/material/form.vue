@@ -1,12 +1,18 @@
 <script setup lang="ts">
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { materialApi, materialCategoryApi, type MaterialForm } from '@/api/basic'
 import { MATERIAL_SOURCE_LABEL, type MaterialDetail, type MaterialSource, type TreeNode } from '@/types/basic'
+import BlankState from '@/components/BlankState.vue'
 import DictSelect from '@/components/DictSelect.vue'
+import PageHeader from '@/components/PageHeader.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { reloadDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { useTabsStore } from '@/stores/tabs'
+import { routeId } from '@/utils/entityId'
+import { ApiError } from '@/utils/request'
 import { orNull } from '../common'
 import SkuPicker from './SkuPicker.vue'
 import { invalidSpecs, specsOf, type SpecCodeOverrides } from './sku'
@@ -14,21 +20,25 @@ import { useFieldAccess } from '@/composables/useFieldAccess'
 const { canSeeCost } = useFieldAccess()
 
 /**
- * 新建、修改物料的对话框（RFC 003 §7）。新建时顺带选颜色、填规格建第一批 SKU；修改时分类、库存单位灰掉（建好不改）。
+ * 新建、修改物料（RFC 003 §7）：/materials/new（?categoryId= 带上列表左边选的二级分类）、/materials/new/2、/materials/:id/edit。
+ * RFC 023 §2 从对话框改成整页，能并排开几个新建；一个地址一个页签（router/index.ts 的 DETAIL_ROUTES），id 在这里取一次。
+ * 新建时顺带选颜色、填规格建第一批 SKU；修改时分类、库存单位灰掉（建好不改）。
  * 保存前查重（同分类同名、同供应商同货号），有就问一声，不拦。
  * 默认供应商只列合作中的；原来选的那家后来停用了，照样显示、能原样保存（SupplierSelect）
- *
- *   <MaterialForm ref="formDialog" @saved="onSaved" />
- *   formDialog.value?.openCreate(categoryId)      formDialog.value?.openEdit(detail)
  */
-const emit = defineEmits<{ saved: [id: string, created: boolean] }>()
+const route = useRoute()
+const router = useRouter()
+const tabs = useTabsStore()
+const path = route.path
+const editId = route.params.id ? routeId(route.params.id) : null
+const notFound = ref(false)
+const loaded = ref(false)
 
 type Num = number | null | undefined
 
 /** 一期代工开关按"关"做（RFC 003 §3.3），默认来源不给选客供 */
 const SOURCE_OPTIONS: MaterialSource[] = ['PURCHASE', 'FACTORY']
 
-const visible = ref(false)
 const detail = ref<MaterialDetail | null>(null)
 const formRef = ref<FormInstance>()
 const categories = ref<TreeNode[]>([])
@@ -65,7 +75,7 @@ const EMPTY = {
   specCodes: {} as SpecCodeOverrides,
 }
 const form = reactive(structuredClone(EMPTY))
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form)
 
 /** 领猫导进来的带吊牌物料没有吊牌名称（领猫没有这一列）：没改成别的时名称可以先空着，后端同样放行；新选"是"的必填 */
 const tagNamesOptional = computed(() => detail.value?.material.withTag === true && !detail.value.material.tagNames)
@@ -132,7 +142,6 @@ async function openCreate(categoryId?: string | null) {
   const leaf = categories.value.some((g) => g.children?.some((c) => c.id === categoryId))
   // 损耗率、备料比由生产评估后填，新建时不预填（PRD Q18，甲方 11-18）
   Object.assign(form, structuredClone(EMPTY), { categoryId: leaf ? categoryId : null })
-  visible.value = true
 }
 
 function openEdit(target: MaterialDetail) {
@@ -147,8 +156,28 @@ function openEdit(target: MaterialDetail) {
     leadDays: m.leadDays ?? undefined, year: m.year ?? undefined, season: m.season, defaultSource: m.defaultSource,
     defaultLossPct: m.defaultLossPct ?? undefined, reservePct: m.reservePct ?? undefined, remark: m.remark ?? '',
   })
-  visible.value = true
+  tabs.rename(path, `编辑物料 ${m.code}`)
 }
+
+onMounted(async () => {
+  try {
+    if (editId) openEdit(await materialApi.get(editId))
+    else await openCreate(typeof route.query.categoryId === 'string' ? route.query.categoryId : null)
+    loaded.value = true
+    guard.markSaved()
+  } catch (e) {
+    if (e instanceof ApiError && e.code === 404) notFound.value = true
+    else throw e
+  }
+})
+
+/** 去别的页，关掉这个表单页签（取消是明确不要了，不再问） */
+async function leave(to: string) {
+  guard.markSaved()
+  await router.push(to)
+  tabs.close(path, to)
+}
+const backTo = editId ? `/materials/${editId}` : '/materials'
 
 function body(): MaterialForm {
   return {
@@ -213,13 +242,11 @@ async function save() {
     if (detail.value) {
       await materialApi.update(detail.value.material.id, data)
       ElMessage.success('已保存')
-      visible.value = false
-      emit('saved', detail.value.material.id, false)
+      await leave(`/materials/${detail.value.material.id}`)
     } else {
       const id = await materialApi.create({ ...data, colorIds: form.colorIds, specs: specsOf(form.specs, form.specCodes) })
       ElMessage.success(`建好了物料 ${data.name}`)
-      visible.value = false
-      emit('saved', id, true)
+      await leave(`/materials/${id}`)
     }
   } finally {
     saving.value = false
@@ -253,18 +280,24 @@ async function addType() {
   }
 }
 
-defineExpose({ openCreate, openEdit })
 </script>
 
 <template>
-  <el-dialog
-    v-model="visible"
-    :title="detail ? `编辑物料 ${detail.material.code}` : '新建物料'"
-    width="min(760px, 96vw)"
-    top="6vh"
-    :before-close="guard.beforeClose"
-  >
-    <el-form ref="formRef" class="form-grid three" :model="form" :rules="rules" label-position="top">
+  <div>
+    <PageHeader :title="detail ? `编辑物料 ${detail.material.code}` : '新建物料'"
+      :back="{ label: detail ? detail.material.code : '物料', to: backTo }">
+      <template #actions>
+        <el-button @click="leave(backTo)">取消</el-button>
+        <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ detail ? '保存' : '新建物料' }}</el-button>
+      </template>
+    </PageHeader>
+
+    <BlankState v-if="notFound" title="这个物料不存在，可能已经删了">
+      <el-button @click="leave('/materials')">回物料列表</el-button>
+    </BlankState>
+
+    <div v-else class="page">
+    <el-form ref="formRef" v-loading="!loaded" class="form-grid three material-form" :model="form" :rules="rules" label-position="top">
       <el-form-item label="分类" prop="categoryId">
         <span v-if="detail" class="fixed">
           <span class="code">{{ detail.categoryCode }}</span> {{ [detail.parentCategoryName, detail.categoryName].filter(Boolean).join(' / ') }}
@@ -387,11 +420,7 @@ defineExpose({ openCreate, openEdit })
         <SkuPicker v-model:color-ids="form.colorIds" v-model:specs="form.specs" v-model:spec-codes="form.specCodes" :material-code="categoryCode ? `${categoryCode}····` : '····'" class="picker" />
       </el-form-item>
     </el-form>
-    <template #footer>
-      <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="saving" @click="save">{{ detail ? '保存' : '新建物料' }}</el-button>
-    </template>
-  </el-dialog>
+    </div>
 
   <el-dialog v-model="typeDialog.visible" title="新增物料类型" width="min(360px, 96vw)" append-to-body>
     <el-form label-position="top" @submit.prevent="addType">
@@ -408,11 +437,16 @@ defineExpose({ openCreate, openEdit })
       <el-button type="primary" :loading="typeDialog.saving" @click="addType">新增</el-button>
     </template>
   </el-dialog>
+  </div>
 </template>
 
 <style scoped>
 .form-grid.three {
   grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.material-form {
+  max-width: 960px;
 }
 
 .form-grid.three .span2 {

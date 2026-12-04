@@ -256,13 +256,12 @@ function onScheduled() {
   void refresh()
 }
 
-type MoreCommand = 'repeat' | 'replenish' | 'withdraw' | 'unaudit' | 'close' | 'reopen' | 'cancel' | 'void' | 'remove'
-/** 翻单、补单（RFC 016 §2）：草稿以外都能点，作废、结案的也行；去新建页照这张填 */
+type MoreCommand = 'repeat' | 'withdraw' | 'unaudit' | 'close' | 'reopen' | 'cancel' | 'void' | 'remove'
+/** 返单（RFC 016 §2、RFC 023 §19）：草稿以外都能点，作废、结案的也行；去新建页照这张填 */
 const canCopy = computed(() => !!detail.value && detail.value.status !== 'DRAFT' && user.hasPerm('order:order:add'))
 const moreItems = computed(() => {
   const items: (MoreItem<MoreCommand> | false)[] = [
-    canCopy.value && { command: 'repeat', label: '翻单' },
-    canCopy.value && { command: 'replenish', label: '补单' },
+    canCopy.value && { command: 'repeat', label: '返单' },
     can('withdraw') && { command: 'withdraw', label: '撤回' },
     can('unaudit') && { command: 'unaudit', label: '反审核' },
     can('close') && { command: 'close', label: '结案' },
@@ -275,7 +274,7 @@ const moreItems = computed(() => {
 })
 
 function onMore(command: MoreCommand) {
-  if (command === 'repeat' || command === 'replenish') void router.push(`/orders/${id}/${command}`)
+  if (command === 'repeat') void router.push(`/orders/${id}/repeat`)
   else if (command === 'remove') void remove()
   else if (command === 'cancel') openChange(true)
   else void act(command)
@@ -418,7 +417,7 @@ function openKitting() {
                 <dt>承诺交期</dt>
                 <dd class="num">{{ formatDate(detail.commitDate) }}</dd>
               </template>
-              <dt>业务员</dt>
+              <dt>商品专员</dt>
               <dd>{{ detail.salesName ?? '—' }}</dd>
               <dt>跟单员</dt>
               <dd>{{ detail.merchName ?? '—' }}</dd>
@@ -428,7 +427,7 @@ function openKitting() {
               <dd>{{ detail.remark || '—' }}</dd>
               <dt>来源</dt>
               <dd v-if="detail.sourceOrderId">
-                {{ detail.orderType === 'REPLENISH' ? '补单自' : detail.orderType === 'REPEAT' ? '翻单自' : '复制自' }}
+                {{ detail.orderType === 'REORDER' ? '返单自' : detail.orderType === 'REPLENISH' ? '补单自' : detail.orderType === 'REPEAT' ? '翻单自' : '复制自' }}
                 <router-link :to="`/orders/${detail.sourceOrderId}`" class="code link">{{ detail.sourceOrderNo }}</router-link>
               </dd>
               <dd v-else>{{ ORDER_SOURCE[detail.source] }}</dd>

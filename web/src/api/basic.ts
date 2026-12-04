@@ -2,7 +2,7 @@ import { http, type RequestOptions } from '@/utils/request'
 import type { DictOption, FileVO, PageResult } from '@/types/system'
 import type { Attachment, DocLog } from '@/types/biz'
 import type {
-  Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialPickRow, MaterialRow, MaterialSku, MaterialSource, SizeGroup,
+  Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialRow, MaterialSku, MaterialSource, SizeGroup,
   TreeNode, Warehouse, WarehouseOption, WarehouseType,
 } from '@/types/basic'
 import type { PageParams } from './system'
@@ -107,6 +107,9 @@ export const sizeGroupApi = {
   rename: (id: string, name: string) => http.put<void>(`/api/size-groups/${id}`, { name }),
   /** 只能往后追加，已有的尺码不能改、不能删（款式按位置存着它） */
   appendSizes: (id: string, sizes: string) => http.post<void>(`/api/size-groups/${id}/sizes`, { sizes }),
+  /** 批量导入（RFC 023 §6）：一行一组，尺码按空格、换行、逗号、顿号、分号隔开；名称已有的补上没有的尺码 */
+  importTemplateUrl: '/api/size-groups/import-template',
+  importUrl: '/api/size-groups/import',
   ...statusApi('/api/size-groups'),
 }
 
@@ -194,6 +197,9 @@ export const materialApi = {
   /** 选 SKU 的弹窗：启用物料的启用 SKU。关键字查 SKU 码、物料编码、名称、货号、颜色名；分类含下级 */
   pick: (params: PageParams & { keyword?: string; categoryId?: string }) =>
     http.get<PageResult<MaterialPickRow>>('/api/materials/pick', params),
+  /** 按物料挑（物料清单选料，RFC 023 §15）：一个物料一行，带启用的 SKU；参数同 pick，关键字也认 SKU 码 */
+  pickGroups: (params: PageParams & { keyword?: string; categoryId?: string }) =>
+    http.get<PageResult<MaterialGroupPickRow>>('/api/materials/pick-groups', params),
   /**
    * 新建物料的编码预览（RFC 018 §4.6）：按适用于这个物料类型的编码规则，只看不取，保存时以真取到的为准。
    * 分类要是二级；规则编不出来回 1000（静默，表单上写原因）

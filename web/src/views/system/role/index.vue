@@ -224,7 +224,7 @@ async function saveMenus() {
             <el-radio value="ALL">全部</el-radio>
             <el-radio value="SELF">本人</el-radio>
           </el-radio-group>
-          <p class="dim field-tip">本人：只看自己是制单人，或者业务员、跟单员、采购员是自己的单据</p>
+          <p class="dim field-tip">本人：只看自己是制单人，或者商品专员、跟单员、采购员是自己的单据</p>
           <template v-if="form.dataScope === 'SELF'">
             <el-checkbox v-model="form.auditAnyScope">审核不受数据范围限制</el-checkbox>
             <p class="dim field-tip">勾上后，有审核权限的订单变更单、物料出入库单、盘点单，别人建的待审单也看得到、审得了</p>

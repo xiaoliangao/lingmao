@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import { nextNewPath } from '@/utils/newTab'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { computed, onActivated, reactive, ref, watch } from 'vue'
@@ -62,7 +63,7 @@ const cols = useColumns('orders', [
   { key: 'kitting', label: '齐料' },
   { key: 'merch', label: '跟单' },
   { key: 'contractNo', label: '合同号', hidden: true },
-  { key: 'sales', label: '业务员', hidden: true },
+  { key: 'sales', label: '商品专员', hidden: true },
   { key: 'company', label: '主体', hidden: true },
   { key: 'source', label: '来源', hidden: true },
   { key: 'created', label: '制单', hidden: true },
@@ -186,7 +187,7 @@ const filtered = computed(
 )
 const emptyText = computed(() => {
   if (filtered.value) return '没有符合条件的需求订单：换个状态页签，或者清空筛选'
-  if (query.mine) return '还没有你是制单人、业务员或跟单员的订单，切到「全部」看所有人的'
+  if (query.mine) return '还没有你是制单人、商品专员或跟单员的订单，切到「全部」看所有人的'
   return '还没有需求订单'
 })
 
@@ -237,10 +238,10 @@ async function exportPicked() {
 
 // ---------- Excel 导入（单头在 #head 里，02 §3.9） ----------
 const importVisible = ref(false)
-/** 主体默认我的默认主体，必填（没有默认主体时要选了才能导）；业务员、跟单员默认我，清空 = 导入的人 */
+/** 主体默认我的默认主体，必填（没有默认主体时要选了才能导）；商品专员、跟单员默认我，清空 = 导入的人 */
 const importHead = reactive({
   companyId: user.defaultCompanyId,
-  orderType: 'STOCK',
+  orderType: 'FIRST',
   brand: null as string | null,
   requiredDate: addDaysStr(todayStr(), 60),
   salesId: user.info?.id ?? null,
@@ -265,7 +266,7 @@ function onImported(count: number) {
       <template #actions>
         <el-button v-perm="'order:order:import'" icon="Upload" @click="importVisible = true">导入</el-button>
         <el-button v-perm="'order:order:export'" icon="Download" :loading="exporting" @click="exportFile">导出</el-button>
-        <el-button v-perm="'order:order:add'" type="primary" icon="Plus" @click="router.push('/orders/new')">新建需求订单</el-button>
+        <el-button v-perm="'order:order:add'" type="primary" icon="Plus" @click="router.push(nextNewPath('/orders/new'))">新建需求订单</el-button>
       </template>
     </PageHeader>
 
@@ -286,8 +287,8 @@ function onImported(count: number) {
       <FilterItem label="下单日期" :text="formatDateRange(dateRange)" @clear="onDateChange(null)">
         <DateRange :model-value="dateRange" @update:model-value="onDateChange" />
       </FilterItem>
-      <FilterItem label="业务员" :text="query.salesId ? (salesName ?? '已选') : ''" @clear="query.salesId = undefined">
-        <UserSelect v-model="query.salesId" v-model:label="salesName" clearable placeholder="全部业务员" />
+      <FilterItem label="商品专员" :text="query.salesId ? (salesName ?? '已选') : ''" @clear="query.salesId = undefined">
+        <UserSelect v-model="query.salesId" v-model:label="salesName" clearable placeholder="全部商品专员" />
       </FilterItem>
       <FilterItem label="跟单员" :text="query.merchId ? (merchName ?? '已选') : ''" @clear="query.merchId = undefined">
         <UserSelect v-model="query.merchId" v-model:label="merchName" clearable placeholder="全部跟单员" />
@@ -378,7 +379,7 @@ function onImported(count: number) {
       <el-table-column v-if="cols.show.contractNo" label="合同号" min-width="130" class-name="code">
         <template #default="{ row }">{{ row.contractNo ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.sales" label="业务员" width="96">
+      <el-table-column v-if="cols.show.sales" label="商品专员" width="96">
         <template #default="{ row }">{{ row.salesName ?? '—' }}</template>
       </el-table-column>
       <el-table-column v-if="cols.show.company" label="主体" min-width="160">
@@ -434,7 +435,7 @@ function onImported(count: number) {
           <el-form-item label="要求交期" required>
             <el-date-picker v-model="importHead.requiredDate" type="date" value-format="YYYY-MM-DD" :clearable="false" />
           </el-form-item>
-          <el-form-item label="业务员">
+          <el-form-item label="商品专员">
             <UserSelect v-model="importHead.salesId" :label="user.info?.nickname" />
           </el-form-item>
           <el-form-item label="跟单员">

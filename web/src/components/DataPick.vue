@@ -4,7 +4,7 @@ import ThumbImage from '@/components/ThumbImage.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { categoryApi, materialApi, materialCategoryApi } from '@/api/basic'
 import { styleApi } from '@/api/style'
-import type { MaterialPickRow, TreeNode } from '@/types/basic'
+import type { MaterialGroupPickRow, MaterialPickRow, TreeNode } from '@/types/basic'
 import type { PageResult } from '@/types/system'
 import { STYLE_STATUS, TECH_PACK_STATUS, type StylePickRow } from '@/types/style'
 import { PAGE_SIZES, useTable } from '@/composables/useTable'
@@ -24,21 +24,25 @@ const { canSeeCost } = useFieldAccess()
  *   <DataPick v-model="picking" kind="sku" :have="lines.map((l) => l.skuId)" @pick="addLines" />
  *
  * kind：sku = 物料 SKU（GET /api/materials/pick，启用物料的启用 SKU），have 是 SKU id；
+ *       material = 物料（GET /api/materials/pick-groups，一个物料一行、带启用的 SKU，物料清单选料用，RFC 023 §15），have 是物料 id，
+ *                  have 里的只标"已加"、照样能勾（同一块料能用在几个部位）；
  *       style = 款式（GET /api/styles/pick，启用的款式，按一级品类分组），have 是款式 id。
  * params：每次查询都带上的条件，如录加工价时 :params="{ includeDraft: true }"（草稿款式也列出来，名字后面标"草稿"）。
- * pick 发出的行按 kind 是 MaterialPickRow[] 或 StylePickRow[]，接的地方按自己的 kind 断言。
+ * pick 发出的行按 kind 是 MaterialPickRow[]、MaterialGroupPickRow[] 或 StylePickRow[]，接的地方按自己的 kind 断言。
  * 加一种：SOURCES 加一项，模板里按 kind 加它的列，PickRow 加上它的行类型
  *
  * single：只挑一条（录价格选物料用）。点一行就换成这一行，表头没有"全选"，按钮叫"选定"，pick 发出的数组只有一条
  *
  *   <DataPick v-model="picking" kind="sku" single @pick="(rows) => choose(rows[0])" />
  */
-type PickRow = MaterialPickRow | StylePickRow
+type PickRow = MaterialPickRow | MaterialGroupPickRow | StylePickRow
+/** pick 发出的行，按 kind 是其中一种；接的地方按自己的 kind 断言 */
+export type PickedRows = MaterialPickRow[] | MaterialGroupPickRow[] | StylePickRow[]
 const props = withDefaults(
-  defineProps<{ kind?: 'sku' | 'style'; have?: string[]; single?: boolean; params?: Record<string, string | number | boolean> }>(),
+  defineProps<{ kind?: 'sku' | 'material' | 'style'; have?: string[]; single?: boolean; params?: Record<string, string | number | boolean> }>(),
   { kind: 'sku', have: () => [], single: false, params: () => ({}) },
 )
-const emit = defineEmits<{ pick: [rows: MaterialPickRow[] | StylePickRow[]] }>()
+const emit = defineEmits<{ pick: [rows: PickedRows] }>()
 const visible = defineModel<boolean>({ required: true })
 
 const SOURCES = {
@@ -49,14 +53,25 @@ const SOURCES = {
     groups: materialCategoryApi.enabledTree,
     fetch: materialApi.pick,
     key: (row: PickRow) => (row as MaterialPickRow).skuId,
+    repeatable: false,
+  },
+  material: {
+    title: '从物料库选',
+    noun: '物料',
+    placeholder: '物料名称、编码、SKU 码、颜色、供应商货号',
+    groups: materialCategoryApi.enabledTree,
+    fetch: materialApi.pickGroups,
+    key: (row: PickRow) => (row as MaterialGroupPickRow).materialId,
+    repeatable: true,
   },
   style: {
     title: '从款式库选',
     noun: '款式',
-    placeholder: '款号、名称、花名、品牌',
+    placeholder: '款号、名称、简称、品牌',
     groups: categoryApi.enabledTree,
     fetch: styleApi.pick,
     key: (row: PickRow) => (row as StylePickRow).id,
+    repeatable: false,
   },
 }
 const source = computed(() => SOURCES[props.kind])
@@ -111,13 +126,15 @@ function find() {
 const keyOf = (row: PickRow) => source.value.key(row)
 const rowKey = (row: PickRow) => String(keyOf(row))
 const isHad = (row: PickRow) => had.value.has(keyOf(row))
+/** 单上已有、不能再勾的（material 的已有只标"已加"，不锁） */
+const isLocked = (row: PickRow) => !source.value.repeatable && isHad(row)
 /** 这一页能勾的 */
-const free = computed(() => list.value.filter((row) => !isHad(row)))
+const free = computed(() => list.value.filter((row) => !isLocked(row)))
 const allOn = computed(() => free.value.length > 0 && free.value.every((row) => chosen.value.has(keyOf(row))))
 const someOn = computed(() => free.value.some((row) => chosen.value.has(keyOf(row))))
 
 function toggle(row: PickRow) {
-  if (isHad(row)) return
+  if (isLocked(row)) return
   const key = keyOf(row)
   if (props.single && !chosen.value.has(key)) chosen.value.clear()
   if (!chosen.value.delete(key)) chosen.value.set(key, row)
@@ -132,14 +149,18 @@ function toggleAll() {
 }
 
 function confirm() {
-  emit('pick', [...chosen.value.values()] as MaterialPickRow[] | StylePickRow[])
+  emit('pick', [...chosen.value.values()] as PickedRows)
   visible.value = false
 }
 
 const emptyText = computed(() =>
   query.keyword.trim() ? `没有匹配「${query.keyword.trim()}」的${source.value.noun}` : `这一类还没有启用的${source.value.noun}`,
 )
-const rowClass = ({ row }: { row: PickRow }) => (isHad(row) ? 'is-had' : chosen.value.has(keyOf(row)) ? 'is-chosen' : '')
+const rowClass = ({ row }: { row: PickRow }) => (isLocked(row) ? 'is-had' : chosen.value.has(keyOf(row)) ? 'is-chosen' : '')
+/** 物料一行的颜色：最多 6 个色块，多了"等 n 个"；规格去重拼起来 */
+const SWATCHES = 6
+const colored = (row: MaterialGroupPickRow) => row.skus.filter((k) => k.colorId)
+const specsOf = (row: MaterialGroupPickRow) => [...new Set(row.skus.map((k) => k.spec).filter(Boolean))].join('、')
 watch(visible, (on) => { if (!on) { cancel(); groupRequest.cancel() } })
 watch(() => props.kind, () => { if (visible.value) void onOpen() })
 </script>
@@ -163,7 +184,7 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
         </template>
         <template #default="{ row }">
           <span @click.stop>
-            <el-checkbox :model-value="isHad(row as MaterialPickRow) || chosen.has(keyOf(row as MaterialPickRow))" :disabled="isHad(row as MaterialPickRow)" @change="toggle(row as MaterialPickRow)" />
+            <el-checkbox :model-value="isLocked(row as PickRow) || chosen.has(keyOf(row as PickRow))" :disabled="isLocked(row as PickRow)" @change="toggle(row as PickRow)" />
           </span>
         </template>
       </el-table-column>
@@ -194,6 +215,43 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
         </el-table-column>
         <el-table-column v-if="canSeeCost" label="单价" class-name="num" width="100">
           <template #default="{ row }">{{ row.price == null ? '—' : formatPrice(row.price) }}</template>
+        </el-table-column>
+      </template>
+      <template v-else-if="kind === 'material'">
+        <el-table-column label="物料" min-width="230">
+          <template #default="{ row }">
+            <span class="dpk-item">
+              <ThumbImage v-if="row.image" class="dpk-thumb" :src="row.image.thumbUrl" alt="" />
+              <span v-else class="dpk-thumb" />
+              <span class="dpk-text">
+                <span>{{ row.name }}</span>
+                <small class="code">{{ row.code }}<span v-if="isHad(row as PickRow)" class="dpk-amber"> · 已加</span></small>
+              </span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="分类" prop="categoryName" min-width="90" />
+        <el-table-column label="颜色" min-width="130">
+          <template #default="{ row }">
+            <span class="dpk-color">
+              <span v-for="k in colored(row as MaterialGroupPickRow).slice(0, SWATCHES)" :key="k.id" class="swatch"
+                :title="`${k.colorCode ?? ''} ${k.colorName ?? ''}`" :style="{ background: k.colorHex ?? undefined }" />
+              <span v-if="colored(row as MaterialGroupPickRow).length > SWATCHES" class="dpk-muted">等 {{ colored(row as MaterialGroupPickRow).length }} 个</span>
+              <span v-else-if="!colored(row as MaterialGroupPickRow).length" class="dpk-muted">{{ row.skus.length }} 个 SKU</span>
+            </span>
+          </template>
+        </el-table-column>
+        <el-table-column label="规格" min-width="90">
+          <template #default="{ row }">{{ specsOf(row as MaterialGroupPickRow) || '—' }}</template>
+        </el-table-column>
+        <el-table-column label="单位" width="60">
+          <template #default="{ row }">{{ units.labelOf(row.unit) }}</template>
+        </el-table-column>
+        <el-table-column label="默认供应商" min-width="110">
+          <template #default="{ row }">{{ row.defaultSupplierName ?? '—' }}</template>
+        </el-table-column>
+        <el-table-column v-if="canSeeCost" label="参考单价" class-name="num" width="90">
+          <template #default="{ row }">{{ row.refPrice == null ? '—' : formatPrice(row.refPrice) }}</template>
         </el-table-column>
       </template>
       <template v-else-if="kind === 'style'">

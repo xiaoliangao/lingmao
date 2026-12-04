@@ -4,27 +4,31 @@ import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { productionApi as productionApiBase } from '@/api/production'
 import ImageUpload from '@/components/ImageUpload.vue'
+import SkuMatrix from '@/components/SkuMatrix.vue'
 import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
-import type { NodeReportAction, ProductionNode } from '@/types/production'
+import type { NodeReportAction, ProductionItem, ProductionNode } from '@/types/production'
 import type { FileVO } from '@/types/system'
-import { formatDate } from '@/utils/format'
+import { formatDate, formatQty } from '@/utils/format'
 import { ApiError } from '@/utils/request'
 import { orNull } from '@/views/basic/common'
 import { bindCompanyApi } from '@/utils/companyScope'
+import { useCutMatrix } from './cutMatrix'
 const productionApi = bindCompanyApi(productionApiBase, () => props.companyId)
 
 /**
  * 生产单详情的两个节点对话框（docs/api/05 §1.4、§3.3、§4）：
  *
  *   <ProdNodeDialogs v-model:report-visible="a" v-model:plan-visible="b" :order-id="id" :total-qty="d.totalQty"
- *                    :nodes="d.nodes" :initial-node-id="nodeId" @updated="refresh" />
+ *                    :nodes="d.nodes" :items="d.items" :sizes="d.sizes" :initial-node-id="nodeId" @updated="refresh" />
  *
  * 报进度：
  * - 上面一排节点（报过完成的带绿勾），选中的下面写计划起止和"上次 张三 11-20 报的"
  * - 实际开始默认节点原来的实际开始，没有用今天；实际完成不预填（不会一提交就报成完成，PRD §6.7.3）
  * - "只报开始"不发实际完成；节点已经报过完成时灰掉，旁边写原因
  * - 照片追加到节点上，已有几张写出来
+ * - "裁剪"节点（RFC 023 §21）：不填完成数量，填颜色 × 尺码的裁床数（到现在为止裁了多少，和"登记裁床数"同一份），
+ *   节点件数由后端按裁床数加起来；只发改了的格子
  * 改节点计划：一个节点一行，计划开始、计划完成能改，实际完成只读。
  * 两个对话框都有"没保存的修改"提示；换节点算重新开始填
  */
@@ -37,6 +41,8 @@ const props = defineProps<{
   totalQty: number
   planRevision: number
   nodes: ProductionNode[]
+  items: ProductionItem[]
+  sizes: string[]
   initialNodeId?: string | null
 }>()
 
@@ -54,8 +60,12 @@ const reportForm = reactive({
   doneQty: null as number | null,
   remark: '',
   photos: [] as FileVO[],
+  cutQtys: {} as Record<string, number>,
 })
 const reportGuard = useUnsavedChanges(reportForm, reportVisible)
+const cut = useCutMatrix(() => props.items)
+const isCut = computed(() => currentNode.value?.nodeCode === 'CUT')
+const cutTotal = computed(() => cut.total(reportForm.cutQtys))
 
 const currentNode = computed(() => props.nodes.find((n) => n.id === activeNodeId.value))
 const finished = computed(() => !!currentNode.value?.actualFinish)
@@ -71,6 +81,7 @@ function resetReportForm(node: ProductionNode | undefined) {
   reportForm.doneQty = node?.doneQty ?? null
   reportForm.remark = ''
   reportForm.photos = []
+  reportForm.cutQtys = cut.initial()
   reportGuard.markSaved()
 }
 
@@ -107,8 +118,10 @@ async function submitReport(action: NodeReportAction) {
       actualStart: reportForm.actualStart || null,
       // 只报开始不发实际完成；报完成没填就是今天（后端按 null 处理）
       actualFinish: action === 'START' ? null : reportForm.actualFinish || null,
-      // 数量不预填整单件数：原来点"只报开始"就把整单件数记成完成数（走查 T-7d453c）。只报开始只发填了的；报完成没填按整单
-      doneQty: action === 'FINISH' ? (reportForm.doneQty ?? props.totalQty) : reportForm.doneQty,
+      // 数量不预填整单件数：原来点"只报开始"就把整单件数记成完成数（走查 T-7d453c）。只报开始只发填了的；报完成没填按整单。
+      // 裁剪节点不发件数，发裁床数（后端加起来当件数）
+      doneQty: isCut.value ? null : action === 'FINISH' ? (reportForm.doneQty ?? props.totalQty) : reportForm.doneQty,
+      cutItems: isCut.value ? cut.changed(reportForm.cutQtys) : undefined,
       remark: orNull(reportForm.remark),
       photos: reportForm.photos,
     })
@@ -177,7 +190,7 @@ async function savePlan() {
   <el-dialog
     v-model="reportVisible"
     title="报进度"
-    width="560px"
+    :width="isCut ? '760px' : '560px'"
     :close-on-click-modal="false"
     :before-close="reportGuard.beforeClose"
   >
@@ -215,7 +228,13 @@ async function savePlan() {
             placeholder="报完成时不填就是今天"
           />
         </el-form-item>
-        <el-form-item label="完成数量">
+        <el-form-item v-if="isCut" class="span-all">
+          <template #label>
+            裁床数<span class="dim">（到现在为止每个颜色尺码裁了多少，合计 {{ formatQty(cutTotal) }} 件，就是这个节点的件数）</span>
+          </template>
+          <SkuMatrix v-model="reportForm.cutQtys" :sizes="sizes" :colors="cut.colors.value" :skus="cut.cells.value" :max="cut.maxOf" :error="cut.tooFew" :sub="cut.sub" />
+        </el-form-item>
+        <el-form-item v-else label="完成数量">
           <el-input-number v-model="reportForm.doneQty" :min="0" :precision="0" :controls="false" :placeholder="`报完成不填按整单 ${totalQty} 件`" style="width: 220px" />
         </el-form-item>
         <el-form-item label="备注">

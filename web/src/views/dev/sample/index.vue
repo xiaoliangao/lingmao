@@ -17,8 +17,7 @@ import { useUserStore } from '@/stores/user'
 import type { TreeNode } from '@/types/basic'
 import { SAMPLE_STATUS, type SampleRow, type SampleStatus } from '@/types/sample'
 import { businessToday } from '@/utils/businessDate'
-import { formatDate } from '@/utils/format'
-import SampleFormDialog from './SampleFormDialog.vue'
+import { nextNewPath } from '@/utils/newTab'
 
 /**
  * 开发 › 样衣（/samples，RFC 021，PRD §6.3）：研发打样精简版，只记样衣的基础信息；定下来的点进详情「转成款式」。
@@ -35,8 +34,6 @@ const cols = useColumns('samples', [
   { key: 'season', label: '年份季节' },
   { key: 'designer', label: '设计师' },
   { key: 'factory', label: '打样工厂' },
-  { key: 'fabric', label: '面料说明' },
-  { key: 'sampleDate', label: '打样日期' },
   { key: 'styles', label: '转出的款' },
   { key: 'patternMaker', label: '版师', hidden: true },
   { key: 'created', label: '建档人', hidden: true },
@@ -106,14 +103,13 @@ watch(
   },
 )
 
-const formRef = ref<InstanceType<typeof SampleFormDialog>>()
 </script>
 
 <template>
   <div>
     <PageHeader sub="样衣的基础信息；定下来以后「转成款式」，一个样衣能转几个款">
       <template #actions>
-        <el-button v-if="canEdit" type="primary" icon="Plus" @click="formRef?.open()">新建样衣</el-button>
+        <el-button v-if="canEdit" type="primary" icon="Plus" @click="router.push(nextNewPath('/samples/new'))">新建样衣</el-button>
       </template>
     </PageHeader>
 
@@ -166,12 +162,6 @@ const formRef = ref<InstanceType<typeof SampleFormDialog>>()
       <el-table-column v-if="cols.show.factory" label="打样工厂" min-width="120">
         <template #default="{ row }">{{ (row as SampleRow).sampleFactoryName ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.fabric" label="面料说明" min-width="160">
-        <template #default="{ row }">{{ (row as SampleRow).fabricDesc ?? '' }}</template>
-      </el-table-column>
-      <el-table-column v-if="cols.show.sampleDate" label="打样日期" width="110" class-name="num">
-        <template #default="{ row }">{{ (row as SampleRow).sampleDate ? formatDate((row as SampleRow).sampleDate) : '—' }}</template>
-      </el-table-column>
       <el-table-column v-if="cols.show.styles" label="转出的款" width="90" class-name="num" align="right">
         <template #default="{ row }">{{ (row as SampleRow).styleCount || '—' }}</template>
       </el-table-column>
@@ -188,7 +178,6 @@ const formRef = ref<InstanceType<typeof SampleFormDialog>>()
     <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
 
-    <SampleFormDialog ref="formRef" @saved="(id) => router.push(`/samples/${id}`)" />
   </div>
 </template>
 
