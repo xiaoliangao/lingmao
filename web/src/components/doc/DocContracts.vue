@@ -10,9 +10,9 @@ import ContractGenDialog from './ContractGenDialog.vue'
  * 采购单、生产单详情右边的「合同」块（RFC 020）：这张单出过的合同（作废的划掉），审核以后能「生成合同」。
  * 没有看合同权限的整块不出。
  *
- *   <DocContracts source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" />
+ *   <DocContracts source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" :company-id="detail.companyId" />
  */
-const props = defineProps<{ sourceType: ContractSource; sourceId: string; docNo: string; docStatus: string }>()
+const props = defineProps<{ sourceType: ContractSource; sourceId: string; docNo: string; docStatus: string; companyId: string }>()
 const user = useUserStore()
 
 const APPROVED = ['APPROVED', 'RUNNING', 'DONE', 'CLOSED']
@@ -46,7 +46,7 @@ defineExpose({ reload: load })
       </div>
       <span v-if="!rows.length" class="dim small">{{ APPROVED.includes(docStatus) ? '还没出合同' : '审核以后能生成合同' }}</span>
     </div>
-    <ContractGenDialog v-model="genVisible" :source-type="sourceType" :source-id="sourceId" :doc-no="docNo" @created="load" />
+    <ContractGenDialog v-model="genVisible" :source-type="sourceType" :source-id="sourceId" :doc-no="docNo" :company-id="companyId" @created="load" />
   </section>
 </template>
 

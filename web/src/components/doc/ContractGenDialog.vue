@@ -4,15 +4,19 @@ import { useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
 import { contractApi, contractTemplateApi } from '@/api/contract'
 import { CONTRACT_SOURCE, type ContractPreview, type ContractSource, type TemplateRow } from '@/types/contract'
+import { bindCompanyApi } from '@/utils/companyScope'
 import { formatMoney } from '@/utils/format'
 
 /**
  * 从采购单 / 生产单生成合同（RFC 020 §4，PRD §6.11.2）：选模板 → 预览（每个占位符填什么、明细表、待手填项）→ 确认。
  * 不能生成的（单据没审核、供应商不是合作中、没填信用代码、已有有效合同）在上面红条列出来，确认按钮灰掉。
  *
- *   <ContractGenDialog v-model="genVisible" source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" @created="reload" />
+ *   <ContractGenDialog v-model="genVisible" source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" :company-id="detail.companyId" @created="reload" />
+ *
+ * companyId 是单据的主体：预览、生成都是写接口，后端要核对 X-Company-Id 和单据一致，不带就 400"缺少单据主体"
  */
-const props = defineProps<{ sourceType: ContractSource; sourceId: string; docNo: string }>()
+const props = defineProps<{ sourceType: ContractSource; sourceId: string; docNo: string; companyId: string }>()
+const api = bindCompanyApi(contractApi, () => props.companyId)
 const emit = defineEmits<{ created: [] }>()
 const visible = defineModel<boolean>({ default: false })
 const router = useRouter()
@@ -38,7 +42,7 @@ async function loadPreview() {
   if (!templateId.value) return
   loading.value = true
   try {
-    preview.value = await contractApi.preview({ sourceType: props.sourceType, sourceId: props.sourceId, templateId: templateId.value })
+    preview.value = await api.preview({ sourceType: props.sourceType, sourceId: props.sourceId, templateId: templateId.value })
   } finally {
     loading.value = false
   }
@@ -50,7 +54,7 @@ async function create() {
   if (!templateId.value) return
   creating.value = true
   try {
-    const c = await contractApi.create({ sourceType: props.sourceType, sourceId: props.sourceId, templateId: templateId.value })
+    const c = await api.create({ sourceType: props.sourceType, sourceId: props.sourceId, templateId: templateId.value })
     visible.value = false
     emit('created')
     ElMessage.success(`生成了合同 ${c.no}，下载 Excel 去签`)

@@ -2,7 +2,7 @@
 import { computed, onActivated, onMounted, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage } from 'element-plus'
-import { contractApi } from '@/api/contract'
+import { contractApi as contractApiBase } from '@/api/contract'
 import BlankState from '@/components/BlankState.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import ExcelPreviewDialog from '@/components/ExcelPreviewDialog.vue'
@@ -16,6 +16,7 @@ import type { DocLog } from '@/types/biz'
 import { CONTRACT_LOG_ACTION, CONTRACT_SOURCE, CONTRACT_STATUS, type ContractDetail } from '@/types/contract'
 import type { ExcelBook } from '@/types/techpack'
 import type { FileVO } from '@/types/system'
+import { bindCompanyApi } from '@/utils/companyScope'
 import { routeId } from '@/utils/entityId'
 import { formatDate, formatDateTime, formatMoney } from '@/utils/format'
 import { ApiError } from '@/utils/request'
@@ -31,6 +32,8 @@ const router = useRouter()
 const id = routeId(route.params.id)
 
 const detail = ref<ContractDetail | null>(null)
+// 签回、作废是写接口：不是自己生成的合同，后端要按来源单据核对主体（X-Company-Id），不带就 400
+const contractApi = bindCompanyApi(contractApiBase, () => detail.value?.companyId)
 const notFound = ref(false)
 const logRef = ref<InstanceType<typeof DocLogList>>()
 const can = (a: 'sign' | 'void') => detail.value?.actions.includes(a) ?? false

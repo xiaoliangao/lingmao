@@ -770,7 +770,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
 
         <ApprovalPanel :approval="detail.approval" :status="detail.status" />
 
-        <DocContracts source-type="PRODUCTION_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" />
+        <DocContracts source-type="PRODUCTION_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" :company-id="detail.companyId" />
 
         <section class="panel">
           <div class="panel-head">附件</div>

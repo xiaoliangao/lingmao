@@ -366,7 +366,7 @@ const colorSpec = (it: PurchaseItem) => [it.colorName, it.spec].filter(Boolean).
 
         <ApprovalPanel :approval="detail.approval" :status="detail.status" />
 
-        <DocContracts source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" />
+        <DocContracts source-type="PURCHASE_ORDER" :source-id="id" :doc-no="detail.no" :doc-status="detail.status" :company-id="detail.companyId" />
 
         <section class="panel">
           <div class="panel-head">附件</div>
