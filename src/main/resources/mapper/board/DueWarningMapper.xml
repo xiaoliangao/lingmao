@@ -4,12 +4,12 @@
 <mapper namespace="com.lingmao.scm.module.board.mapper.DueWarningMapper">
 
     <!-- 发给谁（agy T-e19e38 #7）：内部账号（工厂账号不发）、对上了钉钉里的人（RFC 022 §3.1，对不上的天天进失败）、
-         单子在他现在的品类线里（调了线的人不再收旧线的数，点开也看不到）；超级管理员看全部线 -->
+         单子在他现在的品类线里（调了线的人不再收旧线的数，点开也看不到）；超级管理员、全部业务权限角色看全部线 -->
     <sql id="recipient">
         AND u.partner_id IS NULL AND u.dingtalk_user_id IS NOT NULL
         AND (${line} = ANY(u.product_lines)
              OR EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id = ur.role_id
-                        WHERE ur.user_id = u.id AND r.code = 'admin' AND r.status = 1 AND r.deleted = false))
+                        WHERE ur.user_id = u.id AND (r.code = 'admin' OR r.all_business) AND r.status = 1 AND r.deleted = false))
     </sql>
 
     <select id="selectProduction" resultType="com.lingmao.scm.module.board.mapper.DueWarningMapper$ProductionDigest">

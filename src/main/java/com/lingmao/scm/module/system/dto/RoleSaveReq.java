@@ -44,4 +44,8 @@ public class RoleSaveReq {
      */
     @NotNull(message = "审核不受数据范围限制不能为空")
     private Boolean auditAnyScope = false;
+
+    /** 全部业务权限（管理后台除外），不传为 false；原分配菜单仍保留，关闭后继续按分配菜单计算。 */
+    @NotNull(message = "全部业务权限不能为空")
+    private Boolean allBusiness = false;
 }

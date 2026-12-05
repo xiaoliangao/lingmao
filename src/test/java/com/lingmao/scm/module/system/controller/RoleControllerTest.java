@@ -28,6 +28,19 @@ class RoleControllerTest {
     @MockitoBean
     private RoleService roleService;
 
+    @Test
+    void createReadsAllBusinessAndMissingDefaultsFalse() throws Exception {
+        for (String field : java.util.List.of(",\"allBusiness\":true", "")) {
+            mockMvc.perform(post("/api/roles").contentType(MediaType.APPLICATION_JSON)
+                            .content("{\"code\":\"manager_test\",\"name\":\"管理层\"" + field + "}"))
+                    .andExpect(jsonPath("$.code").value(0));
+        }
+        var reqs = org.mockito.ArgumentCaptor.forClass(com.lingmao.scm.module.system.dto.RoleSaveReq.class);
+        org.mockito.Mockito.verify(roleService, org.mockito.Mockito.times(2)).create(reqs.capture());
+        org.assertj.core.api.Assertions.assertThat(reqs.getAllValues()).extracting(
+                com.lingmao.scm.module.system.dto.RoleSaveReq::getAllBusiness).containsExactly(true, false);
+    }
+
     /** 规则：角色编码不合规，入口就返回 400 */
     @Test
     void create_badCode_returns400() throws Exception {

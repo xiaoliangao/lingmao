@@ -22,4 +22,6 @@ public class SysRole extends BaseEntity {
     private RoleDataScope dataScope;
     /** 审核不受数据范围限制（V49）：本人范围的角色勾上后，单级审核的单据待审时不按本人筛。数据范围是全部的存 false */
     private Boolean auditAnyScope;
+    /** 全部业务菜单、按钮、字段、数据和品类线权限；不包含管理后台及超级管理员身份（V78）。 */
+    private Boolean allBusiness;
 }

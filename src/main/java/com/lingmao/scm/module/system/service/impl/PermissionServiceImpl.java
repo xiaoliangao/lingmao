@@ -40,7 +40,7 @@ public class PermissionServiceImpl implements PermissionService {
         }
         Set<String> perms = new LinkedHashSet<>(sysMenuMapper.selectPermsByUserId(userId));
         // 数据范围是"全部"的多给一个 data:all（RFC 001 §8）：过滤器每个请求都调这里，以后查单据时看权限就知道，不用另外查库。
-        // 品类线同理（RFC 013 §2）：超级管理员 line:all，别人每条线一个 line:XXX
+        // 品类线同理：超级管理员、全部业务权限角色 line:all，别人每条线一个 line:XXX
         SysRoleMapper.ScopeFlags flags = sysRoleMapper.selectScopeFlags(userId);
         if (flags != null && flags.allData()) {
             perms.add(RoleDataScope.ALL_AUTHORITY);
@@ -49,7 +49,7 @@ public class PermissionServiceImpl implements PermissionService {
         if (flags != null && flags.auditAny()) {
             perms.add(RoleDataScope.AUDIT_ANY_AUTHORITY);
         }
-        if (flags != null && flags.admin()) {
+        if (flags != null && flags.allLines()) {
             perms.add(LineScope.ALL_AUTHORITY);
         } else if (user.getProductLines() != null) {
             perms.addAll(LineScope.authorities(user.getProductLines()));

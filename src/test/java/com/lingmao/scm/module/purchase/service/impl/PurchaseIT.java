@@ -925,6 +925,23 @@ class PurchaseIT {
         jdbcTemplate.update("UPDATE pur_order SET buyer_id = ? WHERE id IN (?, ?, ?)", buyer, onTime, late, missing);
         assertThat(dueWarningMapper.selectArrival(today)).filteredOn(d -> d.userId() == buyer).singleElement()
                 .satisfies(d -> assertThat(d.late()).isEqualTo(1));
+        jdbcTemplate.update("UPDATE sys_user SET product_lines='{GENERAL}' WHERE id=?", buyer);
+        assertThat(dueWarningMapper.selectArrival(today)).noneMatch(d -> d.userId() == buyer);
+        long allBusinessRole = jdbcTemplate.queryForObject(
+                "INSERT INTO sys_role(code,name,all_business) VALUES (?, '采购预警全业务', true) RETURNING id", Long.class,
+                "rfc024_" + java.util.UUID.randomUUID().toString().replace("-", ""));
+        try {
+            jdbcTemplate.update("INSERT INTO sys_user_role(user_id,role_id) VALUES (?,?)", buyer, allBusinessRole);
+            assertThat(dueWarningMapper.selectArrival(today)).filteredOn(d -> d.userId() == buyer).singleElement()
+                    .satisfies(d -> assertThat(d.late()).isEqualTo(1));
+            jdbcTemplate.update("UPDATE sys_role SET all_business=false WHERE id=?", allBusinessRole);
+            assertThat(dueWarningMapper.selectArrival(today)).noneMatch(d -> d.userId() == buyer);
+            jdbcTemplate.update("UPDATE sys_role SET all_business=true,status=0 WHERE id=?", allBusinessRole);
+            assertThat(dueWarningMapper.selectArrival(today)).noneMatch(d -> d.userId() == buyer);
+        } finally {
+            jdbcTemplate.update("DELETE FROM sys_user_role WHERE role_id=?", allBusinessRole);
+            jdbcTemplate.update("DELETE FROM sys_role WHERE id=?", allBusinessRole);
+        }
 
         jdbcTemplate.update("UPDATE inv_stock_log SET biz_date = ? WHERE warehouse_id = ?", today.minusDays(200), f.warehouse());
         com.lingmao.scm.module.board.dto.StaleMaterialQuery sq = new com.lingmao.scm.module.board.dto.StaleMaterialQuery();

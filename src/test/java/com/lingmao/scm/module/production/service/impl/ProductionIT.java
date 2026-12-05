@@ -419,6 +419,25 @@ class ProductionIT {
                     assertThat(d.near()).isEqualTo(1);
                     assertThat(d.nodeLate()).isEqualTo(1);
                 });
+        // RFC 024：不在本人品类线的单，只有启用的全部业务角色才继续收到。
+        jdbcTemplate.update("UPDATE sys_user SET product_lines='{GENERAL}' WHERE id=?", f.user());
+        assertThat(dueWarningMapper.selectProduction(today, today.plusDays(7))).noneMatch(d -> d.userId() == f.user());
+        long allBusinessRole = jdbcTemplate.queryForObject(
+                "INSERT INTO sys_role(code,name,all_business) VALUES (?, '预警全业务', true) RETURNING id", Long.class,
+                "rfc024_" + java.util.UUID.randomUUID().toString().replace("-", ""));
+        try {
+            jdbcTemplate.update("INSERT INTO sys_user_role(user_id,role_id) VALUES (?,?)", f.user(), allBusinessRole);
+            assertThat(dueWarningMapper.selectProduction(today, today.plusDays(7))).filteredOn(d -> d.userId() == f.user())
+                    .singleElement().satisfies(d -> assertThat(d.late()).isEqualTo(1));
+            jdbcTemplate.update("UPDATE sys_role SET all_business=false WHERE id=?", allBusinessRole);
+            assertThat(dueWarningMapper.selectProduction(today, today.plusDays(7))).noneMatch(d -> d.userId() == f.user());
+            jdbcTemplate.update("UPDATE sys_role SET all_business=true,status=0 WHERE id=?", allBusinessRole);
+            assertThat(dueWarningMapper.selectProduction(today, today.plusDays(7))).noneMatch(d -> d.userId() == f.user());
+        } finally {
+            jdbcTemplate.update("DELETE FROM sys_user_role WHERE role_id=?", allBusinessRole);
+            jdbcTemplate.update("DELETE FROM sys_role WHERE id=?", allBusinessRole);
+            jdbcTemplate.update("UPDATE sys_user SET product_lines='{APPAREL,FOOTWEAR,GENERAL}' WHERE id=?", f.user());
+        }
         jdbcTemplate.update("UPDATE sys_user SET status = 0 WHERE id = ?", f.user());
         assertThat(dueWarningMapper.selectProduction(today, today.plusDays(7))).noneMatch(d -> d.userId() == f.user());
     }

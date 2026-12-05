@@ -39,17 +39,18 @@ public interface SysRoleMapper extends BaseMapper<SysRole> {
     /**
      * 用户的数据范围是不是"全部"：多个角色取最宽的，只要有一个启用的角色是 ALL 就是（RFC 001 §8）；是不是超级管理员（品类线看全部，
      * RFC 013 §2）。超级管理员按编码认，数据范围也算全部：他本来就拥有一切，和菜单权限里认 admin 的写法一样（SysMenuMapper）。
-     * 有没有一个启用的角色勾了"审核不受数据范围限制"（V49）。过滤器每个请求都调，几样一次查出来
+     * 有没有一个启用的角色勾了"审核不受数据范围限制"（V49）。全部业务权限角色同样拥有全部数据和品类线，但不具有超级管理员身份。过滤器每个请求都调，几样一次查出来
      */
     @Select("""
-            SELECT COALESCE(bool_or(r.data_scope = 'ALL' OR r.code = 'admin'), false) AS all_data,
+            SELECT COALESCE(bool_or(r.data_scope = 'ALL' OR r.code = 'admin' OR r.all_business), false) AS all_data,
                    COALESCE(bool_or(r.code = 'admin'), false) AS admin,
-                   COALESCE(bool_or(r.audit_any_scope), false) AS audit_any
+                   COALESCE(bool_or(r.audit_any_scope), false) AS audit_any,
+                   COALESCE(bool_or(r.code = 'admin' OR r.all_business), false) AS all_lines
             FROM sys_role r JOIN sys_user_role ur ON ur.role_id = r.id
             WHERE ur.user_id = #{userId} AND r.status = 1 AND r.deleted = false
             """)
     ScopeFlags selectScopeFlags(@Param("userId") Long userId);
 
-    record ScopeFlags(boolean allData, boolean admin, boolean auditAny) {
+    record ScopeFlags(boolean allData, boolean admin, boolean auditAny, boolean allLines) {
     }
 }

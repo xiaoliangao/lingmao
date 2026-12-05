@@ -30,18 +30,15 @@ public interface SysMenuMapper extends BaseMapper<SysMenu> {
     /**
      * 用户拥有的全部权限标识。在上面那些菜单里，两种来源满足一个就算：
      * 1. 他有启用的 admin 角色（超级管理员）→ 所有菜单的权限
-     * 2. 他的启用角色分配到了这个菜单，而且这个菜单不是管理后台的（admin_only = false）
+     * 2. 不是管理后台的菜单，启用角色有全部业务权限或分配到了这个菜单
      */
     @Select(ENABLED_MENUS + """
             SELECT DISTINCT m.perms FROM enabled_menu m
             WHERE m.perms IS NOT NULL AND m.perms <> ''
-              AND (EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id = ur.role_id
-                           WHERE ur.user_id = #{userId} AND r.code = 'admin' AND r.status = 1 AND r.deleted = false)
-                   OR (m.admin_only = false
-                       AND m.id IN (SELECT rm.menu_id FROM sys_role_menu rm
-                                    JOIN sys_user_role ur ON ur.role_id = rm.role_id
-                                    JOIN sys_role r ON r.id = rm.role_id
-                                    WHERE ur.user_id = #{userId} AND r.status = 1 AND r.deleted = false)))
+              AND EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id=ur.role_id
+                          WHERE ur.user_id=#{userId} AND r.status=1 AND r.deleted=false
+                            AND (r.code='admin' OR (m.admin_only=false AND (r.all_business OR EXISTS
+                                (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.id AND rm.menu_id=m.id)))))
             """)
     List<String> selectPermsByUserId(@Param("userId") Long userId);
 
@@ -49,8 +46,8 @@ public interface SysMenuMapper extends BaseMapper<SysMenu> {
             SELECT EXISTS (
               SELECT 1 FROM sys_role r JOIN enabled_menu m ON m.perms = #{permission}
               WHERE r.id = #{roleId} AND r.status=1 AND r.deleted=false
-                AND (r.code='admin' OR (m.admin_only=false AND EXISTS
-                  (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.id AND rm.menu_id=m.id)))
+                AND (r.code='admin' OR (m.admin_only=false AND (r.all_business OR EXISTS
+                  (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.id AND rm.menu_id=m.id))))
                 AND EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_user u ON u.id=ur.user_id
                             WHERE ur.role_id=r.id AND u.status=1 AND u.deleted=false)
             )
@@ -61,13 +58,10 @@ public interface SysMenuMapper extends BaseMapper<SysMenu> {
     @Select(ENABLED_MENUS + """
             SELECT m.* FROM enabled_menu m
             WHERE m.visible = true AND m.type IN (1, 2)
-              AND (EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id = ur.role_id
-                           WHERE ur.user_id = #{userId} AND r.code = 'admin' AND r.status = 1 AND r.deleted = false)
-                   OR (m.admin_only = false
-                       AND m.id IN (SELECT rm.menu_id FROM sys_role_menu rm
-                                    JOIN sys_user_role ur ON ur.role_id = rm.role_id
-                                    JOIN sys_role r ON r.id = rm.role_id
-                                    WHERE ur.user_id = #{userId} AND r.status = 1 AND r.deleted = false)))
+              AND EXISTS (SELECT 1 FROM sys_user_role ur JOIN sys_role r ON r.id=ur.role_id
+                          WHERE ur.user_id=#{userId} AND r.status=1 AND r.deleted=false
+                            AND (r.code='admin' OR (m.admin_only=false AND (r.all_business OR EXISTS
+                                (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.id AND rm.menu_id=m.id)))))
             ORDER BY m.sort, m.id
             """)
     List<SysMenu> selectMenusByUserId(@Param("userId") Long userId);

@@ -20,6 +20,7 @@ import org.mockito.junit.jupiter.MockitoExtension;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.Mockito.never;
@@ -52,6 +53,29 @@ class RoleServiceImplTest {
     @BeforeAll
     static void initTableInfo() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), SysMenu.class);
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), SysRole.class);
+    }
+
+    @Test
+    void createStoresAllBusinessWithoutChangingAssignedMenus() {
+        var req = new com.lingmao.scm.module.system.dto.RoleSaveReq();
+        req.setCode("manager_test"); req.setName("管理层"); req.setAllBusiness(true);
+        roleService.create(req);
+        var saved = org.mockito.ArgumentCaptor.forClass(SysRole.class);
+        verify(sysRoleMapper).insert(saved.capture());
+        assertThat(saved.getValue().getAllBusiness()).isTrue();
+        verify(sysRoleMenuMapper, never()).delete(any());
+    }
+
+    @Test
+    void updateMissingAllBusinessTurnsItOffAndKeepsMenuAssignments() {
+        SysRole old = role(2L, "manager_test"); old.setAllBusiness(true);
+        when(sysRoleMapper.selectById(2L)).thenReturn(old);
+        var req = new com.lingmao.scm.module.system.dto.RoleSaveReq();
+        req.setCode("manager_test"); req.setName("管理层");
+        roleService.update(2L, req);
+        assertThat(old.getAllBusiness()).isFalse();
+        verify(sysRoleMenuMapper, never()).delete(any());
     }
 
     /** 规则：超级管理员角色不能分配菜单（它本来就拥有全部），也不能清掉它的关联 */
