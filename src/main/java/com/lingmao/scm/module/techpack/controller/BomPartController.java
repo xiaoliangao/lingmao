@@ -4,6 +4,7 @@ import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.techpack.dto.BomPartCreateReq;
+import com.lingmao.scm.module.techpack.dto.BomPartOption;
 import com.lingmao.scm.module.techpack.dto.BomPartUpdateReq;
 import com.lingmao.scm.module.techpack.dto.BomPartVO;
 import io.swagger.v3.oas.annotations.Operation;
@@ -29,13 +30,6 @@ public class BomPartController {
     private static final String TYPE = "bom_part";
     private final DictDataService dictDataService;
 
-    /**
-     * 新部位的选项。
-     * @param value 自动生成、创建后不变的存储值
-     * @param label 显示名称
-     */
-    public record PartOption(String value, String label) { }
-
     @Operation(summary = "全部 BOM 部位（含停用），按排序和存储值排列")
     @GetMapping
     @PreAuthorize("hasAuthority('basic:basics:list')")
@@ -48,9 +42,9 @@ public class BomPartController {
     @PostMapping
     @PreAuthorize("hasAuthority('basic:basics:add')")
     @OperLog(module = "BOM 部位", action = "新增")
-    public R<PartOption> create(@Valid @RequestBody BomPartCreateReq req) {
-        var option = dictDataService.createOption(TYPE, req.label(), req.sort(), "部位");
-        return R.ok(new PartOption(option.value(), option.label()));
+    public R<BomPartOption> create(@Valid @RequestBody BomPartCreateReq req) {
+        var option = dictDataService.createOption(TYPE, req.getLabel(), req.getSort(), "部位");
+        return R.ok(new BomPartOption(option.value(), option.label()));
     }
 
     @Operation(summary = "修改 BOM 部位名称和排序（内置项也能改名）")
@@ -58,7 +52,7 @@ public class BomPartController {
     @PreAuthorize("hasAuthority('basic:basics:edit')")
     @OperLog(module = "BOM 部位", action = "修改")
     public R<Void> update(@PathVariable String value, @Valid @RequestBody BomPartUpdateReq req) {
-        dictDataService.updateOption(TYPE, value, req.label(), req.sort(), "部位");
+        dictDataService.updateOption(TYPE, value, req.getLabel(), req.getSort(), "部位");
         return R.ok();
     }
 

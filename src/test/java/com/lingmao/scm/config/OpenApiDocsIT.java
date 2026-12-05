@@ -23,6 +23,28 @@ class OpenApiDocsIT {
     private WebApplicationContext context;
 
     @Test
+    void rfc024EndpointsHaveSummariesAndNewDtoFieldsHaveDescriptions() throws Exception {
+        String docs = MockMvcBuilders.webAppContextSetup(context).build()
+                .perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
+        for (String[] endpoint : List.of(new String[]{"/api/colors/recent", "get"},
+                new String[]{"/api/bom-parts", "get"}, new String[]{"/api/bom-parts", "post"},
+                new String[]{"/api/bom-parts/{value}", "put"}, new String[]{"/api/bom-parts/{value}/enable", "post"},
+                new String[]{"/api/bom-parts/{value}/disable", "post"})) {
+            assertThat((String) JsonPath.read(docs, "$.paths['" + endpoint[0] + "']." + endpoint[1] + ".summary"))
+                    .as(endpoint[0]).isNotBlank();
+        }
+        for (String[] dto : List.of(new String[]{"LoginReq", "rememberMe"}, new String[]{"RoleSaveReq", "allBusiness"},
+                new String[]{"BomPartCreateReq", "label", "sort"}, new String[]{"BomPartUpdateReq", "label", "sort"},
+                new String[]{"BomPartVO", "value", "label", "sort", "status", "builtin"},
+                new String[]{"BomPartOption", "value", "label"})) {
+            for (int i = 1; i < dto.length; i++) {
+                assertThat((String) JsonPath.read(docs, "$.components.schemas." + dto[0] + ".properties." + dto[i] + ".description"))
+                        .as(dto[0] + "." + dto[i]).isNotBlank();
+            }
+        }
+    }
+
+    @Test
     void apiDocs_flattenedWithoutLosingUploads() throws Exception {
         String docs = MockMvcBuilders.webAppContextSetup(context).build()
                 .perform(get("/v3/api-docs")).andReturn().getResponse().getContentAsString(StandardCharsets.UTF_8);
