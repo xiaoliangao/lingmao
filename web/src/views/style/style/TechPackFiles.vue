@@ -5,6 +5,7 @@ import { fileApi } from '@/api/system'
 import { techPackApi } from '@/api/techpack'
 import ExcelPreviewDialog from '@/components/ExcelPreviewDialog.vue'
 import { useUploadScope } from '@/composables/usePendingUploads'
+import { useFileDrop } from '@/composables/useFileDrop'
 import { PACK_FILE_GROUPS, PACK_FILE_MAX, type PackFileCategory, type PackFileForm } from '@/types/techpack'
 import { formatFileSize } from '@/utils/format'
 import { MAX_DESIGN_SOURCE_SIZE, MAX_UPLOAD_SIZE } from '@/utils/request'
@@ -19,6 +20,7 @@ import { confirmRemove } from '@/views/basic/common'
  * - 每组收的类型照 PACK_FILE_GROUPS（后端再查一遍）；纸样 prj、plt 100MB，别的 10MB；一组最多 20 个
  * - Excel 点"预览"在页面里看（要已经存上、有 id 的）；图片在新页签里看；PDF、纸样下载
  * - "导入的 BOM 表"一组不能传，从 BOM 表导入时自动加；没有就不出这一块
+ * - 文件能从电脑上直接拖到哪一组上就传进哪一组（RFC 024 §4），和点那一组的"上传"一样查类型、大小、个数
  * - 上传登记在资料包页签的未保存跟踪里（useUploadScope）：传到一半保存会等它传完
  */
 const props = defineProps<{ packId: string; disabled?: boolean }>()
@@ -60,12 +62,16 @@ function beforeUpload(category: PackFileCategory, file: File) {
   return true
 }
 
-async function upload(category: PackFileCategory, options: UploadRequestOptions) {
+function upload(category: PackFileCategory, options: UploadRequestOptions) {
+  return uploadOne(category, options.file)
+}
+
+async function uploadOne(category: PackFileCategory, raw: File) {
   const task = uploads.begin()
   uploading.value[category] = (uploading.value[category] ?? 0) + 1
   let ok = false
   try {
-    const file = await fileApi.upload(options.file)
+    const file = await fileApi.upload(raw)
     if (mounted && task.current()) {
       // 插在这一组的最后，别的组不动
       const next = [...model.value]
@@ -79,6 +85,19 @@ async function upload(category: PackFileCategory, options: UploadRequestOptions)
     task.finish(ok)
   }
 }
+
+/** 每组一块拖放区（"导入的 BOM 表"不能传，没有）；类型、大小、个数交给 beforeUpload 逐个查、逐个说 */
+const drops: Partial<Record<PackFileCategory, ReturnType<typeof useFileDrop>>> = Object.fromEntries(
+  PACK_FILE_GROUPS.filter((g) => g.category !== 'BOM_SOURCE').map((g) => [
+    g.category,
+    useFileDrop({
+      disabled: () => !!props.disabled,
+      onFiles: (files) => {
+        for (const file of files) if (beforeUpload(g.category, file)) void uploadOne(g.category, file)
+      },
+    }),
+  ]),
+)
 
 /** 组里上移、下移一格 */
 function move(file: PackFileForm, step: -1 | 1) {
@@ -108,7 +127,7 @@ const loadPreview = () => techPackApi.preview(props.packId, previewFile.value!.i
 
 <template>
   <div class="pack-files">
-    <section v-for="g in groups" :key="g.category" class="group">
+    <section v-for="g in groups" :key="g.category" class="group" :class="{ dragging: drops[g.category]?.dragging.value }" v-on="drops[g.category]?.listeners ?? {}">
       <div class="group-head">
         <strong>{{ g.label }}</strong>
         <span class="dim">{{ g.files.length }} 个</span>
@@ -124,18 +143,10 @@ const loadPreview = () => techPackApi.preview(props.packId, previewFile.value!.i
           <el-button size="small" icon="Upload" :loading="(uploading[g.category] ?? 0) > 0">上传</el-button>
         </el-upload>
       </div>
-      <el-upload
-        v-if="!disabled && g.category === 'CRAFT_SHEET' && !g.files.length"
-        drag
-        :show-file-list="false"
-        :http-request="(o: UploadRequestOptions) => upload(g.category, o)"
-        :before-upload="(f: File) => beforeUpload(g.category, f)"
-        :accept="g.types.map((t) => '.' + t).join(',')"
-        multiple
-        class="drop"
-      >
-        <span class="dim">还没有工艺单：把甲方的工艺单 Excel 拖到这里，或者点这里选</span>
-      </el-upload>
+      <!-- 整组都能拖进来（drops），这里不再套 el-upload 的 drag 区，不然一次松手传两遍 -->
+      <p v-if="!disabled && !g.files.length && g.category !== 'BOM_SOURCE'" class="dim empty drop-empty">
+        {{ g.category === 'CRAFT_SHEET' ? '还没有工艺单：把甲方的工艺单 Excel 拖到这里，或者点"上传"' : `还没有${g.label}，点"上传"或把文件拖到这里` }}
+      </p>
       <p v-else-if="!g.files.length" class="dim empty">{{ disabled ? `这一版没有${g.label}` : `还没有${g.label}` }}</p>
       <ul v-else class="list">
         <li v-for="(f, i) in g.files" :key="f.url">
@@ -158,6 +169,7 @@ const loadPreview = () => techPackApi.preview(props.packId, previewFile.value!.i
         </li>
       </ul>
       <p v-if="!disabled && g.category !== 'BOM_SOURCE'" class="dim tip">能传 {{ g.types.join('、') }}{{ g.types.includes('prj') ? '（纸样 prj、plt 最大 100MB）' : '' }}，单个最大 10MB，最多 {{ PACK_FILE_MAX }} 个</p>
+      <div v-if="drops[g.category]?.dragging.value" class="drop-mask">松开就传进「{{ g.label }}」</div>
     </section>
 
     <ExcelPreviewDialog v-if="previewFile" v-model="previewing" :title="previewFile.name" :load="loadPreview" :download-url="previewFile.url" />
@@ -172,6 +184,7 @@ const loadPreview = () => techPackApi.preview(props.packId, previewFile.value!.i
 }
 
 .group {
+  position: relative;
   padding: 12px;
   border: 1px solid var(--lm-line-soft);
   border-radius: var(--lm-radius);
@@ -189,8 +202,12 @@ const loadPreview = () => techPackApi.preview(props.packId, previewFile.value!.i
   flex: 1;
 }
 
-.drop :deep(.el-upload-dragger) {
-  padding: 18px;
+/* 空的组：虚线框，提示能拖进来 */
+.drop-empty {
+  padding: 14px;
+  text-align: center;
+  border: 1px dashed var(--lm-line);
+  border-radius: var(--lm-radius);
 }
 
 .list {

@@ -208,6 +208,23 @@ kbd {
   padding: 12px var(--lm-table-edge, 24px);
 }
 
+/* 拖文件上传（composables/useFileDrop）：拖着文件经过时盖在那一块上的虚线框。那一块要 position: relative */
+.drop-mask {
+  position: absolute;
+  inset: -4px;
+  z-index: 2;
+  display: grid;
+  place-items: center;
+  padding: 4px;
+  font-size: 13px;
+  color: var(--lm-accent);
+  text-align: center;
+  pointer-events: none;
+  background: color-mix(in srgb, var(--lm-paper) 88%, transparent);
+  border: 1.5px dashed var(--lm-accent);
+  border-radius: var(--lm-radius);
+}
+
 /* ---------- 外框：侧边栏 + 右边（页签条 + 页面） ---------- */
 .shell {
   display: flex;

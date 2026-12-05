@@ -7,6 +7,7 @@ import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import RecognizeDialog from '@/components/RecognizeDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useUploadScope } from '@/composables/usePendingUploads'
+import { useFileDrop } from '@/composables/useFileDrop'
 import type { MaterialGroupPickRow } from '@/types/basic'
 import type { OcrTask } from '@/types/ocr'
 import type { FileVO } from '@/types/system'
@@ -34,6 +35,7 @@ export interface BomImportApply {
  * 后端把这张表当 Excel 认（bom-import-table），后面一样；原件加进物料清单时一起挂到工艺单页签。
  * 不在这里新建物料（甲方 11-18 答 Q49：BOM 导入只认不建，新物料先到物料库建）。
  * 加进去以后只是改了资料包页面上的表单，和手填一样，点"保存"才存。
+ * Excel 也能直接拖到对话框里（RFC 024 §4）。
  *
  *   <BomImportDialog ref="importer" :pack-id="detail.id" :existing="draft.bomItems.length" :can-see-cost="canSeeCost" @apply="onImport" />
  *   importer.value?.open()
@@ -87,7 +89,19 @@ async function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const picked = input.files?.[0]
   input.value = ''
-  if (!picked) return
+  if (picked) await takeFile(picked)
+}
+
+/** 拖进来的 Excel（RFC 024 §4）：一次认一张表，拖了几个只用第一个 */
+const drop = useFileDrop({
+  disabled: () => loading.value,
+  onFiles: (files) => {
+    if (files.length > 1) ElMessage.warning(`一次认一张表，用的是 ${files[0]!.name}`)
+    void takeFile(files[0]!)
+  },
+})
+
+async function takeFile(picked: File) {
   if (!/\.(xls|xlsx)$/i.test(picked.name)) {
     ElMessage.error('只收 .xls、.xlsx 的 Excel 文件')
     return
@@ -236,7 +250,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
 <template>
   <el-dialog v-model="visible" title="从 BOM 表导入物料清单" width="min(1180px, 96vw)" top="4vh" append-to-body>
     <input ref="fileInput" type="file" accept=".xls,.xlsx" hidden @change="onFile" />
-    <div v-loading="loading" class="body">
+    <div v-loading="loading" class="body" :class="{ dragging: drop.dragging.value }" v-on="drop.listeners">
       <div class="toolbar">
         <el-button :type="file || table ? 'default' : 'primary'" icon="Upload" @click="chooseFile">{{ file ? '换一个文件' : '选 BOM 表（Excel）' }}</el-button>
         <el-button v-if="recognizable" icon="Camera" @click="recognizeVisible = true">{{ table ? '重新传照片、PDF' : '传照片、PDF' }}</el-button>
@@ -251,7 +265,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
       </div>
 
       <p v-if="!file && !table" class="dim hint">
-        选甲方的 BOM 明细表（.xls、.xlsx）。系统按表头认列、按名称和规格对物料库，认不出的当场挑；导不了的照常手工填。<template v-if="recognizable">只有纸质的、PDF 的，点「传照片、PDF」先识别成表。</template>
+        选甲方的 BOM 明细表（.xls、.xlsx），也可以直接拖进来。系统按表头认列、按名称和规格对物料库，认不出的当场挑；导不了的照常手工填。<template v-if="recognizable">只有纸质的、PDF 的，点「传照片、PDF」先识别成表。</template>
       </p>
 
       <el-table v-else-if="result" :data="rows" row-key="line" scrollbar-always-on max-height="58vh" empty-text="这张表上没有物料行"
@@ -318,6 +332,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
         一起带进核价：<span v-if="result.laborPrice != null" class="fee">加工费 ¥{{ result.laborPrice }}<template v-if="result.laborNote">（{{ result.laborNote }}）</template></span>
         <span v-for="f in result.fees" :key="f.name" class="fee">{{ f.name }} ¥{{ f.amount }}</span>
       </p>
+      <div v-if="drop.dragging.value" class="drop-mask">松开就认这张 BOM 表（.xls、.xlsx）</div>
     </div>
 
     <template #footer>
@@ -337,6 +352,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
 
 <style scoped>
 .body {
+  position: relative;
   min-height: 160px;
 }
 

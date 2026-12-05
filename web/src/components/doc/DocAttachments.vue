@@ -3,6 +3,7 @@ import { useLatestRequest } from '@/composables/useLatestRequest'
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { ElMessage, type UploadRequestOptions } from 'element-plus'
 import { provideUploadScope, useUploadScope } from '@/composables/usePendingUploads'
+import { useFileDrop } from '@/composables/useFileDrop'
 import { fileApi } from '@/api/system'
 import type { Attachment } from '@/types/biz'
 import type { FileVO } from '@/types/system'
@@ -75,15 +76,6 @@ onMounted(() => {
   if (props.load) void reload()
 })
 
-/** accept 里有没有这个文件："image/*" 按大类、"image/png" 按类型、".pdf" 按扩展名，和文件选择框一样 */
-function accepted(file: File) {
-  const rules = props.accept.split(',').map((r) => r.trim().toLowerCase()).filter(Boolean)
-  if (!rules.length) return true
-  const name = file.name.toLowerCase()
-  const type = (file.type || '').toLowerCase()
-  return rules.some((r) => (r.startsWith('.') ? name.endsWith(r) : r.endsWith('/*') ? type.startsWith(r.slice(0, -1)) : type === r))
-}
-
 function beforeUpload(file: File) {
   if (file.size > MAX_UPLOAD_SIZE) {
     ElMessage.error(`${file.name} 超过 10MB 上限`)
@@ -138,43 +130,15 @@ async function uploadOne(raw: File) {
 }
 
 // ---------- 拖进来上传 ----------
-/** 拖着文件进了几层子元素：dragleave 在子元素之间移动也会触发，数到 0 才算真离开 */
-let dragDepth = 0
-const dragging = ref(false)
-const isFileDrag = (e: DragEvent) => Array.from(e.dataTransfer?.types ?? []).includes('Files')
-
-function onDragEnter(e: DragEvent) {
-  if (props.disabled || !isFileDrag(e)) return
-  dragDepth++
-  dragging.value = true
-}
-function onDragOver(e: DragEvent) {
-  if (props.disabled || !isFileDrag(e)) return
-  e.preventDefault()
-  if (e.dataTransfer) e.dataTransfer.dropEffect = full.value ? 'none' : 'copy'
-}
-function onDragLeave(e: DragEvent) {
-  if (props.disabled || !isFileDrag(e)) return
-  dragDepth = Math.max(0, dragDepth - 1)
-  if (!dragDepth) dragging.value = false
-}
-function onDrop(e: DragEvent) {
-  if (props.disabled || !isFileDrag(e)) return
-  e.preventDefault()
-  dragDepth = 0
-  dragging.value = false
-  const files = Array.from(e.dataTransfer?.files ?? [])
-  const refused: string[] = []
-  for (const file of files) {
-    if (!accepted(file)) {
-      refused.push(file.name)
-      continue
-    }
-    // 大小、个数照点选的规矩查（超了它自己提示）；个数按已有 + 正在传的算，所以逐个查
-    if (beforeUpload(file)) void uploadOne(file)
-  }
-  if (refused.length) ElMessage.warning(`这里不收这种文件：${refused.join('、')}`)
-}
+// 大小、个数照点选的规矩查（超了它自己提示）；个数按已有 + 正在传的算，所以逐个查
+const drop = useFileDrop({
+  accept: props.accept,
+  disabled: () => props.disabled,
+  full: () => full.value,
+  onFiles: (files) => {
+    for (const file of files) if (beforeUpload(file)) void uploadOne(file)
+  },
+})
 
 function removeAt(index: number) {
   const target = list.value[index]
@@ -189,11 +153,8 @@ defineExpose({ reload })
   <div
     v-loading="loading"
     class="doc-files"
-    :class="{ dragging }"
-    @dragenter="onDragEnter"
-    @dragover="onDragOver"
-    @dragleave="onDragLeave"
-    @drop="onDrop"
+    :class="{ dragging: drop.dragging.value }"
+    v-on="drop.listeners"
   >
     <ul v-if="list.length" class="list">
       <li v-for="(f, i) in list" :key="`${f.url}-${i}`">
@@ -217,7 +178,7 @@ defineExpose({ reload })
       <el-button size="small" icon="Upload" :loading="uploading > 0" :disabled="full">上传附件</el-button>
       <span v-if="!full" class="dim drop-hint">或把文件拖到这里</span>
     </el-upload>
-    <div v-if="dragging" class="drop-mask">{{ full ? `最多 ${max} 个，放不下了` : '松开就上传' }}</div>
+    <div v-if="drop.dragging.value" class="drop-mask">{{ full ? `最多 ${max} 个，放不下了` : '松开就上传' }}</div>
   </div>
 </template>
 
@@ -235,21 +196,6 @@ defineExpose({ reload })
 
 .drop-hint {
   font-size: 12px;
-}
-
-/* 拖着文件经过时盖一层虚线框（RFC 024 §4） */
-.drop-mask {
-  position: absolute;
-  inset: -6px;
-  z-index: 2;
-  display: grid;
-  place-items: center;
-  font-size: 13px;
-  color: var(--lm-accent);
-  pointer-events: none;
-  background: color-mix(in srgb, var(--lm-paper) 88%, transparent);
-  border: 1.5px dashed var(--lm-accent);
-  border-radius: var(--lm-radius);
 }
 
 .list {

@@ -4,12 +4,14 @@ import { ElMessage } from 'element-plus'
 import { fileApi } from '@/api/system'
 import type { FileVO } from '@/types/system'
 import { provideUploadScope, useUploadScope } from '@/composables/usePendingUploads'
+import { useFileDrop } from '@/composables/useFileDrop'
 import { compressImage } from '@/utils/image'
 import { MAX_UPLOAD_SIZE } from '@/utils/request'
 
 /**
  * 多张图片，第一张是主图（款式、物料、样衣，PRD §5.8）。v-model 是 FileVO 数组，数组的顺序就是显示的顺序。
  * 选好的图先在浏览器里压缩再传。删除只是从数组里拿掉，文件还在服务器上（上传的文件只增不删，RFC 001 §10）
+ * 图片能从电脑上直接拖到这一块上（RFC 024 §4），和点"添加图片"一样；single 的拖进来就换掉原来那张
  *
  *   <ImageUpload v-model="form.images" />                      最多 9 张
  *   <ImageUpload v-model="form.images" :max="3" />
@@ -45,6 +47,11 @@ async function onPick(event: Event) {
   const files = Array.from(target.files ?? [])
   // 清空，删掉的图还能再选一次
   target.value = ''
+  await take(files)
+}
+
+/** 点选的、拖进来的都走这里：只要图片，超出张数的不要 */
+async function take(files: File[]) {
   const images = files.filter((file) => file.type.startsWith('image/'))
   if (images.length < files.length) {
     ElMessage.warning('只能传图片，选中的其他文件没有添加')
@@ -58,6 +65,14 @@ async function onPick(event: Event) {
     await add(accepted)
   }
 }
+
+/** 放不下了：多张的满了；single 的正在传 */
+const full = computed(() => (props.single ? pending.value.length > 0 : room.value <= 0))
+const drop = useFileDrop({
+  disabled: () => props.disabled,
+  full: () => full.value,
+  onFiles: (files) => void take(files),
+})
 
 async function add(files: File[]) {
   const task = uploads.begin()
@@ -119,7 +134,7 @@ function remove(index: number) {
 </script>
 
 <template>
-  <div class="image-upload" :class="{ compact }">
+  <div class="image-upload" :class="{ compact, dragging: drop.dragging.value }" v-on="drop.listeners">
     <ul class="grid">
       <li v-for="(image, index) in model" :key="image.url" class="tile">
         <el-image
@@ -155,10 +170,19 @@ function remove(index: number) {
     </ul>
     <p v-if="disabled && model.length === 0" class="empty">暂无图片</p>
     <input ref="input" type="file" accept="image/*" :multiple="!single" hidden @change="onPick" />
+    <div v-if="drop.dragging.value" class="drop-mask">{{ full ? (single ? '正在传，等一下' : `最多 ${max} 张，放不下了`) : single ? '松开就换' : '松开就上传' }}</div>
   </div>
 </template>
 
 <style scoped>
+.image-upload {
+  position: relative;
+}
+
+.compact .drop-mask {
+  font-size: 11px;
+}
+
 .grid {
   display: flex;
   flex-wrap: wrap;

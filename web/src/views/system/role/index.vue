@@ -111,8 +111,10 @@ const treeRef = ref<InstanceType<typeof ElTree>>()
  * 打开时页面授了就勾它，保存时换回页面的 id。勾了别的按钮，页面是半选，照样存进去，所以能改的一定能看
  */
 function withViewLeaf(nodes: MenuNode[]): MenuNode[] {
-  return nodes.map((node) => {
-    const children = withViewLeaf(node.children)
+  return nodes.map((raw) => {
+    const children = withViewLeaf(raw.children)
+    // 停用的菜单（如成品，RFC 024 §6）分了也不出，标出来
+    const node = raw.status === 0 ? { ...raw, name: `${raw.name}（已停用）` } : raw
     if (node.type !== 2 || !node.perms || children.length === 0) return { ...node, children }
     const view: MenuNode = { ...node, id: `view:${node.id}`, parentId: node.id, name: '查看', type: 3, sort: -1, children: [] }
     return { ...node, children: [view, ...children] }
