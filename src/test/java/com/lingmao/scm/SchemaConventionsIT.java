@@ -420,10 +420,8 @@ class SchemaConventionsIT {
         for (String code : List.of("dev", "dev_lead")) {
             ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("dev:sample:edit", "dev:sample:convert")));
         }
-        // V78：管理层 all_business，含未分配给任何模板的成品菜单；原授权记录不改。
+        // V78：管理层 all_business，拿全部启用的业务权限；成品目录停用，原授权记录不改。
         Set<String> allBusiness = ROLE_PERMS.values().stream().flatMap(Set::stream).collect(Collectors.toSet());
-        allBusiness.addAll(Set.of("fg:doc:list", "fg:doc:export", "fg:doc:add", "fg:doc:edit", "fg:doc:remove",
-                "fg:doc:audit", "fg:stock:list", "fg:stock:export"));
         ROLE_PERMS.put("manager", Set.copyOf(allBusiness));
     }
 
@@ -452,7 +450,7 @@ class SchemaConventionsIT {
             Map.entry("buyer", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "呆滞料", "手机待办", "采购到货"))),
             Map.entry("warehouse", Map.of("开发", List.of("款式"), "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER, "报表", List.of("预警中心", "呆滞料", "手机待办", "采购到货"))),
             Map.entry("finance", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "订单毛利", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
-            Map.entry("manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER_MOBILE), "成品", List.of("成品入库单", "成品出库单", "成品库存"), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
+            Map.entry("manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL, "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "订单毛利", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("prod_manager", Map.of("开发", List.of("样衣", "款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
                     "生产", qc(MAKE_LEDGER_MOBILE), "资料", MASTER_CTR, "报表", List.of("预警中心", "供应商绩效", "在做件数", "呆滞料", "手机待办", "采购到货"), "对账结算", List.of("供应商对账", "扣款登记"))),
             Map.entry("order_clerk", Map.of("开发", List.of("款式", "核价"), "订单", ORDERS, "物料", SUPPLY_ALL,
@@ -469,7 +467,7 @@ class SchemaConventionsIT {
     /**
      * 规则：十二个角色模板都在，数据范围对；只给一个人这一个角色，他拿到的业务权限码正好是 PRD §3.1 那一行
      * （第 2 批 RFC 003 §13.2，第 3、4 批 V17），data:all 跟着数据范围走；侧边栏正好是 ROLE_SIDEBARS 那样（目录也授了才挂得上），
-     * 管理层 V78 起拿全部业务菜单（包括成品），其他模板维持原授权；没有"价格档案""资料包"（visible = false，只为在角色页里勾），也没有管理后台的"审批规则"。走的是登录时真正用的 PermissionService
+     * 管理层 V78 起拿全部启用的业务菜单（成品已停用），其他模板维持原授权；没有"价格档案""资料包"（visible = false，只为在角色页里勾），也没有管理后台的"审批规则"。走的是登录时真正用的 PermissionService
      */
     @Test
     void roleTemplates() {

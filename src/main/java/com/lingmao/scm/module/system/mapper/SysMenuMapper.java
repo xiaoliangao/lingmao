@@ -16,13 +16,18 @@ public interface SysMenuMapper extends BaseMapper<SysMenu> {
      * 停用一个页面，它下面的按钮权限跟着失效；停用一个目录，整棵子树都失效。只看菜单自己的 status 的话，
      * 页面停用了按钮还在，接口照样调得通。
      * 从顶层往下走，碰到停用、删除的节点就不再往下，它的下级一个都走不到；上级不存在的孤儿也走不到。
-     * 有环的数据（A 的上级是 B、B 的上级是 A）也到不了：环上没有顶层节点，从顶层出发进不去，递归不会停不下来
+     * 有环的数据（A 的上级是 B、B 的上级是 A）也到不了：环上没有顶层节点，从顶层出发进不去，递归不会停不下来。
+     * admin_only 同样从上级往下传：管理后台下面的按钮即使自己为 false，也不能给普通业务角色。
      */
     String ENABLED_MENUS = """
             WITH RECURSIVE enabled_menu AS (
-                SELECT * FROM sys_menu WHERE parent_id = 0 AND deleted = false AND status = 1
+                SELECT id, parent_id, name, type, path, component, perms, icon, sort, visible, status,
+                       create_by, create_time, update_by, update_time, deleted, admin_only
+                FROM sys_menu WHERE parent_id = 0 AND deleted = false AND status = 1
                 UNION ALL
-                SELECT c.* FROM sys_menu c JOIN enabled_menu p ON c.parent_id = p.id
+                SELECT c.id, c.parent_id, c.name, c.type, c.path, c.component, c.perms, c.icon, c.sort, c.visible, c.status,
+                       c.create_by, c.create_time, c.update_by, c.update_time, c.deleted, c.admin_only OR p.admin_only
+                FROM sys_menu c JOIN enabled_menu p ON c.parent_id = p.id
                 WHERE c.deleted = false AND c.status = 1
             )
             """;

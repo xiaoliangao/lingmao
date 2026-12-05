@@ -39,19 +39,41 @@ class AllBusinessHttpIT extends Rfc024HttpTestSupport {
         long page = menu(0, pagePerm, false, 2);
         menu(page, buttonPerm, false, 3);
         long adminPage = menu(0, adminPerm, true, 2);
+        String inheritedAdminPerm = "rfc024:" + tag() + ":admin-child";
+        long inheritedAdminPage = menu(adminPage, inheritedAdminPerm, false, 2);
+        long inheritedAdminButton = menu(inheritedAdminPage, inheritedAdminPerm + ":audit", false, 3);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_role_menu WHERE role_id=? AND menu_id=?", Integer.class, managerRole, page)).isZero();
         String access = login(manager, false).access();
 
         var me = get("/api/auth/me", access);
         assertThat(me.code()).isZero();
-        assertThat(strings(me.data().path("perms"))).contains(buttonPerm, pagePerm, "data:all", "line:all").doesNotContain(adminPerm);
+        assertThat(strings(me.data().path("perms"))).contains(buttonPerm, pagePerm, "data:all", "line:all")
+                .doesNotContain(adminPerm, inheritedAdminPerm, inheritedAdminPerm + ":audit", "system:audit:query", "fg:doc:list");
         List<String> adminPerms = jdbc.queryForList("SELECT perms FROM sys_menu WHERE admin_only AND perms IS NOT NULL AND perms<>'' AND NOT deleted", String.class);
         assertThat(permissions.loadPermissions(manager.id())).doesNotContainAnyElementsOf(adminPerms);
         assertThat(permissions.loadRoleCodes(manager.id())).contains("manager").doesNotContain("admin");
-        assertThat(menus.selectMenusByUserId(manager.id()).stream().map(SysMenu::getId)).contains(page).doesNotContain(adminPage);
+        assertThat(menus.selectMenusByUserId(manager.id()).stream().map(SysMenu::getId)).contains(page).doesNotContain(adminPage, inheritedAdminPage);
         assertThat(permissions.roleCanApprove(managerRole, buttonPerm)).isTrue();
+        assertThat(permissions.roleCanApprove(managerRole, inheritedAdminPerm + ":audit")).isFalse();
         assertThat(get("/api/users", access).code()).isEqualTo(403);
         assertThat(get("/api/admin/backup-status", access).code()).isEqualTo(403);
+        assertThat(get("/api/data-logs?table=sys_role&rowId=1", access).code()).isEqualTo(403);
+
+        var admin = account(true);
+        assertThat(permissions.loadPermissions(admin.id())).contains("system:audit:query").doesNotContain("fg:doc:list");
+        assertThat(menus.selectMenusByUserId(admin.id())).filteredOn(m -> m.getId() == inheritedAdminPage)
+                .singleElement().satisfies(m -> assertThat(m.getAdminOnly()).isTrue());
+        assertThat(menus.selectMenusByUserId(admin.id())).noneMatch(m -> "/fg".equals(m.getPath()));
+        assertThat(menus.selectMenusByUserId(manager.id())).noneMatch(m -> "/fg".equals(m.getPath()));
+
+        // 普通分配路径同样不能绕过上级的管理后台标记。
+        var ordinary = account(false); long ordinaryRole = role(false);
+        jdbc.update("INSERT INTO sys_user_role(user_id,role_id) VALUES (?,?)", ordinary.id(), ordinaryRole);
+        jdbc.update("INSERT INTO sys_role_menu(role_id,menu_id) VALUES (?,?),(?,?)",
+                ordinaryRole, inheritedAdminPage, ordinaryRole, inheritedAdminButton);
+        assertThat(permissions.loadPermissions(ordinary.id())).doesNotContain(inheritedAdminPerm, inheritedAdminPerm + ":audit");
+        assertThat(menus.selectMenusByUserId(ordinary.id())).noneMatch(m -> m.getId() == inheritedAdminPage);
+        assertThat(permissions.roleCanApprove(ordinaryRole, inheritedAdminPerm + ":audit")).isFalse();
 
         jdbc.update("UPDATE sys_menu SET status=0 WHERE id=?", page);
         assertThat(permissions.loadPermissions(manager.id())).doesNotContain(buttonPerm, pagePerm);
