@@ -248,6 +248,11 @@
   box-shadow: inset 2.5px 0 0 var(--lm-accent);
 }
 
+/* 行可点击进详情的表格统一显示手型光标 */
+.el-table__row.clickable {
+  cursor: pointer;
+}
+
 .el-table__empty-block {
   min-height: 140px;
 }

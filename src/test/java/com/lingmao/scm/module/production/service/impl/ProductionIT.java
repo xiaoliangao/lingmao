@@ -1142,6 +1142,29 @@ class ProductionIT {
         return r;
     }
 
+    @Test
+    void boardKeyword_filtersOrdersCardsMonthReturnsAndFactoryLoadsTogether() {
+        Fixture f = fixture();
+        long id = approvedProduction(f);
+        ProductionDetailVO detail = productionOrderService.detail(id);
+        long item = detail.getItems().getFirst().getId();
+        receiptService.receive(id, receiptReq(Map.of(item, 5), item, 0));
+        for (String keyword : List.of(detail.getNo(), detail.getOrderNo(), detail.getStyleCode(), detail.getStyleName(),
+                detail.getFactoryShortName())) {
+            BoardQuery query = new BoardQuery(); query.setKeyword(keyword);
+            assertThat(boardService.orders(query).getList()).extracting(ProductionRowVO::getId).containsExactly(id);
+            assertThat(boardService.cards(query).runningCount()).isEqualTo(1);
+            assertThat(boardService.cards(query).monthReturnedQty()).isEqualTo(5);
+            assertThat(boardService.factories(query)).singleElement()
+                    .satisfies(row -> assertThat(row.getFactoryId()).isEqualTo(f.factory()));
+        }
+        BoardQuery absent = new BoardQuery(); absent.setKeyword("no-match-" + java.util.UUID.randomUUID());
+        assertThat(boardService.orders(absent).getTotal()).isZero();
+        assertThat(boardService.cards(absent).runningCount()).isZero();
+        assertThat(boardService.cards(absent).monthReturnedQty()).isZero();
+        assertThat(boardService.factories(absent)).isEmpty();
+    }
+
     private IssueReq issueReq(LocalDate newExpect) {
         IssueReq r = new IssueReq();
         r.setIssueType("SHORTAGE");

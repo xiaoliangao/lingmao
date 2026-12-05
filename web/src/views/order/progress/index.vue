@@ -387,8 +387,4 @@ function riskTags(row: OrderProgressRow): { label: string; tone: 'danger' | 'pen
 .small {
   font-size: 11.5px;
 }
-
-:deep(.el-table__row.clickable) {
-  cursor: pointer;
-}
 </style>

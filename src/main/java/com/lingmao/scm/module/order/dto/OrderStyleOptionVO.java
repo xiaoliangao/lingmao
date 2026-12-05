@@ -12,10 +12,12 @@ import java.util.List;
  *
  * @param colors 款上的颜色，按顺序；停用的也在，orderable = false
  * @param problem 不能下单的原因；能下是 null
+ * @param productLine 款式品类线，字典 product_line 的值；录单按首个款锁定品类线
  */
 public record OrderStyleOptionVO(long styleId,
                                  String code,
                                  String name,
+                                 String productLine,
                                  String aliasName,
                                  AttachmentVO image,
                                  StyleStatus status,

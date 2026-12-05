@@ -50,6 +50,9 @@
             <if test="q.designerId != null">AND s.designer_id = #{q.designerId}</if>
             <if test="q.status != null">AND s.status = #{q.status}</if>
             <if test="q.techPackStatus != null">AND s.tech_pack_status = #{q.techPackStatus}</if>
+            <if test="q.packDraft != null">
+                AND EXISTS (SELECT 1 FROM tp_tech_pack p WHERE p.style_id = s.id AND p.status = 'DRAFT') = #{q.packDraft}
+            </if>
             <if test="q.ids != null and q.ids.size() > 0">
                 AND s.id IN <foreach collection="q.ids" item="id" open="(" separator="," close=")">#{id}</foreach>
             </if>

@@ -446,18 +446,19 @@ public class OrderServiceImpl implements OrderService {
     public List<OrderStyleOptionVO> styleOptions(List<Long> styleIds) {
         Map<Long, StyleOrderInfo> infos = styleService.orderInfos(styleIds);
         Map<Long, PackBrief> packs = techPackService.effectiveProd(infos.keySet());
+        Map<Long, String> lines = styleService.productLines(infos.keySet());
         return styleIds.stream().distinct().map(infos::get).filter(Objects::nonNull)
-                .map(info -> option(info, packs.get(info.id()))).toList();
+                .map(info -> option(info, packs.get(info.id()), lines.get(info.id()))).toList();
     }
 
-    static OrderStyleOptionVO option(StyleOrderInfo info, PackBrief pack) {
+    static OrderStyleOptionVO option(StyleOrderInfo info, PackBrief pack, String productLine) {
         List<OrderStyleOptionVO.Color> colors = info.colors().stream().map(c -> {
             String reason = colorProblem(info, c, pack);
             return new OrderStyleOptionVO.Color(c.id(), c.code(), c.name(), c.hex(), reason == null, reason);
         }).toList();
         List<OrderStyleOptionVO.Sku> skus = info.skus().stream()
                 .map(k -> new OrderStyleOptionVO.Sku(k.id(), k.colorId(), k.sizeCode(), k.code(), k.enabled() ? 1 : 0, k.tagPrice())).toList();
-        return new OrderStyleOptionVO(info.id(), info.code(), info.name(), info.aliasName(), info.image(), info.status(),
+        return new OrderStyleOptionVO(info.id(), info.code(), info.name(), productLine, info.aliasName(), info.image(), info.status(),
                 info.techPackStatus(), pack == null ? null : pack.id(), pack == null ? null : pack.version(), info.sizes(),
                 colors, skus, info.tagPrice(), styleProblem(info, pack));
     }

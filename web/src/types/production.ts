@@ -751,6 +751,8 @@ export interface BoardQuery {
   dueDateTo?: string
   /** 只看我是制单人、生产跟单的 */
   mine?: boolean
+  /** 单号、订单号、款号、款名、加工厂；空格隔开查几个编码（同外发加工单列表，RFC 027） */
+  keyword?: string
 }
 
 /** GET /api/production-board/cards：筛选条件和列表一样（card 不看） */

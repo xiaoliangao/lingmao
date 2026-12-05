@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { warehouseApi } from '@/api/basic'
 import { countApi } from '@/api/inventory'
+import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
+import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -52,7 +56,7 @@ const dateRange = ref<[string, string] | null>(null)
 const createVisible = ref(false)
 const createPurpose = ref<CountPurpose>('DAILY')
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile } = useTable({
+const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: (query) => statusQuery(query),
   fetch: countApi.page,
   query: {
@@ -126,9 +130,68 @@ const emptyText = computed(() => {
   return filtered.value ? '没有符合条件的盘点单：换个状态，或者清空筛选' : '还没有盘点单：点「新建盘点单」，刚上线先「录期初库存」'
 })
 
-function openRow(row: CountRow) {
-  void router.push(`/stock-takes/${row.id}`)
+function openRow(row: CountRow, column: TableColumnCtx<CountRow> | null) {
+  if (column?.type !== 'selection') void router.push(`/stock-takes/${row.id}`)
 }
+
+// ---------- 勾选与批量 ----------
+const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<CountRow>) => Promise<void> }>()
+const selected = ref<CountRow[]>([])
+
+const batchActions: BatchAction<CountRow>[] = [
+  {
+    label: '提交',
+    perm: 'inventory:count:submit',
+    can: (r) => r.actions.includes('submit'),
+    confirm: '提交后进入待审核状态，等待审批人审核过账。未填完实盘数的单据将提交失败。',
+    run: (r, o) => countApi.act(r.id, 'submit', { version: r.version }, o),
+  },
+  {
+    label: '审核',
+    perm: 'inventory:count:audit',
+    can: (r) => r.actions.includes('audit'),
+    confirm: '审核后将立即按盘盈盘亏调整对应仓库库存。',
+    run: (r, o) => countApi.act(r.id, 'audit', { version: r.version }, o),
+  },
+]
+
+const removeAction: BatchAction<CountRow> = {
+  label: '删除',
+  perm: 'inventory:count:remove',
+  danger: true,
+  can: (r) => r.actions.includes('remove'),
+  confirm: '盘点单草稿删除后无法恢复，仓库库存不受影响。',
+  run: (r, o) => countApi.remove(r.id, o),
+}
+
+const rejectVisible = ref(false)
+const canReject = (r: CountRow) => r.actions.includes('reject')
+const rejectableCount = computed(() => selected.value.filter(canReject).length)
+const rejectSkippedCount = computed(() => selected.value.length - rejectableCount.value)
+const rejectDesc = computed(
+  () =>
+    `驳回后盘点单退回草稿状态，制单人修改后可重新提交。${rejectSkippedCount.value ? `另外 ${rejectSkippedCount.value} 张当前不能驳回，将跳过。` : ''}`,
+)
+
+function openReject() {
+  if (!rejectableCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 张当前都不能驳回`)
+    return
+  }
+  rejectVisible.value = true
+}
+
+function confirmReject(reason: string) {
+  void batchRef.value?.run({
+    label: '驳回',
+    can: canReject,
+    skipConfirm: true,
+    run: (r, o) => countApi.act(r.id, 'reject', { version: r.version, reason }, o),
+  })
+}
+
+const exportPicked = () => exportSelected(selected.value.map((r) => r.id))
 
 function openCreated(newId: string) {
   void router.push(`/stock-takes/${newId}`)
@@ -173,14 +236,17 @@ function openCreate(purpose: CountPurpose) {
     </FilterBar>
 
     <el-table
+      ref="tableRef"
       v-loading="loading"
       :data="list"
       row-key="id"
       row-class-name="clickable"
       scrollbar-always-on
       :empty-text="emptyText"
+      @selection-change="selected = $event"
       @row-click="openRow"
     >
+      <el-table-column type="selection" width="40" fixed="left" reserve-selection />
       <el-table-column label="单号" prop="no" width="140" fixed="left" class-name="code" />
       <el-table-column v-if="cols.show.warehouse" label="仓库" prop="warehouseName" min-width="130" />
       <el-table-column v-if="cols.show.purpose" label="用途" width="96">
@@ -219,6 +285,24 @@ function openCreate(purpose: CountPurpose) {
       layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes"
       :total="total"
+    />
+
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
+      <template #default="{ running }">
+        <el-button v-perm="'inventory:count:audit'" size="small" :disabled="running" @click="openReject">驳回</el-button>
+        <el-button v-perm="'inventory:count:remove'" size="small" :disabled="running" @click="batchRef?.run(removeAction)">删除</el-button>
+        <el-button v-perm="'inventory:count:export'" size="small" :loading="exporting" :disabled="running" @click="exportPicked">导出选中</el-button>
+      </template>
+    </BatchBar>
+
+    <BatchReasonDialog
+      v-model="rejectVisible"
+      :title="`驳回 ${rejectableCount} 张盘点单`"
+      :description="rejectDesc"
+      label="驳回原因"
+      placeholder="填写驳回原因，制单人可在操作记录中查看"
+      confirm-text="驳回"
+      @confirm="confirmReject"
     />
 
     <CountCreateDialog

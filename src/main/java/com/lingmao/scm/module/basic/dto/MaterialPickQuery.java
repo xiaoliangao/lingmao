@@ -16,6 +16,8 @@ import java.util.List;
 public class MaterialPickQuery extends PageQuery {
     private String keyword;
     private Long categoryId;
+    /** 仅 /api/materials/pick：物料的默认供应商等于此 id 时，该物料全部 SKU 优先；不传保持原排序。 */
+    private Long supplierId;
     @Size(max = 50, message = "物料类型最多 50 个")
     private List<String> materialTypes;
     @Size(max = 50, message = "物料类型最多 50 个")

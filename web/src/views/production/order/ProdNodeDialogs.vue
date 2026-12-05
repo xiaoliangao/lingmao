@@ -24,7 +24,7 @@ const productionApi = bindCompanyApi(productionApiBase, () => props.companyId)
  *
  * 报进度：
  * - 上面一排节点（报过完成的带绿勾），选中的下面写计划起止和"上次 张三 11-20 报的"
- * - 实际开始默认节点原来的实际开始，没有用今天；实际完成不预填（不会一提交就报成完成，PRD §6.7.3）
+ * - 实际开始默认节点原来的实际开始，没有用今天；未完成节点的实际完成不预填（不会一提交就报成完成，PRD §6.7.3），已完成节点带出原来的完成日期（仍可修改）
  * - "只报开始"不发实际完成；节点已经报过完成时灰掉，旁边写原因
  * - 照片追加到节点上，已有几张写出来
  * - "裁剪"节点（RFC 023 §21）：不填完成数量，填颜色 × 尺码的裁床数（到现在为止裁了多少，和"登记裁床数"同一份），
@@ -77,7 +77,7 @@ const lastReport = computed(() => {
 
 function resetReportForm(node: ProductionNode | undefined) {
   reportForm.actualStart = node?.actualStart ?? todayStr()
-  reportForm.actualFinish = null
+  reportForm.actualFinish = node?.actualFinish ?? null
   reportForm.doneQty = node?.doneQty ?? null
   reportForm.remark = ''
   reportForm.photos = []

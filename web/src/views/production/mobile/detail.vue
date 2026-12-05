@@ -34,7 +34,7 @@ const productionApi = bindCompanyApi(productionApiBase, () => detail.value?.comp
  * 手机报工的一张单（/mobile/:id，docs/api/05 §1.4、§3.8、§4）。按 360px 宽做，按钮 44px 高，日期用原生 <input type="date">。
  * - 一页里切三个视图：概览（两列大节点按钮）↔ 报进度 ↔ 上报异常，左上"返回"一层层退；表单有没保存的改动，退之前问
  * - 节点按钮按 state 上色，下面小字"完成 11-20 / 进行中 / 计划 11-25"；没有 report 动作时点不了
- * - 报进度、上报异常的规则和电脑上一样（实际完成不预填；责任方默认我方，不列"客户"；照片必传）
+ * - 报进度、上报异常的规则和电脑上一样（未完成节点实际完成不预填，已完成节点带出原完成日期；责任方默认我方，不列"客户"；照片必传）
  * - 单子不存在或不归我看：写一句、给回列表的按钮；页签切回来重新取
  * - 登记实裁数（actions 有 cut）：按颜色尺码一行一个数，只发改了的；超出上下限的标红，后端会拦
  * - 工厂账号（RFC 019 §7）：详情走 factoryOrderApi（不带单价、订单、异常），没有上报异常；字典不取（工厂账号调不了）
@@ -134,7 +134,7 @@ function openNodeReport(node: ProductionNode) {
   selectedNode.value = node
   Object.assign(reportForm, {
     actualStart: node.actualStart ?? todayStr(),
-    actualFinish: '',
+    actualFinish: node.actualFinish ?? '',
     doneQty: node.doneQty ?? null,
     remark: '',
     photos: [],

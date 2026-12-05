@@ -90,7 +90,7 @@ public class MaterialController extends IdempotencyReplayGuard {
         return R.ok(materialService.pickGroups(query));
     }
 
-    @Operation(summary = "选物料 SKU：启用物料的启用 SKU，分页（登录即可）")
+    @Operation(summary = "选物料 SKU：启用物料的启用 SKU，分页；可按默认供应商优先（登录即可）")
     @GetMapping("/pick")
     public R<PageResult<MaterialPickVO>> pick(@Valid MaterialPickQuery query) {
         return R.ok(materialService.pick(query));

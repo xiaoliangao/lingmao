@@ -3,7 +3,11 @@ import { useUserStore } from '@/stores/user'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { orderChangeApi } from '@/api/order'
+import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
+import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -136,6 +140,72 @@ async function quickAct(row: OrderChangeRow, action: 'audit' | 'reject') {
   })
   if (ok) await load()
 }
+
+// ---------- 勾选与批量 ----------
+const tableRef = ref<InstanceType<typeof ChangeTable>>()
+const batchRef = ref<{ run: (action: BatchAction<OrderChangeRow>) => Promise<void> }>()
+const selected = ref<OrderChangeRow[]>([])
+
+const batchActions: BatchAction<OrderChangeRow>[] = [
+  {
+    label: '提交',
+    perm: 'order:change:submit',
+    can: (r) => r.actions.includes('submit'),
+    confirm: '提交后进入待审核状态，等待审批人审核。',
+    run: async (r, o) => {
+      const detail = await orderChangeApi.get(r.id, o)
+      await orderChangeApi.act(r.id, 'submit', { version: detail.version }, o)
+    },
+  },
+  {
+    label: '审核',
+    perm: 'order:change:audit',
+    can: (r) => r.actions.includes('audit'),
+    confirm: '审核后将立即改写对应需求订单，下游生产单、采购单和算料单将收到变更提醒。',
+    run: async (r, o) => {
+      const detail = await orderChangeApi.get(r.id, o)
+      await orderChangeApi.act(r.id, 'audit', { version: detail.version }, o)
+    },
+  },
+]
+
+const removeAction: BatchAction<OrderChangeRow> = {
+  label: '删除',
+  perm: 'order:change:remove',
+  danger: true,
+  can: (r) => r.actions.includes('remove'),
+  confirm: '变更单草稿删除后无法恢复，对应需求订单不受影响。',
+  run: (r, o) => orderChangeApi.remove(r.id, o),
+}
+
+const rejectVisible = ref(false)
+const canReject = (r: OrderChangeRow) => r.actions.includes('reject')
+const rejectableCount = computed(() => selected.value.filter(canReject).length)
+const rejectSkippedCount = computed(() => selected.value.length - rejectableCount.value)
+const rejectDesc = computed(
+  () =>
+    `驳回后变更单退回草稿状态，制单人修改后可重新提交。${rejectSkippedCount.value ? `另外 ${rejectSkippedCount.value} 张当前不能驳回，将跳过。` : ''}`,
+)
+
+function openReject() {
+  if (!rejectableCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 张当前都不能驳回`)
+    return
+  }
+  rejectVisible.value = true
+}
+
+function confirmReject(reason: string) {
+  void batchRef.value?.run({
+    label: '驳回',
+    can: canReject,
+    skipConfirm: true,
+    run: async (r, o) => {
+      const detail = await orderChangeApi.get(r.id, o)
+      await orderChangeApi.act(r.id, 'reject', { version: detail.version, reason }, o)
+    },
+  })
+}
 </script>
 
 <template>
@@ -163,7 +233,16 @@ async function quickAct(row: OrderChangeRow, action: 'audit' | 'reject') {
       </template>
     </FilterBar>
 
-    <ChangeTable :rows="list" :loading="loading" :columns="cols" :empty-text="emptyText" @act="quickAct" />
+    <ChangeTable
+      ref="tableRef"
+      :rows="list"
+      :loading="loading"
+      :columns="cols"
+      :empty-text="emptyText"
+      selectable
+      @selection-change="selected = $event"
+      @act="quickAct"
+    />
 
     <el-pagination
       v-model:current-page="page"
@@ -172,6 +251,23 @@ async function quickAct(row: OrderChangeRow, action: 'audit' | 'reject') {
       layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes"
       :total="total"
+    />
+
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
+      <template #default="{ running }">
+        <el-button v-perm="'order:change:audit'" size="small" :disabled="running" @click="openReject">驳回</el-button>
+        <el-button v-perm="'order:change:remove'" size="small" :disabled="running" @click="batchRef?.run(removeAction)">删除</el-button>
+      </template>
+    </BatchBar>
+
+    <BatchReasonDialog
+      v-model="rejectVisible"
+      :title="`驳回 ${rejectableCount} 张变更单`"
+      :description="rejectDesc"
+      label="驳回原因"
+      placeholder="填写驳回原因，制单人可在操作记录中查看"
+      confirm-text="驳回"
+      @confirm="confirmReject"
     />
   </div>
 </template>

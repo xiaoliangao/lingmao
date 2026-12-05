@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, onActivated, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
 import type { TableInstance } from 'element-plus'
@@ -41,6 +41,15 @@ const { query, page, size, pageSizes, list, total, loading, load, search, export
   },
   exportUrl: '/api/suppliers/export',
   exportName: '供应商.xlsx',
+})
+
+let activated = false
+onActivated(() => {
+  if (!activated) {
+    activated = true
+    return
+  }
+  void load()
 })
 
 /** 分类分段：全部 + 字典里启用的分类 */

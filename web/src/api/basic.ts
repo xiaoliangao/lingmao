@@ -2,7 +2,7 @@ import { http, type RequestOptions } from '@/utils/request'
 import type { DictOption, FileVO, PageResult } from '@/types/system'
 import type { Attachment, DocLog } from '@/types/biz'
 import type {
-  BomPart, BomPartForm, Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialRow, MaterialSku, MaterialSource, SizeGroup,
+  BomPart, BomPartForm, Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialRow, MaterialSku, MaterialStyleRow, MaterialSource, SizeGroup,
   TreeNode, Warehouse, WarehouseOption, WarehouseType,
 } from '@/types/basic'
 import type { PageParams } from './system'
@@ -209,9 +209,12 @@ export const materialApi = {
   page: (params: PageParams & MaterialQuery, options?: RequestOptions) => http.get<PageResult<MaterialRow>>('/api/materials', params, options),
   get: (id: string) => http.get<MaterialDetail>(`/api/materials/${id}`),
   logs: (id: string) => http.get<DocLog[]>(`/api/materials/${id}/logs`),
-  /** 选 SKU 的弹窗：启用物料的启用 SKU。关键字查 SKU 码、物料编码、名称、货号、颜色名；分类含下级 */
-  pick: (params: PageParams & { keyword?: string; categoryId?: string }) =>
+  /** 选 SKU 的弹窗：启用物料的启用 SKU。关键字查 SKU 码、物料编码、名称、货号、颜色名；分类含下级；传 supplierId 时默认供应商是这家的排前面 */
+  pick: (params: PageParams & { keyword?: string; categoryId?: string; supplierId?: string }) =>
     http.get<PageResult<MaterialPickRow>>('/api/materials/pick', params),
+  /** 用到它的款式（要 basic:material:list 和 style:style:list）：关键字查款号（空格隔开查几个）、款名 */
+  styles: (id: string, params: PageParams & { keyword?: string }, options?: RequestOptions) =>
+    http.get<PageResult<MaterialStyleRow>>(`/api/materials/${id}/styles`, params, options),
   /** 按物料挑（物料清单选料，RFC 023 §15）：一个物料一行，带启用的 SKU；参数同 pick，关键字也认 SKU 码 */
   pickGroups: (params: PageParams & { keyword?: string; categoryId?: string }) =>
     http.get<PageResult<MaterialGroupPickRow>>('/api/materials/pick-groups', params),
@@ -232,9 +235,9 @@ export const materialApi = {
   replaceImages: (id: string, files: FileVO[]) => http.put<Attachment[]>(`/api/materials/${id}/images`, attachmentBody(files)),
   addSkus: (id: string, data: { colorIds: string[]; specs: SkuSpec[] }) => http.post<MaterialSku[]>(`/api/materials/${id}/skus`, data),
   updateSku: (id: string, skuId: string, data: SkuForm) => http.put<void>(`/api/materials/${id}/skus/${skuId}`, data),
-  removeSku: (id: string, skuId: string) => http.delete<void>(`/api/materials/${id}/skus/${skuId}`),
-  enableSku: (id: string, skuId: string) => http.post<void>(`/api/materials/${id}/skus/${skuId}/enable`),
-  disableSku: (id: string, skuId: string) => http.post<void>(`/api/materials/${id}/skus/${skuId}/disable`),
+  removeSku: (id: string, skuId: string, options?: RequestOptions) => http.delete<void>(`/api/materials/${id}/skus/${skuId}`, options),
+  enableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`/api/materials/${id}/skus/${skuId}/enable`, undefined, options),
+  disableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`/api/materials/${id}/skus/${skuId}/disable`, undefined, options),
   replaceSkuImages: (id: string, skuId: string, files: FileVO[]) =>
     http.put<Attachment[]>(`/api/materials/${id}/skus/${skuId}/images`, attachmentBody(files)),
   ...statusApi('/api/materials'),

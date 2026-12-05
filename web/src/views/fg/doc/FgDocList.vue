@@ -159,6 +159,14 @@ const batchActions: BatchAction<FgDocRow>[] = [
     confirm: isIn.value ? '审核后马上加库存。' : '审核后马上扣库存；库存不够、超过订单能发的会失败，留着勾。',
     run: (r, o) => fgDocApi.act(r.id, 'audit', { version: r.version }, o),
   },
+  {
+    label: '删除',
+    perm: 'fg:doc:remove',
+    danger: true,
+    can: (r) => r.actions.includes('remove'),
+    confirm: '草稿删除后无法恢复，成品库存不受影响。',
+    run: (r, o) => fgDocApi.remove(r.id, o),
+  },
 ]
 
 const exportAll = () => exportFile()

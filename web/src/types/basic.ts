@@ -234,6 +234,22 @@ export interface MaterialPickRow {
   conversionFactor: number
   price?: number | null
   image: Attachment | null
+  /** 传了 supplierId、物料的默认供应商就是这家时 true（这些排在前面，RFC 027） */
+  supplierMatch: boolean
+}
+
+/** 物料详情"用到它的款式"（GET /api/materials/{id}/styles，RFC 027）：生效版和草稿各占一行 */
+export interface MaterialStyleRow {
+  styleId: string
+  styleCode: string
+  styleName: string
+  styleStatus: 'DRAFT' | 'ENABLED' | 'DISABLED'
+  image: Attachment | null
+  packId: string
+  packVersion: number
+  packStatus: 'DRAFT' | 'EFFECTIVE'
+  /** 物料清单里用到它的行数（同一行配几个 SKU 只算一行） */
+  usedRows: number
 }
 
 /** 按物料挑（物料清单选料，RFC 023 §15）：一个物料一行，带它启用的 SKU */

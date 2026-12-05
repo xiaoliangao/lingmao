@@ -3,9 +3,10 @@ import { nextNewPath } from '@/utils/newTab'
 import { useUserStore } from '@/stores/user'
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import type { TableColumnCtx, TableInstance } from 'element-plus'
+import { ElMessage, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { purchaseApi } from '@/api/purchase'
 import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
 import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
@@ -139,6 +140,7 @@ function onRowClick(row: PurchaseRow, column: TableColumnCtx<PurchaseRow> | null
 
 // ---------- 勾选与批量 ----------
 const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<PurchaseRow>) => Promise<void> }>()
 const selected = ref<PurchaseRow[]>([])
 
 const batchActions: BatchAction<PurchaseRow>[] = [
@@ -155,6 +157,41 @@ const batchActions: BatchAction<PurchaseRow>[] = [
     run: (r, o) => purchaseApi.act(r.id, 'audit', { version: r.version }, o),
   },
 ]
+
+const removeAction: BatchAction<PurchaseRow> = {
+  label: '删除',
+  perm: 'purchase:order:remove',
+  danger: true,
+  can: (r) => r.actions.includes('remove'),
+  confirm: '采购单草稿删除后无法恢复；由算料单生成的明细将退回算料单，可重新生成。',
+  run: (r, o) => purchaseApi.remove(r.id, o),
+}
+
+const rejectVisible = ref(false)
+const canReject = (r: PurchaseRow) => r.actions.includes('reject')
+const rejectableCount = computed(() => selected.value.filter(canReject).length)
+const rejectSkippedCount = computed(() => selected.value.length - rejectableCount.value)
+const rejectDesc = computed(
+  () =>
+    `驳回后采购单退回草稿状态，制单人修改后可重新提交。${rejectSkippedCount.value ? `另外 ${rejectSkippedCount.value} 张当前不能驳回，将跳过。` : ''}`,
+)
+
+function openReject() {
+  if (!rejectableCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 张当前都不能驳回`)
+    return
+  }
+  rejectVisible.value = true
+}
+
+function confirmReject(reason: string) {
+  void batchRef.value?.run({
+    label: '驳回',
+    can: canReject,
+    skipConfirm: true,
+    run: (r, o) => purchaseApi.act(r.id, 'reject', { version: r.version, reason }, o),
+  })
+}
 
 const exportingPicked = ref(false)
 async function exportPicked() {
@@ -277,9 +314,23 @@ async function exportPicked() {
       :total="total"
     />
 
-    <BatchBar :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
-      <el-button v-perm="'purchase:order:export'" size="small" :loading="exportingPicked" @click="exportPicked">导出选中</el-button>
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
+      <template #default="{ running }">
+        <el-button size="small" :disabled="running" @click="openReject">驳回</el-button>
+        <el-button v-perm="'purchase:order:remove'" size="small" :disabled="running" @click="batchRef?.run(removeAction)">删除</el-button>
+        <el-button v-perm="'purchase:order:export'" size="small" :loading="exportingPicked" :disabled="running" @click="exportPicked">导出选中</el-button>
+      </template>
     </BatchBar>
+
+    <BatchReasonDialog
+      v-model="rejectVisible"
+      :title="`驳回 ${rejectableCount} 张采购单`"
+      :description="rejectDesc"
+      label="驳回原因"
+      placeholder="填写驳回原因，制单人可在操作记录中查看"
+      confirm-text="驳回"
+      @confirm="confirmReject"
+    />
   </div>
 </template>
 

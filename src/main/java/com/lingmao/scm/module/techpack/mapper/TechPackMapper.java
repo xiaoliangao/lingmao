@@ -3,6 +3,8 @@ package com.lingmao.scm.module.techpack.mapper;
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lingmao.scm.module.techpack.dto.PackDraftVO;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleQuery;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleVO;
 import com.lingmao.scm.module.techpack.dto.StyleCostQuery;
 import com.lingmao.scm.module.techpack.dto.PackColorRef;
 import com.lingmao.scm.module.techpack.dto.PackSizeRef;
@@ -46,6 +48,11 @@ public interface TechPackMapper extends BaseMapper<TechPack> {
 
     /** 草稿（XML）：首页概况、待我审核用 */
     IPage<PackDraftVO> selectDraftPage(IPage<PackDraftVO> page, @Param("lines") LineScope lines);
+
+    /** 物料或其 SKU 的资料包引用；EXISTS 避免同一 BOM 行的多个配料重复计数。 */
+    IPage<MaterialStyleVO> selectMaterialStylePage(IPage<MaterialStyleVO> page, @Param("materialId") long materialId,
+                                                   @Param("q") MaterialStyleQuery query, @Param("codes") List<String> codes,
+                                                   @Param("lines") LineScope lines);
 
     /** 按款看成本（resources/mapper/techpack/TechPackMapper.xml）：每个款取已生效的生产 BOM */
     IPage<StyleCostRowVO> selectStyleCostPage(IPage<StyleCostRowVO> page, @Param("q") StyleCostQuery query,

@@ -17,6 +17,12 @@ export interface BatchAction<T> {
   confirm?: string
   /** 删除这类做了回不去的：确认按钮是红的 */
   danger?: boolean
+  /** 调用方已在前置对话框里确认过数量和后果，不再弹第二层确认框 */
+  skipConfirm?: boolean
+  /** 全部成功时不由批量条弹默认提示，交给页面在 @done 里弹带链接的提示 */
+  silentSuccess?: boolean
+  /** 做完成功的也留着勾（设好供应商接着对同样几行生成采购单这类，下一步还要用这几行） */
+  keepSelection?: boolean
 }
 
 /** 勾选是 el-table 管的，批量条要它取消成功那几条的勾。只用到这两个方法，直接传 el-table 的 ref 就行 */

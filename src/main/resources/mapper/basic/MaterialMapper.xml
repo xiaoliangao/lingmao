@@ -152,9 +152,13 @@
         SELECT k.id AS sku_id, k.code AS sku_code, m.id AS material_id, m.code AS material_code, m.name AS material_name,
                m.material_type, m.category_id, c.name AS category_name,
                k.color_id, cl.code AS color_code, cl.name AS color_name, cl.hex AS color_hex, k.spec,
-               m.stock_unit, m.purchase_unit, m.conversion_factor, COALESCE(k.price, m.ref_price) AS price
+               m.stock_unit, m.purchase_unit, m.conversion_factor, COALESCE(k.price, m.ref_price) AS price,
+               <choose>
+                   <when test="q.supplierId != null">COALESCE(m.default_supplier_id = #{q.supplierId}, false)</when>
+                   <otherwise>false</otherwise>
+               </choose> AS supplier_match
         <include refid="pickFrom"/>
-        ORDER BY m.code, k.code
+        ORDER BY <if test="q.supplierId != null">supplier_match DESC,</if> m.code, k.code
     </select>
 
     <select id="pickGroups" resultType="com.lingmao.scm.module.basic.dto.MaterialGroupPickRow">

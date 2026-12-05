@@ -87,18 +87,20 @@ async function run(action: BatchAction<T>) {
     return
   }
 
-  const tips = [
-    action.confirm ?? `确定${action.label}选中的 ${todo.length} ${unit.value}？`,
-    skipped.length > 0 ? `另外 ${skipped.length} ${unit.value}现在不能${action.label}，跳过。` : '',
-  ]
-  try {
-    await ElMessageBox.confirm(tips.filter(Boolean).join(''), `${action.label} ${todo.length} ${unit.value}`, {
-      confirmButtonText: action.label,
-      cancelButtonText: '取消',
-      confirmButtonClass: action.danger ? 'el-button--danger' : undefined,
-    })
-  } catch {
-    return
+  if (!action.skipConfirm) {
+    const tips = [
+      action.confirm ?? `确定${action.label}选中的 ${todo.length} ${unit.value}？`,
+      skipped.length > 0 ? `另外 ${skipped.length} ${unit.value}现在不能${action.label}，跳过。` : '',
+    ]
+    try {
+      await ElMessageBox.confirm(tips.filter(Boolean).join(''), `${action.label} ${todo.length} ${unit.value}`, {
+        confirmButtonText: action.label,
+        cancelButtonText: '取消',
+        confirmButtonClass: action.danger ? 'el-button--danger' : undefined,
+      })
+    } catch {
+      return
+    }
   }
 
   const succeeded: T[] = []
@@ -118,7 +120,7 @@ async function run(action: BatchAction<T>) {
     running.value = null
   }
 
-  for (const row of succeeded) props.table?.toggleRowSelection(row, false)
+  if (!action.keepSelection) for (const row of succeeded) props.table?.toggleRowSelection(row, false)
   const doneText = succeeded.length > 0 ? `${action.label}了 ${succeeded.length} ${unit.value}` : ''
   if (failed.length > 0) {
     report.value = {
@@ -127,7 +129,7 @@ async function run(action: BatchAction<T>) {
       items: failed.map((item) => ({ name: nameOf(item.row), message: item.message })),
     }
     reportVisible.value = true
-  } else {
+  } else if (!action.silentSuccess) {
     ElMessage.success(doneText)
   }
   emit('done', { label: action.label, succeeded, failed, skipped })

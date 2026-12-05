@@ -1,8 +1,10 @@
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue'
+import { computed, h, onActivated, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { statementApi } from '@/api/settle'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction, BatchResult } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -81,12 +83,64 @@ const compareText = (row: StatementRow) => {
 // ---------- 待对账 ----------
 const pending = ref<PendingStatementRow[]>([])
 const pendingLoading = ref(false)
-const pendingFilter = reactive({ companyId: undefined as string | null | undefined, partnerId: undefined as string | null | undefined })
+const pendingFilter = reactive({
+  companyId: undefined as string | null | undefined,
+  partnerId: undefined as string | null | undefined,
+  month: '',
+})
 const pendingPartnerName = ref<string | null>(null)
+const pendingTableRef = ref<TableInstance>()
+const selectedPending = ref<PendingStatementRow[]>([])
 const pendingReader = useLatestRequest()
 const pendingCompanyText = computed(() =>
   pendingFilter.companyId ? (pending.value.find((r) => r.companyId === pendingFilter.companyId)?.companyName ?? '已选') : '',
 )
+const pendingMonths = computed(() => [...new Set(pending.value.map((r) => r.month))].sort((a, b) => b.localeCompare(a)))
+const filteredPending = computed(() =>
+  pendingFilter.month ? pending.value.filter((r) => r.month === pendingFilter.month) : pending.value,
+)
+const pendingFiltered = computed(() => !!(pendingFilter.partnerId || pendingFilter.companyId || pendingFilter.month))
+const pendingEmptyText = computed(() =>
+  pendingFiltered.value ? '没有符合条件的待对账记录' : '入库、退货、回货、扣款都已经进了对账单',
+)
+
+const pendingBatchActions: BatchAction<PendingStatementRow>[] = [
+  {
+    label: '生成对账单',
+    perm: 'settle:statement:edit',
+    confirm: '将按所选供应商和月份分别生成对账单草稿，生成后停留在当前页。',
+    silentSuccess: true,
+    run: (r, o) =>
+      statementApi.create(
+        { companyId: r.companyId, partnerId: r.partnerId, periodStart: r.periodStart, periodEnd: r.periodEnd },
+        o,
+      ),
+  },
+]
+
+function onPendingBatchDone(result: BatchResult<PendingStatementRow>) {
+  if (result.succeeded.length > 0) {
+    ElMessage.success({
+      message: h('span', [
+        `已生成 ${result.succeeded.length} 张对账单，`,
+        h(
+          'a',
+          {
+            href: '#',
+            class: 'statement-toast-link',
+            onClick: (ev: Event) => {
+              ev.preventDefault()
+              switchView('list')
+            },
+          },
+          '前往对账单列表',
+        ),
+      ]),
+      duration: 6000,
+    })
+  }
+  void loadPending()
+}
 
 async function loadPending() {
   const read = pendingReader.begin()
@@ -100,6 +154,8 @@ async function loadPending() {
 }
 
 function switchView(v: 'list' | 'pending') {
+  pendingTableRef.value?.clearSelection()
+  selectedPending.value = []
   view.value = v
   if (v === 'pending') void loadPending()
   else void load()
@@ -181,6 +237,7 @@ async function createFrom(row: PendingStatementRow) {
   creatingRow.value = row
   try {
     const created = await statementApi.create({ companyId: row.companyId, partnerId: row.partnerId, periodStart: row.periodStart, periodEnd: row.periodEnd })
+    pendingTableRef.value?.toggleRowSelection(row, false)
     ElMessage.success(`生成了 ${created.no}，${created.added} 行`)
     await router.push(`/statements/${created.id}`)
   } finally {
@@ -272,10 +329,23 @@ async function createFrom(row: PendingStatementRow) {
         <FilterItem label="主体" :text="pendingCompanyText" @clear="pendingFilter.companyId = undefined">
           <CompanySelect v-model="pendingFilter.companyId" placeholder="全部主体" />
         </FilterItem>
+        <FilterItem label="月份" :text="pendingFilter.month" @clear="pendingFilter.month = ''">
+          <el-select v-model="pendingFilter.month" filterable clearable placeholder="全部月份" value-on-clear="">
+            <el-option v-for="m in pendingMonths" :key="m" :label="m" :value="m" />
+          </el-select>
+        </FilterItem>
       </FilterBar>
 
-      <el-table v-loading="pendingLoading" :data="pending" :row-key="(r: PendingStatementRow) => `${r.companyId}-${r.partnerId}-${r.month}`"
-        scrollbar-always-on empty-text="入库、退货、回货、扣款都已经进了对账单">
+      <el-table
+        ref="pendingTableRef"
+        v-loading="pendingLoading"
+        :data="filteredPending"
+        :row-key="(r: PendingStatementRow) => `${r.companyId}-${r.partnerId}-${r.month}`"
+        scrollbar-always-on
+        :empty-text="pendingEmptyText"
+        @selection-change="selectedPending = $event"
+      >
+        <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection />
         <el-table-column label="供应商" min-width="160" fixed="left">
           <template #default="{ row }">
             <span class="code dim">{{ (row as PendingStatementRow).partnerCode }}</span> {{ (row as PendingStatementRow).partnerName }}
@@ -300,6 +370,16 @@ async function createFrom(row: PendingStatementRow) {
           </template>
         </el-table-column>
       </el-table>
+
+      <BatchBar
+        v-if="canEdit"
+        :rows="selectedPending"
+        :table="pendingTableRef"
+        :actions="pendingBatchActions"
+        unit="张"
+        :row-name="(r: PendingStatementRow) => `${r.partnerName}（${r.month}）`"
+        @done="onPendingBatchDone"
+      />
     </template>
 
     <el-dialog v-model="visible" title="生成对账单" width="min(560px, 94vw)" :before-close="guard.beforeClose">
@@ -329,5 +409,10 @@ async function createFrom(row: PendingStatementRow) {
 <style scoped>
 .small {
   font-size: 11.5px;
+}
+
+:global(.statement-toast-link) {
+  color: var(--lm-accent-line);
+  text-decoration: underline;
 }
 </style>

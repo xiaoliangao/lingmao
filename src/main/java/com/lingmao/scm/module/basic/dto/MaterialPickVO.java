@@ -26,4 +26,6 @@ public class MaterialPickVO {
     private BigDecimal conversionFactor;
     private BigDecimal price;
     private AttachmentVO image;
+    /** 传 supplierId 且物料的 defaultSupplierId 与其相同时为 true；同物料所有 SKU 相同，不查价格档案。 */
+    private boolean supplierMatch;
 }

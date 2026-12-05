@@ -34,6 +34,27 @@
         ORDER BY p.create_time, p.id
     </select>
 
+    <select id="selectMaterialStylePage" resultType="com.lingmao.scm.module.techpack.dto.MaterialStyleVO">
+        SELECT s.id AS style_id, s.code AS style_code, s.name AS style_name, s.status AS style_status,
+               p.id AS pack_id, p.version AS pack_version, p.status AS pack_status, COUNT(*)::integer AS used_rows
+        FROM tp_tech_pack p
+        JOIN sty_style s ON s.id = p.style_id
+        JOIN tp_bom_item b ON b.tech_pack_id = p.id
+        WHERE p.status IN ('DRAFT', 'EFFECTIVE')
+          AND (b.material_id = #{materialId} OR EXISTS (
+              SELECT 1 FROM tp_bom_item_sku bs JOIN bas_material_sku ms ON ms.id = bs.material_sku_id
+              WHERE bs.bom_item_id = b.id AND ms.material_id = #{materialId}))
+        <if test="lines.limited">AND s.product_line = ANY(#{lines.values, typeHandler=com.lingmao.scm.common.mybatis.StringArrayTypeHandler})</if>
+        <if test="q.keyword != null and q.keyword.trim() != ''">
+            <bind name="keywordCode" value="@com.lingmao.scm.common.page.Keywords@codeContains(q.keyword)"/>
+            <bind name="keywordContains" value="@com.lingmao.scm.common.page.Keywords@contains(q.keyword, 100)"/>
+            AND (upper(s.code) LIKE #{keywordCode} OR s.name ILIKE #{keywordContains}
+                <if test="codes != null">OR upper(s.code) IN <foreach collection="codes" item="code" open="(" separator="," close=")">#{code}</foreach></if>)
+        </if>
+        GROUP BY s.id, s.code, s.name, s.status, p.id, p.version, p.status
+        ORDER BY s.code, s.id, p.version DESC, p.id DESC
+    </select>
+
     <select id="selectStyleCostPage" resultType="com.lingmao.scm.module.techpack.dto.StyleCostRowVO">
         SELECT s.id AS style_id, s.code AS style_code, s.name AS style_name, s.alias_name, s.tag_price,
                p.id AS tech_pack_id, p.stage, p.version

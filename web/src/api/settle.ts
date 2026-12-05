@@ -22,7 +22,7 @@ export const statementApi = {
   pending: (params: { companyId?: string; partnerId?: string | null }) => http.get<PendingStatementRow[]>(`${base}/pending`, params),
   get: (id: string) => http.get<StatementDetail>(`${base}/${id}`),
   /** 生成：这段时间里这家还没对过的单据一张都没有报 1000 */
-  create: (data: StatementCreateForm) => http.post<StatementCreated>(base, snapshotRequestBody(data)),
+  create: (data: StatementCreateForm, options?: RequestOptions) => http.post<StatementCreated>(base, snapshotRequestBody(data), options),
   /** 草稿刷新：后来审核的单据加进来（added 是几行）。详情页自己显示错误时传 { silent: true }，下同 */
   refresh: (id: string, body: DocActionReq, options?: RequestOptions) =>
     http.post<StatementCreated>(`${base}/${id}/refresh`, snapshotRequestBody(body), options),

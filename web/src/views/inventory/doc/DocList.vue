@@ -145,6 +145,14 @@ const batchActions: BatchAction<InvDocRow>[] = [
     confirm: '审核后马上改库存；库存不够的会失败，留着勾。',
     run: (r, o) => invDocApi.act(r.id, 'audit', { version: r.version }, o),
   },
+  {
+    label: '删除',
+    perm: 'inventory:doc:remove',
+    danger: true,
+    can: (r) => r.actions.includes('remove'),
+    confirm: '草稿删除后无法恢复，仓库库存不受影响。',
+    run: (r, o) => invDocApi.remove(r.id, o),
+  },
 ]
 
 const exportAll = () => exportFile()

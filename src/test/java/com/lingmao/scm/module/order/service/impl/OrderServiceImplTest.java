@@ -129,6 +129,22 @@ class OrderServiceImplTest {
         SecurityContextHolder.clearContext();
     }
 
+    @Test
+    void styleOptions_includesProductLineAndKeepsRequestedOrder() {
+        StyleOrderInfo info = new StyleOrderInfo(7L, "SHOE-7", "鞋款", null, null, StyleStatus.DRAFT, null,
+                List.of("M"), List.of(), List.of(), null, null);
+        StyleOrderInfo apparel = new StyleOrderInfo(8L, "COAT-8", "外套", null, null, StyleStatus.ENABLED, null,
+                List.of("M"), List.of(), List.of(), null, null);
+        when(styleService.orderInfos(List.of(8L, 7L, 8L))).thenReturn(Map.of(7L, info, 8L, apparel));
+        when(styleService.productLines(Set.of(7L, 8L))).thenReturn(Map.of(7L, "FOOTWEAR", 8L, "APPAREL"));
+
+        var result = service.styleOptions(List.of(8L, 7L, 8L));
+
+        assertThat(result).extracting(option -> option.styleId()).containsExactly(8L, 7L);
+        assertThat(result).extracting(option -> option.productLine()).containsExactly("APPAREL", "FOOTWEAR");
+        assertThat(result.get(1).problem()).contains("草稿");
+    }
+
     /**
      * 规则（docs/api/02 §3.6）：提交的检查一次列全——草稿款、停用的 SKU、没配料的颜色（同一个颜色只说一次）；
      * 配了料、启用的不出

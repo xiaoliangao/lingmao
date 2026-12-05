@@ -22,7 +22,9 @@ export const CHANGE_COLUMNS: readonly ColumnDef<ChangeColumn>[] = [
 </script>
 
 <script setup lang="ts">
+import { ref } from 'vue'
 import { useRouter } from 'vue-router'
+import type { TableColumnCtx, TableInstance } from 'element-plus'
 import StatusTag from '@/components/StatusTag.vue'
 import type { ColumnsState } from '@/composables/useColumns'
 import { CHANGE_REJECTED, CHANGE_STATUS, CHANGE_TYPE, RESPONSIBLE_PARTY, type OrderChangeRow } from '@/types/order'
@@ -40,25 +42,52 @@ const { canSeeOrderPrice } = useFieldAccess()
  * 改了什么、原因放不下的末尾省略号，鼠标移上去看全文；制单、审核是人名，日期小字放第二行
  */
 const props = withDefaults(
-  defineProps<{ rows: OrderChangeRow[]; loading?: boolean; emptyText: string; showOrder?: boolean; columns?: ColumnsState<ChangeColumn> }>(),
-  { loading: false, showOrder: true, columns: undefined },
+  defineProps<{
+    rows: OrderChangeRow[]
+    loading?: boolean
+    emptyText: string
+    showOrder?: boolean
+    columns?: ColumnsState<ChangeColumn>
+    selectable?: boolean
+  }>(),
+  { loading: false, showOrder: true, columns: undefined, selectable: false },
 )
-const emit = defineEmits<{ act: [row: OrderChangeRow, action: 'audit' | 'reject'] }>()
+const emit = defineEmits<{
+  act: [row: OrderChangeRow, action: 'audit' | 'reject']
+  'selection-change': [rows: OrderChangeRow[]]
+}>()
 
 const router = useRouter()
+const tableRef = ref<TableInstance>()
 
 /** 这一列显不显示：传了 columns 听各人挑的，没传按默认 */
 const show = (key: ChangeColumn) => (props.columns ? props.columns.show[key] : !CHANGE_COLUMNS.find((c) => c.key === key)?.hidden)
 const typesText = (row: OrderChangeRow) => row.changeTypes.map((t) => CHANGE_TYPE[t]).join('、')
 const statusOf = (row: OrderChangeRow) => (row.status === 'DRAFT' && row.rejectReason ? CHANGE_REJECTED : CHANGE_STATUS[row.status])
 
-function openRow(row: OrderChangeRow) {
-  void router.push(`/order-changes/${row.id}`)
+function openRow(row: OrderChangeRow, column: TableColumnCtx<OrderChangeRow> | null) {
+  if (column?.type !== 'selection') void router.push(`/order-changes/${row.id}`)
 }
+
+defineExpose({
+  toggleRowSelection: (row: OrderChangeRow, selected?: boolean) => tableRef.value?.toggleRowSelection(row, selected),
+  clearSelection: () => tableRef.value?.clearSelection(),
+})
 </script>
 
 <template>
-  <el-table v-loading="loading" :data="rows" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText" @row-click="openRow">
+  <el-table
+    ref="tableRef"
+    v-loading="loading"
+    :data="rows"
+    row-key="id"
+    row-class-name="clickable"
+    scrollbar-always-on
+    :empty-text="emptyText"
+    @selection-change="emit('selection-change', $event)"
+    @row-click="openRow"
+  >
+    <el-table-column v-if="selectable" type="selection" width="40" fixed="left" reserve-selection />
     <el-table-column label="变更单号" prop="no" width="140" fixed="left" class-name="code" />
     <el-table-column v-if="showOrder && show('order')" label="订单号" width="140">
       <template #default="{ row }">

@@ -4,10 +4,12 @@ import { useLatestRequest } from '@/composables/useLatestRequest'
 import { routeId } from '@/utils/entityId'
 import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, type TableInstance } from 'element-plus'
 import { materialApi } from '@/api/basic'
 import { MATERIAL_SOURCE_LABEL, type MaterialDetail, type MaterialSku } from '@/types/basic'
 import type { FileVO } from '@/types/system'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction } from '@/components/batchBar'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BlankState from '@/components/BlankState.vue'
@@ -49,6 +51,8 @@ const tab = ref<'skus' | 'prices' | 'logs'>('skus')
 const logList = ref<InstanceType<typeof DocLogList>>()
 const loadLogs = () => materialApi.logs(id)
 const canEdit = computed(() => user.hasPerm('basic:material:edit'))
+const canRemove = computed(() => user.hasPerm('basic:material:remove'))
+const canManageSkus = computed(() => canEdit.value || canRemove.value)
 
 const detailRequest = useLatestRequest()
 async function load() {
@@ -216,9 +220,71 @@ async function toggleSku(sku: MaterialSku) {
 async function removeSku(sku: MaterialSku) {
   await confirmRemove(`删除 SKU ${sku.code}`, '删除以后找不回来。已经被单据、价格档案用过的删不掉，请改成停用；物料至少要留一个 SKU。')
   await materialApi.removeSku(id, sku.id)
+  skuTableRef.value?.toggleRowSelection(sku, false)
   ElMessage.success('已删除')
   refresh()
 }
+
+// ---------- SKU 筛选与批量 ----------
+const SKU_STATUS_OPTIONS = [
+  { label: '全部', value: '' },
+  { label: '启用', value: 1 },
+  { label: '停用', value: 0 },
+]
+const skuKeyword = ref('')
+const skuStatusFilter = ref<'' | 1 | 0>('')
+const skuTableRef = ref<TableInstance>()
+const selectedSkus = ref<MaterialSku[]>([])
+
+const filteredSkus = computed(() => {
+  const all = detail.value?.skus ?? []
+  const words = skuKeyword.value.trim().toUpperCase().split(/[\s,，、]+/).filter(Boolean)
+  return all.filter(
+    (s) =>
+      (skuStatusFilter.value === '' || s.status === skuStatusFilter.value) &&
+      (!words.length ||
+        words.some(
+          (w) =>
+            s.code.toUpperCase().includes(w) ||
+            (s.legacyCode ?? '').toUpperCase().includes(w) ||
+            (s.colorName ?? '').toUpperCase().includes(w) ||
+            (s.spec ?? '').toUpperCase().includes(w) ||
+            (s.supplierColorNo ?? '').toUpperCase().includes(w),
+        )),
+  )
+})
+const skuFiltering = computed(() => skuStatusFilter.value !== '' || !!skuKeyword.value.trim())
+const skuEmptyText = computed(() =>
+  detail.value?.skus.length ? '没有符合条件的 SKU，请调整条件或清空筛选' : '还没有 SKU，点「批量加 SKU」',
+)
+
+function clearSkuFilters() {
+  skuKeyword.value = ''
+  skuStatusFilter.value = ''
+}
+
+const skuBatchActions: BatchAction<MaterialSku>[] = [
+  {
+    label: '启用',
+    perm: 'basic:material:edit',
+    can: (s) => s.status !== 1,
+    run: (s, o) => materialApi.enableSku(id, s.id, o),
+  },
+  {
+    label: '停用',
+    perm: 'basic:material:edit',
+    can: (s) => s.status === 1,
+    confirm: '停用后所选 SKU 不能再选进新单据，已有库存照常出库，随时可以重新启用。',
+    run: (s, o) => materialApi.disableSku(id, s.id, o),
+  },
+  {
+    label: '删除',
+    perm: 'basic:material:remove',
+    danger: true,
+    confirm: '删除后无法恢复。已被单据、BOM 或价格档案引用的 SKU 无法删除，将保留勾选并列出原因；每个物料至少保留一个 SKU。',
+    run: (s, o) => materialApi.removeSku(id, s.id, o),
+  },
+]
 
 /** 操作记录里 SKU 相关动作的叫法（通用的新建、修改、启用、停用、换图片由 DocLogList 给） */
 const LOG_ACTIONS = {
@@ -255,8 +321,30 @@ const LOG_ACTIONS = {
         <p class="sub dim">{{ subLine }}</p>
         <el-tabs v-model="tab">
           <el-tab-pane :label="`SKU（${detail.skus.length}）`" name="skus">
-            <el-table :data="detail.skus" row-key="id" empty-text="还没有 SKU，点「批量加 SKU」">
-              <el-table-column label="SKU 码" min-width="170">
+            <div v-if="detail.skus.length" class="sku-toolbar">
+              <el-segmented v-model="skuStatusFilter" size="small" :options="SKU_STATUS_OPTIONS" />
+              <el-input
+                v-model="skuKeyword"
+                class="sku-kw"
+                size="small"
+                clearable
+                prefix-icon="Search"
+                placeholder="SKU 码、颜色、规格、色号，空格隔开"
+              />
+              <el-button v-if="skuFiltering" size="small" link @click="clearSkuFilters">清空筛选</el-button>
+              <span class="dim small">{{ skuFiltering ? `筛出 ${filteredSkus.length} 个 / 共 ${detail.skus.length} 个` : `共 ${detail.skus.length} 个` }}</span>
+            </div>
+            <el-table
+              ref="skuTableRef"
+              :data="filteredSkus"
+              row-key="id"
+              scrollbar-always-on
+              :row-class-name="({ row }) => (row.status === 1 ? '' : 'off')"
+              :empty-text="skuEmptyText"
+              @selection-change="(rows: MaterialSku[]) => (selectedSkus = rows)"
+            >
+              <el-table-column v-if="canManageSkus" type="selection" width="40" fixed="left" reserve-selection />
+              <el-table-column label="SKU 码" min-width="170" fixed="left">
                 <template #default="{ row }">
                   <span class="sku-code">
                     <ThumbImage v-if="row.image" :src="row.image.thumbUrl" alt="" class="thumb" loading="lazy" />
@@ -294,7 +382,7 @@ const LOG_ACTIONS = {
                   <StatusTag :tone="row.status === 1 ? 'active' : 'off'">{{ row.status === 1 ? '启用' : '停用' }}</StatusTag>
                 </template>
               </el-table-column>
-              <el-table-column label="操作" width="170" align="right">
+              <el-table-column label="操作" width="170" align="right" fixed="right">
                 <template #default="{ row }">
                   <el-button v-perm="'basic:material:edit'" link @click="openSku(row as MaterialSku)">编辑</el-button>
                   <el-button v-perm="'basic:material:edit'" link @click="toggleSku(row as MaterialSku)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
@@ -302,6 +390,15 @@ const LOG_ACTIONS = {
                 </template>
               </el-table-column>
             </el-table>
+
+            <BatchBar
+              v-if="canManageSkus"
+              :rows="selectedSkus"
+              :table="skuTableRef"
+              :actions="skuBatchActions"
+              unit="个"
+              @done="refresh"
+            />
           </el-tab-pane>
           <el-tab-pane v-if="canSeeCost && user.hasPerm('price:price:list')" label="价格记录" name="prices" lazy>
             <PriceHistory :subject="{ kind: 'material', id, code: m.code, name: m.name }" />
@@ -453,5 +550,25 @@ const LOG_ACTIONS = {
 
 .form-grid :deep(.el-input-number .el-input__inner) {
   text-align: left;
+}
+
+.sku-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.sku-kw {
+  width: 260px;
+}
+
+.small {
+  font-size: 12px;
+}
+
+:deep(.el-table__row.off) {
+  color: var(--lm-muted);
 }
 </style>

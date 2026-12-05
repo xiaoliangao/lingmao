@@ -3,8 +3,10 @@ import { useUserStore } from '@/stores/user'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { computed, onActivated, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
+import { ElMessage } from 'element-plus'
 import { productionApi } from '@/api/production'
 import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
 import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import DictSelect from '@/components/DictSelect.vue'
@@ -183,6 +185,7 @@ onActivated(() => {
 
 // ---------- 勾选与批量 ----------
 const tableRef = ref<InstanceType<typeof ProductionTable>>()
+const batchRef = ref<{ run: (action: BatchAction<ProductionRow>) => Promise<void> }>()
 const selected = ref<ProductionRow[]>([])
 
 const batchActions: BatchAction<ProductionRow>[] = [
@@ -199,6 +202,41 @@ const batchActions: BatchAction<ProductionRow>[] = [
     run: (r, o) => productionApi.act(r.id, 'audit', { version: r.version }, o),
   },
 ]
+
+const removeAction: BatchAction<ProductionRow> = {
+  label: '删除',
+  perm: 'production:order:remove',
+  danger: true,
+  can: (r) => r.actions.includes('remove'),
+  confirm: '草稿删除后无法恢复，对应数量将退回需求订单待排单。',
+  run: (r, o) => productionApi.remove(r.id, o),
+}
+
+const rejectVisible = ref(false)
+const canReject = (r: ProductionRow) => r.actions.includes('reject')
+const rejectableCount = computed(() => selected.value.filter(canReject).length)
+const rejectSkippedCount = computed(() => selected.value.length - rejectableCount.value)
+const rejectDesc = computed(
+  () =>
+    `驳回后${kindMeta.label}退回草稿状态，制单人修改后可重新提交。${rejectSkippedCount.value ? `另外 ${rejectSkippedCount.value} 张当前不能驳回，将跳过。` : ''}`,
+)
+
+function openReject() {
+  if (!rejectableCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 张当前都不能驳回`)
+    return
+  }
+  rejectVisible.value = true
+}
+
+function confirmReject(reason: string) {
+  void batchRef.value?.run({
+    label: '驳回',
+    can: canReject,
+    skipConfirm: true,
+    run: (r, o) => productionApi.act(r.id, 'reject', { version: r.version, reason }, o),
+  })
+}
 
 const exportAll = () => exportFile()
 const exportPicked = () => exportSelected(selected.value.map((r) => r.id))
@@ -261,8 +299,22 @@ const exportPicked = () => exportSelected(selected.value.map((r) => r.id))
       :total="total"
     />
 
-    <BatchBar :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
-      <el-button v-perm="'production:order:export'" size="small" :loading="exporting" @click="exportPicked">导出选中</el-button>
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
+      <template #default="{ running }">
+        <el-button size="small" :disabled="running" @click="openReject">驳回</el-button>
+        <el-button v-perm="'production:order:remove'" size="small" :disabled="running" @click="batchRef?.run(removeAction)">删除</el-button>
+        <el-button v-perm="'production:order:export'" size="small" :loading="exporting" :disabled="running" @click="exportPicked">导出选中</el-button>
+      </template>
     </BatchBar>
+
+    <BatchReasonDialog
+      v-model="rejectVisible"
+      :title="`驳回 ${rejectableCount} 张${kindMeta.label}`"
+      :description="rejectDesc"
+      label="驳回原因"
+      placeholder="填写驳回原因，制单人可在操作记录中查看"
+      confirm-text="驳回"
+      @confirm="confirmReject"
+    />
   </div>
 </template>

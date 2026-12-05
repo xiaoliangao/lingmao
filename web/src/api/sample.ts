@@ -23,7 +23,7 @@ export const sampleApi = {
   /** 转过款的报 1005（只能淘汰） */
   remove: (id: string, options?: RequestOptions) => http.delete<void>(`${base}/${id}`, options),
   /** 淘汰，reason 必填 */
-  eliminate: (id: string, body: DocActionReq) => http.post<void>(`${base}/${id}/eliminate`, snapshotRequestBody(body)),
+  eliminate: (id: string, body: DocActionReq, options?: RequestOptions) => http.post<void>(`${base}/${id}/eliminate`, snapshotRequestBody(body), options),
   /** 恢复：转过款的回到已转款 */
   restore: (id: string, body: DocActionReq) => http.post<void>(`${base}/${id}/restore`, snapshotRequestBody(body)),
   replaceImages: (id: string, files: FileVO[]) => http.put<Attachment[]>(`${base}/${id}/images`, attachmentBody(files)),

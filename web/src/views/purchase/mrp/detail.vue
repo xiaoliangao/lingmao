@@ -1,10 +1,12 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { routeId } from '@/utils/entityId'
-import { computed, h, onActivated, onMounted, ref } from 'vue'
+import { computed, h, nextTick, onActivated, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { mrpApi as mrpApiBase, purchaseApi as purchaseApiBase } from '@/api/purchase'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction } from '@/components/batchBar'
 import BlankState from '@/components/BlankState.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -17,6 +19,7 @@ import DocRefs from '@/components/doc/DocRefs.vue'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import { isItem, reloadOnConflict, showSilentError } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import type { FileVO } from '@/types/system'
 import { MRP_CLOSE_REASON_LABEL, MRP_LOG_ACTION, MRP_STATUS, type MrpAction, type MrpCalcDetail, type MrpItem } from '@/types/purchase'
@@ -34,6 +37,8 @@ const purchaseApi = bindCompanyApi(purchaseApiBase, () => detail.value?.companyI
  * 算料单详情（/mrp/:id，docs/api/03 §1.4、§3.2、§4）。
  * - 页头：确认、生成采购单（对勾的行）；重新算料、关闭、删除在"更多"里
  * - 草稿里改格子：失焦调 updateItem，用返回的整张换掉（version 也换）；已确认的只有供应商能换（这一行还没转完）
+ * - 改格子排队调（后一次用前一次返回的 version，连改两格不报 1002）；换掉整张以后勾选按行 id 留着（RFC 027）
+ * - 勾选以后底部批量条「设供应商」：选一次，对能换供应商的行逐条调；做完留着勾，接着生成采购单；"缺供应商 N"分段只看没选、不是合作中的
  * - 确认（或生成采购单时自动确认）回 1000"可用量已变化"（RFC 026 §4）：弹窗说为什么、给"重新算料"；黄条留着，
  *   黄条在时"确认""生成采购单"灰掉（再点也是同一个错，12-04 试用时连点了 5 次）
  * - 生成采购单前先在前端拦：勾的行里没选供应商、供应商不是合作中的，标红这几行
@@ -53,6 +58,7 @@ const notFound = ref(false)
 const working = ref(false)
 const remark = ref('')
 const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<MrpItem>) => Promise<void> }>()
 const selected = ref<MrpItem[]>([])
 const bottomTab = ref<'refs' | 'logs'>('refs')
 const logRef = ref<InstanceType<typeof DocLogList>>()
@@ -67,9 +73,44 @@ const isDraft = computed(() => detail.value?.status === 'DRAFT' && can('edit'))
 /** 备注、附件要 purchase:mrp:edit（后端兜底 403）：跟单只能看自己订单的算料单（11-22），不出能改的框（走查 T-7d453c） */
 const canEditSide = useUserStore().hasPerm('purchase:mrp:edit')
 const supplierEditable = (row: MrpItem) => can('edit') && detail.value?.status !== 'CLOSED' && row.convertedQty < row.suggestQty
+const canSelect = computed(() => can('toPurchase') || can('edit'))
+const canCheck = (row: MrpItem) => (can('toPurchase') && row.canConvert) || supplierEditable(row)
 
 const purchaseRows = computed(() => detail.value?.items.filter((i) => i.block === 'PURCHASE') ?? [])
 const factoryRows = computed(() => detail.value?.items.filter((i) => i.block === 'FACTORY') ?? [])
+
+const isMissingSupplier = (row: MrpItem) => row.canConvert && (!row.supplierId || (!!row.supplierStatus && row.supplierStatus !== 'ACTIVE'))
+const rowFilter = ref<'ALL' | 'NO_SUPPLIER'>('ALL')
+const missingSupplierCount = computed(() => purchaseRows.value.filter(isMissingSupplier).length)
+const rowFilterOptions = computed(() => [
+  { label: '全部', value: 'ALL' },
+  { label: `缺供应商 ${missingSupplierCount.value}`, value: 'NO_SUPPLIER' },
+])
+const visiblePurchaseRows = computed(() => (rowFilter.value === 'NO_SUPPLIER' ? purchaseRows.value.filter(isMissingSupplier) : purchaseRows.value))
+const purchaseEmptyText = computed(() => (rowFilter.value === 'NO_SUPPLIER' ? '当前没有缺供应商的行' : '没有要自购的料'))
+
+/** 替换 detail 后按行 id 保留勾选（用最新行对象替换旧引用，去掉已不存在或不能再勾选的行） */
+async function syncSelection() {
+  const keptIds = new Set(selected.value.map((r) => r.id))
+  if (!keptIds.size) return
+  await nextTick()
+  const table = tableRef.value
+  if (!table) return
+  table.clearSelection()
+  for (const row of purchaseRows.value) {
+    if (keptIds.has(row.id) && canCheck(row)) {
+      table.toggleRowSelection(row, true)
+    }
+  }
+}
+
+/** 改行串行队列：连改两格时后一次等待前一次返回的新 version，避免并发 1002 */
+let cellQueue: Promise<void> = Promise.resolve()
+function runSerial<T>(fn: () => Promise<T>): Promise<T> {
+  const next = cellQueue.then(fn, fn)
+  cellQueue = next.then(() => undefined, () => undefined)
+  return next
+}
 
 const detailRequest = useLatestRequest()
 async function load() {
@@ -80,6 +121,7 @@ async function load() {
     detail.value = d
     remark.value = d.remark ?? ''
     tabs.rename(path, `算料 ${d.no}`)
+    await syncSelection()
   } catch (e) {
     if (!read.current()) return
     if (e instanceof ApiError && e.code === 404) notFound.value = true
@@ -138,6 +180,7 @@ async function onSilentActionError(e: unknown) {
 
 // ---------- 改格子、删行、备注 ----------
 async function saveRemark() {
+  await cellQueue
   const d = detail.value
   if (!d || d.status === 'CLOSED') return
   const next = orNull(remark.value)
@@ -150,44 +193,118 @@ async function saveRemark() {
   }
 }
 
-async function saveCell(row: MrpItem) {
-  const d = detail.value
-  if (!d) return
-  try {
-    detail.value = await mrpApi.updateItem(id, row.id, {
-      version: d.version,
-      supplierId: row.supplierId,
-      useStockQty: row.useStockQty,
-      useTransitQty: row.useTransitQty,
-      suggestQty: row.suggestQty,
-    })
-    badRowIds.value.delete(row.id)
-    logRef.value?.reload()
-  } catch {
-    // 超上限（400）、1002：消息弹过了，格子回到后端的数
-    await load()
-  }
+type CellField = 'supplierId' | 'useStockQty' | 'useTransitQty' | 'suggestQty'
+
+function saveCell(row: MrpItem, field: CellField, value: string | number | null) {
+  const itemId = row.id
+  void runSerial(async () => {
+    const d = detail.value
+    if (!d) return
+    const fresh = d.items.find((i) => i.id === itemId)
+    if (!fresh) return
+    try {
+      detail.value = await mrpApi.updateItem(id, itemId, {
+        version: d.version,
+        supplierId: field === 'supplierId' ? (value as string | null) : fresh.supplierId,
+        useStockQty: field === 'useStockQty' ? ((value as number | null) ?? 0) : fresh.useStockQty,
+        useTransitQty: field === 'useTransitQty' ? ((value as number | null) ?? 0) : fresh.useTransitQty,
+        suggestQty: field === 'suggestQty' ? ((value as number | null) ?? 0) : fresh.suggestQty,
+      })
+      badRowIds.value.delete(itemId)
+      await syncSelection()
+      logRef.value?.reload()
+    } catch {
+      // 超上限（400）、1002：消息弹过了，格子回到后端的数
+      await load()
+    }
+  })
 }
 
 function onSupplierChange(row: MrpItem, supplierId: string | null | undefined) {
-  row.supplierId = supplierId ?? null
-  void saveCell(row)
+  const next = supplierId ?? null
+  if (next === row.supplierId) return
+  row.supplierId = next
+  saveCell(row, 'supplierId', next)
 }
 
 async function removeLine(row: MrpItem) {
-  const d = detail.value
-  if (!d) return
+  if (!detail.value) return
   await confirmRemove(`删掉 ${row.skuCode}`, '这种料这次不自购（比如改成厂购）才删；删了以后重新算料会再算出来。')
-  try {
-    detail.value = await mrpApi.removeItem(id, row.id, d.version)
-    ElMessage.success(`删掉了 ${row.skuCode}`)
-  } catch (e) {
-    onActionError(e)
+  await runSerial(async () => {
+    const d = detail.value
+    if (!d) return
+    try {
+      detail.value = await mrpApi.removeItem(id, row.id, d.version)
+      await syncSelection()
+      ElMessage.success(`删掉了 ${row.skuCode}`)
+    } catch (e) {
+      onActionError(e)
+    }
+  })
+}
+
+// ---------- 批量设供应商 ----------
+const supplierDialogVisible = ref(false)
+const supplierForm = reactive({ supplierId: null as string | null, supplierName: null as string | null })
+const supplierGuard = useUnsavedChanges(supplierForm, supplierDialogVisible)
+const editableSelectedCount = computed(() => selected.value.filter(supplierEditable).length)
+const skippedSupplierCount = computed(() => selected.value.length - editableSelectedCount.value)
+
+function openSetSupplier() {
+  if (!editableSelectedCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 行当前都不能修改供应商`)
+    return
   }
+  supplierForm.supplierId = null
+  supplierForm.supplierName = null
+  supplierGuard.markSaved()
+  supplierDialogVisible.value = true
+}
+
+function confirmSetSupplier() {
+  const supplierId = supplierForm.supplierId
+  if (!supplierId) {
+    ElMessage.warning('请选择供应商')
+    return
+  }
+  supplierGuard.markSaved()
+  supplierDialogVisible.value = false
+  void batchRef.value?.run({
+    label: '设供应商',
+    can: supplierEditable,
+    skipConfirm: true,
+    keepSelection: true,
+    run: (row, options) =>
+      runSerial(async () => {
+        const d = detail.value
+        if (!d) return
+        const fresh = d.items.find((i) => i.id === row.id)
+        if (!fresh) throw new Error('该行已不存在，请刷新页面')
+        detail.value = await mrpApi.updateItem(
+          id,
+          fresh.id,
+          {
+            version: d.version,
+            supplierId,
+            useStockQty: fresh.useStockQty,
+            useTransitQty: fresh.useTransitQty,
+            suggestQty: fresh.suggestQty,
+          },
+          options,
+        )
+        badRowIds.value.delete(fresh.id)
+      }),
+  })
+}
+
+async function onBatchDone() {
+  await syncSelection()
+  logRef.value?.reload()
 }
 
 // ---------- 确认、重新算料、关闭、删除 ----------
 async function confirmCalc() {
+  await cellQueue
   const d = detail.value
   if (!d) return
   working.value = true
@@ -206,6 +323,7 @@ async function confirmCalc() {
 
 /** confirmed：可用量变了的弹窗里已经问过了，不再问一遍 */
 async function recalc(opts?: { confirmed?: boolean }) {
+  await cellQueue
   const d = detail.value
   if (!d) return
   if (d.status === 'DRAFT' && !opts?.confirmed) {
@@ -237,6 +355,7 @@ async function recalc(opts?: { confirmed?: boolean }) {
 }
 
 async function closeCalc() {
+  await cellQueue
   const d = detail.value
   if (!d) return
   try {
@@ -285,13 +404,16 @@ function onMore(command: MoreCommand) {
 
 // ---------- 生成采购单 ----------
 async function toPurchase() {
+  await cellQueue
   const d = detail.value
   if (!d) return
-  if (!selected.value.length) {
+  const byId = new Map(purchaseRows.value.map((r) => [r.id, r]))
+  const picked = selected.value.map((r) => byId.get(r.id)).filter((r): r is MrpItem => !!r && r.canConvert)
+  if (!picked.length) {
     ElMessage.warning('先勾要买的行')
     return
   }
-  const bad = selected.value.filter((r) => !r.supplierId || (r.supplierStatus && r.supplierStatus !== 'ACTIVE'))
+  const bad = picked.filter((r) => !r.supplierId || (r.supplierStatus && r.supplierStatus !== 'ACTIVE'))
   badRowIds.value = new Set(bad.map((r) => r.id))
   if (bad.length) {
     ElMessage.warning(`${bad.map((r) => r.skuCode).join('、')}：还没选供应商，或者供应商不是合作中，先换一家`)
@@ -299,7 +421,7 @@ async function toPurchase() {
   }
   working.value = true
   try {
-    const created = await purchaseApi.fromMrp({ calcId: id, itemIds: selected.value.map((r) => r.id), version: d.version }, { silent: true })
+    const created = await purchaseApi.fromMrp({ calcId: id, itemIds: picked.map((r) => r.id), version: d.version }, { silent: true })
     tableRef.value?.clearSelection()
     ElMessage.success({
       message: h('span', [
@@ -322,7 +444,6 @@ async function toPurchase() {
 }
 
 const rowClass = ({ row }: { row: MrpItem }) => (badRowIds.value.has(row.id) || (row.canConvert && !row.supplierId) ? 'bad-row' : '')
-const canCheck = (row: MrpItem) => row.canConvert
 
 // ---------- 展开：本次用在途、赶不上的在途 ----------
 function toggleExpand(row: MrpItem) {
@@ -411,10 +532,15 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
         </section>
 
         <section class="panel">
-          <div class="panel-head">自购<span class="dim head-sub">{{ purchaseRows.length }} 种</span></div>
-          <el-table ref="tableRef" :data="purchaseRows" row-key="id" :row-class-name="rowClass" empty-text="没有要自购的料" @selection-change="selected = $event">
-            <el-table-column v-if="can('toPurchase')" type="selection" width="40" :selectable="canCheck" />
-            <el-table-column type="expand" width="1" class-name="expand-hidden">
+          <div class="panel-head">
+            <span>自购<span class="dim head-sub">{{ purchaseRows.length }} 种</span></span>
+            <span v-if="missingSupplierCount > 0 || rowFilter === 'NO_SUPPLIER'" class="acts">
+              <el-segmented v-model="rowFilter" size="small" :options="rowFilterOptions" />
+            </span>
+          </div>
+          <el-table ref="tableRef" :data="visiblePurchaseRows" row-key="id" scrollbar-always-on :row-class-name="rowClass" :empty-text="purchaseEmptyText" @selection-change="selected = $event">
+            <el-table-column v-if="canSelect" type="selection" width="40" fixed="left" reserve-selection :selectable="canCheck" />
+            <el-table-column type="expand" width="1" fixed="left" class-name="expand-hidden">
               <template #default="{ row }">
                 <div class="expand">
                   <div>
@@ -494,7 +620,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
                   :max="Math.min(row.availStockQty, row.needQty)"
                   :precision="3"
                   :controls="false"
-                  @change="saveCell(row as MrpItem)"
+                  @change="(v: number | undefined) => saveCell(row as MrpItem, 'useStockQty', v ?? 0)"
                 />
                 <template v-else>{{ formatQty(row.useStockQty) }}</template>
               </template>
@@ -513,7 +639,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
                     :max="Math.min(row.availTransitQty, Math.max(0, row.needQty - row.useStockQty))"
                     :precision="3"
                     :controls="false"
-                    @change="saveCell(row as MrpItem)"
+                    @change="(v: number | undefined) => saveCell(row as MrpItem, 'useTransitQty', v ?? 0)"
                   />
                   <button v-if="(row as MrpItem).transitUses.length" type="button" class="link-btn" @click="toggleExpand(row as MrpItem)">哪几张</button>
                 </span>
@@ -542,7 +668,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
                   :min="row.convertedQty"
                   :precision="3"
                   :controls="false"
-                  @change="saveCell(row as MrpItem)"
+                  @change="(v: number | undefined) => saveCell(row as MrpItem, 'suggestQty', v ?? 0)"
                 />
                 <strong v-else>{{ formatQty(row.suggestQty) }}</strong>
                 <span class="dim"> {{ units.labelOf(row.purchaseUnit) }}</span>
@@ -570,6 +696,20 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
             </el-table-column>
           </el-table>
         </section>
+
+        <BatchBar
+          v-if="can('edit')"
+          ref="batchRef"
+          :rows="selected"
+          :table="tableRef"
+          unit="行"
+          :row-name="(r: MrpItem) => r.skuCode"
+          @done="onBatchDone"
+        >
+          <template #default="{ running }">
+            <el-button size="small" :disabled="running || working" @click="openSetSupplier">设供应商</el-button>
+          </template>
+        </BatchBar>
 
         <section v-if="factoryRows.length" class="panel">
           <div class="panel-head">厂购<span class="dim head-sub">只看，不采购</span></div>
@@ -624,6 +764,34 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
         </section>
       </aside>
     </div>
+
+    <el-dialog
+      v-model="supplierDialogVisible"
+      :title="`设供应商（${editableSelectedCount} 行）`"
+      width="min(440px, 94vw)"
+      append-to-body
+      :before-close="supplierGuard.beforeClose"
+    >
+      <p class="dim dialog-desc">
+        将所选 {{ editableSelectedCount }} 行的供应商统一修改为下列供应商。{{ skippedSupplierCount ? `另外 ${skippedSupplierCount} 行当前不能修改供应商，将跳过。` : '' }}
+      </p>
+      <el-form label-position="top">
+        <el-form-item label="供应商" required>
+          <SupplierSelect
+            v-model="supplierForm.supplierId"
+            v-model:label="supplierForm.supplierName"
+            usage="BULK"
+            :product-line="detail?.productLine"
+            placeholder="输入编码或名称搜索供应商"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="supplierDialogVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!supplierForm.supplierId" @click="confirmSetSupplier">设供应商</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -665,6 +833,12 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
   margin-left: 8px;
   font-size: 12px;
   font-weight: 400;
+}
+
+.dialog-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .warn-bar {

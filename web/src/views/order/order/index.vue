@@ -2,12 +2,13 @@
 import { nextNewPath } from '@/utils/newTab'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import ThumbImage from '@/components/ThumbImage.vue'
-import { computed, onActivated, reactive, ref, watch } from 'vue'
+import { computed, h, onActivated, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, type TableColumnCtx, type TableInstance } from 'element-plus'
+import { ElMessage, ElMessageBox, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { orderApi } from '@/api/order'
-import { kittingApi } from '@/api/purchase'
+import { kittingApi, mrpApi } from '@/api/purchase'
 import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
 import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import DictSelect from '@/components/DictSelect.vue'
@@ -208,6 +209,7 @@ const canSchedule = (row: OrderRow) => row.status !== 'DRAFT' && row.status !== 
 
 // ---------- 勾选与批量 ----------
 const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<OrderRow>) => Promise<void> }>()
 const selected = ref<OrderRow[]>([])
 
 /** 用行上的 version：列表取到以后别人改过，后端回 1002，批量条留着勾、报原因 */
@@ -225,6 +227,100 @@ const batchActions: BatchAction<OrderRow>[] = [
     run: (r, o) => orderApi.audit(r.id, { version: r.version, commitDate: r.commitDate ?? r.requiredDate }, o),
   },
 ]
+
+const removeAction: BatchAction<OrderRow> = {
+  label: '删除',
+  perm: 'order:order:remove',
+  danger: true,
+  can: (r) => r.actions.includes('remove'),
+  confirm: '需求订单草稿删除后无法恢复；如需保留记录，请使用作废。',
+  run: (r, o) => orderApi.remove(r.id, o),
+}
+
+const rejectVisible = ref(false)
+const canReject = (r: OrderRow) => r.actions.includes('reject')
+const rejectableCount = computed(() => selected.value.filter(canReject).length)
+const rejectSkippedCount = computed(() => selected.value.length - rejectableCount.value)
+const rejectDesc = computed(
+  () =>
+    `驳回后需求订单退回草稿状态，制单人修改后可重新提交。${rejectSkippedCount.value ? `另外 ${rejectSkippedCount.value} 张当前不能驳回，将跳过。` : ''}`,
+)
+
+function openReject() {
+  if (!rejectableCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 张当前都不能驳回`)
+    return
+  }
+  rejectVisible.value = true
+}
+
+function confirmReject(reason: string) {
+  void batchRef.value?.run({
+    label: '驳回',
+    can: canReject,
+    skipConfirm: true,
+    run: (r, o) => orderApi.act(r.id, 'reject', { version: r.version, reason }, o),
+  })
+}
+
+const mergingMrp = ref(false)
+async function mergeMrp() {
+  const rows = selected.value
+  if (!rows.length || mergingMrp.value) return
+  const reasons: string[] = []
+  const badStatus = rows.filter((r) => !r.actions.includes('mrp') || (r.status !== 'APPROVED' && r.status !== 'RUNNING'))
+  if (badStatus.length) {
+    reasons.push(
+      `仅已审核或生产中的订单可以算料，以下订单不符合条件：${badStatus.map((r) => `${r.no}（${ORDER_STATUS[r.status].label}）`).join('、')}。`,
+    )
+  }
+  const byCompany = new Map<string, OrderRow[]>()
+  for (const r of rows) {
+    const key = r.companyName || '未知主体'
+    byCompany.set(key, [...(byCompany.get(key) ?? []), r])
+  }
+  if (byCompany.size > 1) {
+    const detail = [...byCompany.entries()].map(([name, group]) => `${name}：${group.map((r) => r.no).join('、')}`).join('；')
+    reasons.push(`不同主体的订单需分别算料：${detail}。`)
+  }
+  const byLine = new Map<string, OrderRow[]>()
+  for (const r of rows) {
+    byLine.set(r.productLine, [...(byLine.get(r.productLine) ?? []), r])
+  }
+  if (byLine.size > 1) {
+    const detail = [...byLine.entries()].map(([line, group]) => `${lines.labelOf(line)}：${group.map((r) => r.no).join('、')}`).join('；')
+    reasons.push(`不同品类线的订单需分别算料：${detail}。`)
+  }
+  if (reasons.length) {
+    await ElMessageBox.alert(
+      h('div', reasons.map((line) => h('p', { style: 'margin: 0 0 6px; line-height: 1.6;' }, line))),
+      '当前选中订单不能合并算料',
+      { confirmButtonText: '知道了' },
+    ).catch(() => undefined)
+    return
+  }
+  const nos = rows.map((r) => r.no).join('、')
+  try {
+    await ElMessageBox.confirm(
+      rows.length === 1
+        ? `将为需求订单 ${nos} 生成一张算料单草稿。`
+        : `将选中的 ${rows.length} 张需求订单（${nos}）合并生成一张算料单草稿。`,
+      rows.length === 1 ? '生成算料单' : `合并算料 ${rows.length} 张`,
+      { confirmButtonText: rows.length === 1 ? '开始算料' : '合并算料', cancelButtonText: '取消' },
+    )
+  } catch {
+    return
+  }
+  mergingMrp.value = true
+  try {
+    const created = await mrpApi.create(rows.map((r) => r.id))
+    tableRef.value?.clearSelection()
+    ElMessage.success(`已生成算料单 ${created.no}`)
+    await router.push(`/mrp/${created.id}`)
+  } finally {
+    mergingMrp.value = false
+  }
+}
 
 const exportingPicked = ref(false)
 async function exportPicked() {
@@ -409,9 +505,24 @@ function onImported(count: number) {
       :total="total"
     />
 
-    <BatchBar :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
-      <el-button v-perm="'order:order:export'" size="small" :loading="exportingPicked" @click="exportPicked">导出选中</el-button>
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="load">
+      <template #default="{ running }">
+        <el-button size="small" :disabled="running" @click="openReject">驳回</el-button>
+        <el-button v-perm="'order:order:remove'" size="small" :disabled="running" @click="batchRef?.run(removeAction)">删除</el-button>
+        <el-button v-perm="'purchase:mrp:add'" size="small" :loading="mergingMrp" :disabled="running" @click="mergeMrp">合并算料</el-button>
+        <el-button v-perm="'order:order:export'" size="small" :loading="exportingPicked" :disabled="running" @click="exportPicked">导出选中</el-button>
+      </template>
     </BatchBar>
+
+    <BatchReasonDialog
+      v-model="rejectVisible"
+      :title="`驳回 ${rejectableCount} 张需求订单`"
+      :description="rejectDesc"
+      label="驳回原因"
+      placeholder="填写驳回原因，制单人可在操作记录中查看"
+      confirm-text="驳回"
+      @confirm="confirmReject"
+    />
 
     <ImportDialog
       v-model="importVisible"
@@ -467,10 +578,6 @@ function onImported(count: number) {
 
 .small {
   font-size: 11.5px;
-}
-
-:deep(.el-table__row.clickable) {
-  cursor: pointer;
 }
 
 .tag-btn {

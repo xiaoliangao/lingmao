@@ -1,8 +1,12 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { categoryApi } from '@/api/basic'
 import { sampleApi } from '@/api/sample'
+import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
+import type { BatchAction } from '@/components/batchBar'
 import DictSelect from '@/components/DictSelect.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -103,6 +107,52 @@ watch(
   },
 )
 
+function onRowClick(row: SampleRow, column: TableColumnCtx<SampleRow> | null) {
+  if (column?.type !== 'selection') void router.push(`/samples/${row.id}`)
+}
+
+// ---------- 勾选与批量 ----------
+const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<SampleRow>) => Promise<void> }>()
+const selected = ref<SampleRow[]>([])
+
+const batchActions: BatchAction<SampleRow>[] = [
+  {
+    label: '删除',
+    perm: 'dev:sample:edit',
+    danger: true,
+    can: (r) => r.styleCount === 0,
+    confirm: '删除后无法恢复，关联图片和操作记录将一并删除。已转出款式的样衣将跳过。',
+    run: (r, o) => sampleApi.remove(r.id, o),
+  },
+]
+
+const eliminateVisible = ref(false)
+const canEliminate = (r: SampleRow) => r.status !== 'ELIMINATED'
+const eliminableCount = computed(() => selected.value.filter(canEliminate).length)
+const eliminateSkippedCount = computed(() => selected.value.length - eliminableCount.value)
+const eliminateDesc = computed(
+  () =>
+    `淘汰后样衣状态变为已淘汰，已转出的款式不受影响，后续仍可恢复。${eliminateSkippedCount.value ? `另外 ${eliminateSkippedCount.value} 件已处于淘汰状态，将跳过。` : ''}`,
+)
+
+function openEliminate() {
+  if (!eliminableCount.value) {
+    ElMessage.warning(`选中的 ${selected.value.length} 件当前都不能淘汰`)
+    return
+  }
+  eliminateVisible.value = true
+}
+
+function confirmEliminate(reason: string) {
+  void batchRef.value?.run({
+    label: '淘汰',
+    can: canEliminate,
+    skipConfirm: true,
+    run: (r, o) => sampleApi.eliminate(r.id, { version: r.version, reason }, o),
+  })
+}
+
 </script>
 
 <template>
@@ -137,8 +187,18 @@ watch(
       </template>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText"
-      @row-click="(row: SampleRow) => router.push(`/samples/${row.id}`)">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      row-key="id"
+      row-class-name="clickable"
+      scrollbar-always-on
+      :empty-text="emptyText"
+      @selection-change="selected = $event"
+      @row-click="onRowClick"
+    >
+      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection />
       <el-table-column label="样衣编号" width="150" fixed="left">
         <template #default="{ row }">
           <span class="name">
@@ -177,6 +237,31 @@ watch(
 
     <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
+
+    <BatchBar
+      v-if="canEdit"
+      ref="batchRef"
+      :rows="selected"
+      :table="tableRef"
+      :actions="batchActions"
+      unit="件"
+      :row-name="(r: SampleRow) => `${r.code} ${r.name}`"
+      @done="load"
+    >
+      <template #before="{ running }">
+        <el-button size="small" :disabled="running" @click="openEliminate">淘汰</el-button>
+      </template>
+    </BatchBar>
+
+    <BatchReasonDialog
+      v-model="eliminateVisible"
+      :title="`淘汰 ${eliminableCount} 件样衣`"
+      :description="eliminateDesc"
+      label="淘汰原因"
+      placeholder="填写淘汰原因，例如面料成本偏高"
+      confirm-text="淘汰"
+      @confirm="confirmEliminate"
+    />
 
   </div>
 </template>

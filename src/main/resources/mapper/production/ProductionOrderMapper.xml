@@ -110,6 +110,10 @@
         <if test="q.styleIds != null and q.styleIds.size() > 0">
             AND p.style_id IN <foreach collection="q.styleIds" item="sid" open="(" separator="," close=")">#{sid}</foreach>
         </if>
+        <include refid="keywordWhere"/>
+    </sql>
+
+    <sql id="keywordWhere">
         <if test="q.keyword != null and q.keyword.trim() != ''">
             <bind name="codes" value="@com.lingmao.scm.common.page.Keywords@codes(q.keyword)"/>
             <bind name="keywordCode" value="@com.lingmao.scm.common.page.Keywords@codeContains(q.keyword)"/>
@@ -206,6 +210,7 @@
         JOIN sty_style s ON s.id = p.style_id
         WHERE rc.status = 'APPROVED' AND rc.receipt_date BETWEEN #{from} AND #{to}
         <include refid="baseWhere"/>
+        <include refid="keywordWhere"/>
     </select>
 
     <!-- 在制 = 已下单、生产中；02 审核对话框的在手负荷（OrderReviewLoad）以后也按这个口径 -->
@@ -222,10 +227,12 @@
                    AND p.status IN ('APPROVED', 'RUNNING')
                    GROUP BY p.factory_id) w ON w.factory_id = sf.id
         WHERE w.factory_id IS NOT NULL
+        <if test="q.keyword == null or q.keyword.trim() == ''">
            OR (sf.status = 'ACTIVE'
                <if test="scope.lines.limited">AND sf.product_lines &amp;&amp; #{scope.lines.values, typeHandler=com.lingmao.scm.common.mybatis.StringArrayTypeHandler}</if>
                AND EXISTS (SELECT 1 FROM sup_supplier_category c WHERE c.supplier_id = sf.id
                            AND c.category IN <foreach collection="categories" item="c" open="(" separator="," close=")">#{c}</foreach>))
+        </if>
         ORDER BY wip_qty DESC, sf.short_name, sf.id
     </select>
 

@@ -9,6 +9,7 @@ import com.lingmao.scm.common.excel.ExcelPreview;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.llm.OcrTaskVO;
+import com.lingmao.scm.common.page.Keywords;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.basic.dto.ColorOption;
@@ -40,6 +41,8 @@ import com.lingmao.scm.module.techpack.dto.BomItemForm;
 import com.lingmao.scm.module.techpack.dto.BomItemVO;
 import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.BomSkuVO;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleQuery;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleVO;
 import com.lingmao.scm.module.techpack.dto.PackBrief;
 import com.lingmao.scm.module.techpack.dto.PackDraftVO;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
@@ -484,6 +487,17 @@ public class TechPackServiceImpl implements TechPackService {
     @Override
     public PageResult<PackDraftVO> drafts(PageQuery page) {
         return PageResult.of(techPackMapper.selectDraftPage(page.toPage(), LineScope.current()));
+    }
+
+    @Override
+    public PageResult<MaterialStyleVO> materialStyles(long materialId, MaterialStyleQuery query) {
+        materialService.materialRefs(List.of(materialId));
+        var page = techPackMapper.selectMaterialStylePage(query.toPage(), materialId, query,
+                Keywords.codes(query.getKeyword()), LineScope.current());
+        Map<Long, AttachmentVO> images = styleService.mainImages(page.getRecords().stream()
+                .map(MaterialStyleVO::getStyleId).distinct().toList());
+        page.getRecords().forEach(row -> row.setImage(images.get(row.getStyleId())));
+        return PageResult.of(page);
     }
 
     @Override

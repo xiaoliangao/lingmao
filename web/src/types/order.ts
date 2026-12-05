@@ -298,6 +298,8 @@ export interface OrderStyleOption {
   styleId: string
   code: string
   name: string
+  /** 款式的品类线（字典 product_line）：从款式详情下单时按第一个款锁定品类线（RFC 027） */
+  productLine: string
   aliasName: string | null
   image: Attachment | null
   status: StyleStatus

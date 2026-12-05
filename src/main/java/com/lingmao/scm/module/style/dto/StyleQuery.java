@@ -30,5 +30,7 @@ public class StyleQuery extends PageQuery {
     private StyleStatus status;
     /** 资料包状态，取值见枚举 */
     private TechPackStatus techPackStatus;
+    /** 是否有资料包草稿：true 只看有草稿的款，false 只看没有的；不传不筛。按品类线，和首页资料包草稿一致。 */
+    private Boolean packDraft;
     private List<Long> ids;
 }

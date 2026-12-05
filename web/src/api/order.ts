@@ -96,7 +96,7 @@ export const orderChangeApi = {
   /** 各状态几张。DRAFT 是全部草稿，REJECTED 是其中被驳回的几张（页面"草稿"页签 = DRAFT − REJECTED） */
   counts: (params: Omit<OrderChangeQuery, 'status' | 'rejected'>) =>
     http.get<Partial<Record<ChangeStatus | 'REJECTED', number>>>(`${changeBase}/counts`, params),
-  get: (id: string) => http.get<OrderChangeDetail>(`${changeBase}/${id}`),
+  get: (id: string, options?: RequestOptions) => http.get<OrderChangeDetail>(`${changeBase}/${id}`, undefined, options),
   /** 新建草稿，返回 id 和 version；"提交变更"就接着调 act(id, 'submit', { version })。没有改动、订单不能变更了、已经有没审完的变更单 1000 */
   create: ({ files, ...data }: OrderChangeCreateForm) => http.post<DocSaved>(changeBase, { ...data, files: attachmentBody(files) }),
   /** 改草稿（被驳回的改了再提交）：整体覆盖，返回新的 version */

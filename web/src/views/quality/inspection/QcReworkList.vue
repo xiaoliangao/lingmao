@@ -1,7 +1,9 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, ref } from 'vue'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { qcApi } from '@/api/quality'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction, BatchResult } from '@/components/batchBar'
 import StatusTag from '@/components/StatusTag.vue'
 import { reloadOnConflict } from '@/components/doc/docUtils'
 import { useUserStore } from '@/stores/user'
@@ -18,6 +20,24 @@ const user = useUserStore()
 const canEdit = computed(() => user.hasPerm('quality:inspection:edit'))
 const rows = ref<QcRow[]>([])
 const loading = ref(false)
+const tableRef = ref<TableInstance>()
+const selected = ref<QcRow[]>([])
+const canMarkDone = (row: QcRow) => !!row.reworkTime
+
+const batchActions: BatchAction<QcRow>[] = [
+  {
+    label: '标完成',
+    perm: 'quality:inspection:edit',
+    can: canMarkDone,
+    confirm: '标记为返修完成后，对应回货单将回到待检列表等待重新验货。',
+    run: (r, o) => qcApi.reworkDone(r.id, { version: r.version }, r.companyId, o),
+  },
+]
+
+function onBatchDone(result: BatchResult<QcRow>) {
+  void load()
+  if (result.succeeded.length > 0) emit('done')
+}
 
 async function load() {
   loading.value = true
@@ -68,6 +88,7 @@ async function reworkDone(row: QcRow) {
   }
   try {
     await qcApi.reworkDone(row.id, { version: row.version }, row.companyId)
+    tableRef.value?.toggleRowSelection(row, false)
     ElMessage.success(`${row.sourceNo} 回到待检，验第 ${row.attemptNo + 1} 次`)
     void load()
     emit('done')
@@ -81,9 +102,18 @@ defineExpose({ reload: load })
 </script>
 
 <template>
-  <el-table v-loading="loading" :data="rows" row-key="id" scrollbar-always-on
-    empty-text="没有不合格、在返修的回货：尾期验货不合格的回货会列在这里，等安排返修">
-    <el-table-column label="回货单" width="170" fixed="left">
+  <div>
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="rows"
+      row-key="id"
+      scrollbar-always-on
+      empty-text="没有不合格、在返修的回货：尾期验货不合格的回货会列在这里，等安排返修"
+      @selection-change="selected = $event"
+    >
+      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canMarkDone" />
+      <el-table-column label="回货单" width="170" fixed="left">
       <template #default="{ row }">
         <router-link v-if="sourceLink(row as QcRow)" class="code link" :to="sourceLink(row as QcRow)!">{{ row.sourceNo }}</router-link>
         <span v-else class="code">{{ row.sourceNo }}</span>
@@ -124,8 +154,19 @@ defineExpose({ reload: load })
         </template>
         <span v-else class="dim">—</span>
       </template>
-    </el-table-column>
-  </el-table>
+      </el-table-column>
+    </el-table>
+
+    <BatchBar
+      v-if="canEdit"
+      :rows="selected"
+      :table="tableRef"
+      :actions="batchActions"
+      unit="批"
+      :row-name="(r: QcRow) => r.sourceNo"
+      @done="onBatchDone"
+    />
+  </div>
 </template>
 
 <style scoped>

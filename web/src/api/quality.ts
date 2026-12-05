@@ -1,4 +1,4 @@
-import { http, snapshotRequestBody } from '@/utils/request'
+import { http, snapshotRequestBody, type RequestOptions } from '@/utils/request'
 import type { PageResult } from '@/types/system'
 import type {
   QcCreated, QcForm, QcKind, QcOrderOption, QcPendingRow, QcQuery, QcRow, QcSource, QcSupplierStat,
@@ -35,6 +35,6 @@ export const qcApi = {
   rework: (id: string, body: { version: number; note: string }, companyId: string) =>
     http.post<number>(`${base}/${id}/rework`, snapshotRequestBody(body), { companyId }),
   /** 返修完成：回到待检，返回新的 version */
-  reworkDone: (id: string, body: { version: number }, companyId: string) =>
-    http.post<number>(`${base}/${id}/rework-done`, snapshotRequestBody(body), { companyId }),
+  reworkDone: (id: string, body: { version: number }, companyId: string, options?: RequestOptions) =>
+    http.post<number>(`${base}/${id}/rework-done`, snapshotRequestBody(body), { ...options, companyId }),
 }

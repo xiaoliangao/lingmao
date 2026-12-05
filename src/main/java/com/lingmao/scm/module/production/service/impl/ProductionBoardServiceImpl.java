@@ -38,6 +38,7 @@ public class ProductionBoardServiceImpl implements ProductionBoardService {
     /** 看板的筛选换成列表的：只看已下单、生产中 */
     private static ProductionQuery toQuery(BoardQuery b) {
         ProductionQuery q = new ProductionQuery();
+        q.setKeyword(b.getKeyword());
         q.setKind(b.getKind());
         q.setProductLine(b.getProductLine());
         q.setFactoryId(b.getFactoryId());

@@ -4,6 +4,11 @@ import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lingmao.scm.module.basic.service.MaterialService;
+import com.lingmao.scm.module.biz.dto.AttachmentVO;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleQuery;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleVO;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.style.service.StyleService;
@@ -29,11 +34,14 @@ import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.Mockito.lenient;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -50,6 +58,7 @@ class TechPackServiceImplTest {
     private PackContent packContent;
     @Mock private TechPackFiles techPackFiles;
     @Mock private StyleService styleService;
+    @Mock private MaterialService materialService;
     @Mock private PackForms packForms;
     @Mock private PackBomAccess packBomAccess;
     @Mock private AttachmentService attachmentService;
@@ -67,6 +76,38 @@ class TechPackServiceImplTest {
 
     /** 款式都在我的品类线里（RFC 013 §2 的 404 另有集成测试） */
     @BeforeEach void styleVisible() { lenient().when(styleService.visible(anyLong())).thenReturn(true); }
+
+    @Test
+    void materialStyles_usesStyleScopeAndSignedMainImages() {
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new LoginUser(1L, "test"), null,
+                List.of(new SimpleGrantedAuthority("line:FOOTWEAR"))));
+        MaterialStyleQuery query = new MaterialStyleQuery();
+        query.setKeyword("A1 B2");
+        MaterialStyleVO draft = new MaterialStyleVO(); draft.setStyleId(42L); draft.setPackId(7L);
+        MaterialStyleVO effective = new MaterialStyleVO(); effective.setStyleId(42L); effective.setPackId(6L);
+        Page<MaterialStyleVO> page = new Page<>(1, 20, 2); page.setRecords(List.of(draft, effective));
+        when(techPackMapper.selectMaterialStylePage(any(), eq(9L), eq(query), eq(List.of("A1", "B2")),
+                argThat(lines -> lines.canSee("FOOTWEAR") && !lines.canSee("APPAREL")))).thenReturn(page);
+        AttachmentVO image = new AttachmentVO(1L, "/files/style.jpg?sig=test", null, "主图", 10L);
+        when(styleService.mainImages(List.of(42L))).thenReturn(Map.of(42L, image));
+
+        var result = service.materialStyles(9L, query);
+
+        verify(materialService).materialRefs(List.of(9L));
+        assertThat(result.getTotal()).isEqualTo(2);
+        assertThat(result.getList()).extracting(MaterialStyleVO::getImage).containsExactly(image, image);
+        verify(styleService).mainImages(List.of(42L));
+    }
+
+    @Test
+    void materialStyles_missingMaterial_returns404BeforeQueryingReferences() {
+        when(materialService.materialRefs(List.of(9L))).thenThrow(new BizException(404, "物料不存在"));
+
+        assertThatThrownBy(() -> service.materialStyles(9L, new MaterialStyleQuery()))
+                .isInstanceOf(BizException.class).extracting("code").isEqualTo(404);
+        verify(techPackMapper, never()).selectMaterialStylePage(any(), anyLong(), any(), any(), any());
+        verify(styleService, never()).mainImages(any());
+    }
 
     @Test void save_unauthorizedCostIsIgnoredBeforeContentConversion() {
         saveCost(false, new TechPackCostForm(), false);

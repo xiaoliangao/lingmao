@@ -13,6 +13,8 @@ import com.lingmao.scm.module.techpack.dto.BomImportTableReq;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
 import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.PackBrief;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleQuery;
+import com.lingmao.scm.module.techpack.dto.MaterialStyleVO;
 import com.lingmao.scm.module.techpack.dto.PackDraftVO;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
 import com.lingmao.scm.module.techpack.dto.PackRequirement;
@@ -105,6 +107,9 @@ public interface TechPackService {
 
     /** 没生效的草稿，按品类线，旧的在前（首页概况、待我审核，docs/api/06）；total 是一共几个 */
     PageResult<PackDraftVO> drafts(PageQuery page);
+
+    /** 物料的草稿、生效资料包引用，按款式品类线过滤；物料不存在 404。每个款式与版本一行。 */
+    PageResult<MaterialStyleVO> materialStyles(long materialId, MaterialStyleQuery query);
 
     /** 几个版本：id → PackBrief（订单锁定的、变更单换的）；查不到的不在 map 里 */
     Map<Long, PackBrief> briefs(Collection<Long> packIds);

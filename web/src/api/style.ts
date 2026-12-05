@@ -23,6 +23,8 @@ export interface StyleQuery {
   designerId?: string
   status?: StyleStatus
   techPackStatus?: TechPackStatus
+  /** 有没有资料包草稿：true 只看有的（首页"资料包草稿 N"点进来），false 只看没有的；口径和首页一致（RFC 027） */
+  packDraft?: boolean
   /** 导出选中的 */
   ids?: string[]
 }
