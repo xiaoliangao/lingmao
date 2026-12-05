@@ -77,7 +77,7 @@ public class AuthServiceImpl implements AuthService {
         loginFailCounter.clear(username);
         String jti = UUID.randomUUID().toString();
         loginSessionStore.save(jti, user.getId(), user.getPassword());
-        return refreshSessions.issue(jwtUtil.createToken(user.getId(), jti));
+        return refreshSessions.issue(jwtUtil.createToken(user.getId(), jti), req.isRememberMe());
     }
 
     @Override

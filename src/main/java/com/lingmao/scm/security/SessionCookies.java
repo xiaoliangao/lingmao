@@ -24,8 +24,8 @@ public class SessionCookies {
     }
 
     public void clear(HttpServletRequest request, HttpServletResponse response) {
-        set(request, response, REFRESH, "", 0);
-        set(request, response, BROWSER, "", 0);
+        set(request, response, REFRESH, "", 0L);
+        set(request, response, BROWSER, "", 0L);
         response.setHeader(HttpHeaders.CACHE_CONTROL, "no-store");
     }
 
@@ -45,8 +45,10 @@ public class SessionCookies {
         if ("cross-site".equalsIgnoreCase(request.getHeader("Sec-Fetch-Site"))) throw new AuthRejected();
     }
 
-    private void set(HttpServletRequest request, HttpServletResponse response, String name, String value, long seconds) {
-        response.addHeader(HttpHeaders.SET_COOKIE, ResponseCookie.from(name, value).path("/api/auth")
-                .httpOnly(true).sameSite("Strict").secure(proxy.secure(request)).maxAge(seconds).build().toString());
+    private void set(HttpServletRequest request, HttpServletResponse response, String name, String value, Long seconds) {
+        var cookie = ResponseCookie.from(name, value).path("/api/auth")
+                .httpOnly(true).sameSite("Strict").secure(proxy.secure(request));
+        if (seconds != null) cookie.maxAge(seconds);
+        response.addHeader(HttpHeaders.SET_COOKIE, cookie.build().toString());
     }
 }

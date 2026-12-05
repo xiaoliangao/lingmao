@@ -14,4 +14,7 @@ public class LoginReq {
 
     @NotBlank(message = "密码不能为空")
     private String password;
+
+    /** true：30 天内免登录；不传或 false：12 小时的浏览器会话，不持久保存 Cookie。 */
+    private boolean rememberMe;
 }

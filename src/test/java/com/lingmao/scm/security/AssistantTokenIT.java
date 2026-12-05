@@ -177,7 +177,7 @@ class AssistantTokenIT {
     @Test
     void refreshRotation_reparentsAssistantToken() throws Exception {
         Account a = account("buyer");
-        var family = refreshSessions.issue(a.token());
+        var family = refreshSessions.issue(a.token(), false);
         String assist = exchange(new Account(a.id(), a.secret(), family.accessToken())).path("token").stringValue();
 
         var rotated = refreshSessions.rotate(family.refreshToken(), family.browserToken());

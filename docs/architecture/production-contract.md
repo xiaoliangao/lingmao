@@ -42,9 +42,9 @@
 
 ### 登录刷新与日志导出接线（A2 → A3）
 
-- 登录保持 `R<string>` access token，另设 `scm_refresh` 与浏览器绑定凭据 `scm_browser`，均为 HttpOnly / SameSite=Strict、路径 `/api/auth` 的 Cookie；HTTPS 或可信代理确认 HTTPS 时加 Secure，响应 `Cache-Control: no-store`。登录的 access 注册与刷新会话在同一数据库事务内提交。
+- 登录保持 `R<string>` access token，另设 `scm_refresh` 与浏览器绑定凭据 `scm_browser`，均为 HttpOnly / SameSite=Strict、路径 `/api/auth` 的 Cookie；HTTPS 或可信代理确认 HTTPS 时加 Secure，响应 `Cache-Control: no-store`。登录的 access 注册与刷新会话在同一数据库事务内提交。`rememberMe=true` 时两个 Cookie 都带剩余 `Max-Age`，刷新会话固定 30 天（`lingmao.auth.remember-me-ttl`）；不传或 false 时两个 Cookie 都不带 `Max-Age` / `Expires`，刷新会话固定 12 小时（`lingmao.auth.session-ttl`）。轮换沿用会话族的 `persistent` 和原到期时间，不随使用顺延；试用切换账号沿用当前会话族的持久选择，取不到按 false。V78 以前的会话默认 `persistent=true`，保持原到期时间。
 - `POST /api/auth/refresh` 发送 `{}` 和 `X-Requested-With: XMLHttpRequest`，使用 Cookie 原子轮换，返回 `R<string>`；跨站请求拒绝。浏览器用同会话 epoch 的 Web Locks 串行轮换，锁内重读共享 access token；同页请求用 SingleFlight 合并。仅对只读或后端明确支持幂等的原请求重放一次，保留原 body、主体和动作键；重放后的业务错误保持原码。等待刷新时发生账号切换，旧请求不得覆盖新 token。
-- 服务端仅为同一 family、浏览器绑定、当前用户版本提供固定 3 秒、最多 2 次的上一凭据重放；返回同一个 successor，不再次轮换，不延长窗口。超过窗口/次数、绑定不符、账号停用或版本失效返回 401；过期旧凭据的拒绝不能删除已经有效的新 Cookie。刷新凭据只存摘要，successor 由用途隔离的 HMAC 与随机 nonce 重建，刷新会话总寿命 7 天。
+- 服务端仅为同一 family、浏览器绑定、当前用户版本提供固定 3 秒、最多 2 次的上一凭据重放；返回同一个 successor，不再次轮换，不延长窗口。超过窗口/次数、绑定不符、账号停用或版本失效返回 401；过期旧凭据的拒绝不能删除已经有效的新 Cookie。刷新凭据只存摘要，successor 由用途隔离的 HMAC 与随机 nonce 重建，刷新会话总寿命由登录时选择的 30 天 / 12 小时配置决定（旧会话保留原 7 天），轮换不延长。
 - `POST /api/auth/logout` 同样发送 `{}` 和上述自定义头；access 已过期时仍允许受同站校验保护的 Cookie 登出，撤销该 family 并清 Cookie。改密、重置密码、停用、删除即时提升用户会话版本；已有 access/refresh 随即失效。旧 Redis access 注册没有用户版本，升级后统一要求重新登录，不接受无版本旧会话。
 - `POST /api/export-jobs/stock-logs` 接收库存日志筛选 JSON，不接受 page/size/cursor，要求固定 `Idempotency-Key`，成功返回 HTTP 202 / `R<ExportJobView>`。`GET /api/export-jobs/{id}` 查状态，`GET /api/export-jobs/{id}/file` 下载；`POST /api/export-jobs/{id}/cancel`、`/retry` 取消或重推，均返回 `R<ExportJobView>`。
 - `ExportJobView`：`id:string`、`kind:STOCK_LOGS`、`status:PENDING|PROCESSING|RETRY_WAIT|SUCCEEDED|DEAD_LETTER|CANCELLED|EXPIRED`、`rows:number`、`attempts:number`、`requestId:string`、`createdAt:ISO`、`expiresAt:ISO|null`、`errorCode:string|null`、`downloadUrl:string|null`。错误码不带原始异常或内部路径。

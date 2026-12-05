@@ -116,7 +116,8 @@ public class TrialAccountServiceImpl implements TrialAccountService {
         // 和登录一样签：先登记会话（带着当前的密码哈希，同时有人改了密码就签不出来），再开刷新会话
         String jti = UUID.randomUUID().toString();
         loginSessionStore.save(jti, target.getId(), target.getPassword());
-        AuthTokens tokens = refreshSessions.issue(jwtUtil.createToken(target.getId(), jti));
+        AuthTokens tokens = refreshSessions.issue(jwtUtil.createToken(target.getId(), jti),
+                refreshSessions.isPersistent(caller.jti()));
         loginSessionStore.remove(caller.jti());
         return tokens;
     }

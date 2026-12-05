@@ -68,6 +68,9 @@ springdoc:
   default-flat-param-object: true
 
 lingmao:
+  auth:
+    remember-me-ttl: 30d           # 勾选免登录：固定 30 天，Cookie 带剩余 Max-Age；刷新不延长
+    session-ttl: 12h               # 不勾选：12 小时，Cookie 不带 Max-Age / Expires
   jwt:
     secret: ${JWT_SECRET}          # 签名密钥，真实值在 application-local.yaml（服务器上在 .env），不进 git
     ttl: 2h                        # token 有效期

@@ -191,7 +191,7 @@ class AuthServiceImplTest {
         when(passwordEncoder.matches("right", "hashed")).thenReturn(true);
         when(jwtUtil.createToken(eq(1L),anyString())).thenReturn("token-for-1");
         AuthTokens issued = new AuthTokens("token-for-1", "synthetic-refresh", "synthetic-browser", 604800);
-        when(refreshSessions.issue("token-for-1")).thenReturn(issued);
+        when(refreshSessions.issue("token-for-1", false)).thenReturn(issued);
 
         AuthTokens tokens = authService.login(req("admin", "right"));
 
@@ -199,7 +199,20 @@ class AuthServiceImplTest {
         ArgumentCaptor<String> jti = ArgumentCaptor.forClass(String.class);
         verify(loginSessionStore).save(jti.capture(),eq(1L),eq("hashed"));
         verify(jwtUtil).createToken(1L, jti.getValue());
-        verify(refreshSessions).issue("token-for-1");
+        verify(refreshSessions).issue("token-for-1", false);
+    }
+
+    @Test
+    void login_rememberMe_passesPersistentChoice() {
+        when(sysUserMapper.selectOne(any())).thenReturn(admin());
+        when(passwordEncoder.matches("right", "hashed")).thenReturn(true);
+        when(jwtUtil.createToken(eq(1L), anyString())).thenReturn("remembered");
+        LoginReq req = req("admin", "right");
+        req.setRememberMe(true);
+
+        authService.login(req);
+
+        verify(refreshSessions).issue("remembered", true);
     }
 
     /** 规则：不带密码；默认主体按用户上设的默认主体问 basic（DefaultCompanyProvider），新建单据时主体默认填它 */

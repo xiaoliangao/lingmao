@@ -99,7 +99,7 @@ class TrialAccountServiceImplTest {
 
         assertThatThrownBy(() -> on.switchTo(new LoginUser(2L, "jti-2"), 1L))
                 .isInstanceOf(BizException.class).extracting("code").isEqualTo(403);
-        verify(refreshSessions, never()).issue(any());
+        verify(refreshSessions, never()).issue(any(), org.mockito.ArgumentMatchers.anyBoolean());
     }
 
     /** 规则：换成功 = 给目标签一套新登录（和登录一样先登记会话再开刷新会话），旧的访问令牌作废 */
@@ -111,12 +111,26 @@ class TrialAccountServiceImplTest {
         when(sysUserMapper.selectById(5L)).thenReturn(user(5, "test_sales_lead"));
         when(jwtUtil.createToken(eq(5L), anyString())).thenReturn("access-5");
         AuthTokens tokens = new AuthTokens("access-5", "refresh-5", "browser-5", 3600);
-        when(refreshSessions.issue("access-5")).thenReturn(tokens);
+        when(refreshSessions.issue("access-5", false)).thenReturn(tokens);
 
         assertThat(on.switchTo(new LoginUser(1L, "jti-admin"), 5L)).isEqualTo(tokens);
 
         verify(loginSessionStore).save(anyString(), eq(5L), eq("hash-5"));
         verify(loginSessionStore).remove("jti-admin");
+    }
+
+    @Test
+    void switchTo_inheritsPersistentFamily() {
+        TrialAccountServiceImpl on = service("test_");
+        when(sysUserMapper.selectById(1L)).thenReturn(user(1, "admin"));
+        when(permissionService.loadRoleCodes(1L)).thenReturn(List.of("admin"));
+        when(sysUserMapper.selectById(5L)).thenReturn(user(5, "test_sales"));
+        when(jwtUtil.createToken(eq(5L), anyString())).thenReturn("access-5");
+        when(refreshSessions.isPersistent("jti-admin")).thenReturn(true);
+
+        on.switchTo(new LoginUser(1L, "jti-admin"), 5L);
+
+        verify(refreshSessions).issue("access-5", true);
     }
 
     /** 规则：列表只列测试账号、带角色名，标出现在是哪个 */
