@@ -1034,29 +1034,33 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               <el-table-column type="expand" width="32">
                 <template #default="{ row }">
                   <div class="expand">
-                    <table class="mini">
-                      <thead>
-                        <tr><th>配到</th><th>物料 SKU</th><th v-if="canSeeCost" class="num">单独单价</th></tr>
-                      </thead>
-                      <tbody>
-                        <tr v-for="sk in (row as BomItem).skus" :key="`${sk.colorId}-${sk.sizeCode}`">
-                          <td>{{ [sk.colorName, sk.sizeCode].filter(Boolean).join(' · ') || '全部' }}</td>
-                          <td :class="{ danger: sk.skuStatus === 0 }">
-                            <span class="code">{{ sk.skuCode }}</span> {{ [sk.skuColorName, sk.skuSpec].filter(Boolean).join(' ') }}
-                            <template v-if="sk.skuStatus === 0">（已停用，生效时会被拦）</template>
-                          </td>
-                          <td v-if="canSeeCost" class="num">{{ sk.refPrice == null ? '用行上的' : formatPrice(sk.refPrice) }}</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                    <table v-if="row.usageMode === 'BY_SIZE'" class="mini">
-                      <thead>
-                        <tr><th v-for="sz in detail.sizes" :key="sz" class="num">{{ sz }}</th></tr>
-                      </thead>
-                      <tbody>
-                        <tr><td v-for="sz in detail.sizes" :key="sz" class="num">{{ row.sizeUsages[sz] == null ? '—' : formatQty(row.sizeUsages[sz]) }}</td></tr>
-                      </tbody>
-                    </table>
+                    <div class="mini-scroll">
+                      <table class="mini">
+                        <thead>
+                          <tr><th>配到</th><th>物料 SKU</th><th v-if="canSeeCost" class="num">单独单价</th></tr>
+                        </thead>
+                        <tbody>
+                          <tr v-for="sk in (row as BomItem).skus" :key="`${sk.colorId}-${sk.sizeCode}`">
+                            <td>{{ [sk.colorName, sk.sizeCode].filter(Boolean).join(' · ') || '全部' }}</td>
+                            <td :class="{ danger: sk.skuStatus === 0 }">
+                              <span class="code">{{ sk.skuCode }}</span> {{ [sk.skuColorName, sk.skuSpec].filter(Boolean).join(' ') }}
+                              <template v-if="sk.skuStatus === 0">（已停用，生效时会被拦）</template>
+                            </td>
+                            <td v-if="canSeeCost" class="num">{{ sk.refPrice == null ? '用行上的' : formatPrice(sk.refPrice) }}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                    <div v-if="row.usageMode === 'BY_SIZE'" class="mini-scroll">
+                      <table class="mini">
+                        <thead>
+                          <tr><th v-for="sz in detail.sizes" :key="sz" class="num">{{ sz }}</th></tr>
+                        </thead>
+                        <tbody>
+                          <tr><td v-for="sz in detail.sizes" :key="sz" class="num">{{ row.sizeUsages[sz] == null ? '—' : formatQty(row.sizeUsages[sz]) }}</td></tr>
+                        </tbody>
+                      </table>
+                    </div>
                   </div>
                 </template>
               </el-table-column>
@@ -1126,11 +1130,11 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
             </BatchBar>
             </template>
 
-            <el-table v-else :data="colorViewRows" row-key="key" empty-text="还没有物料">
-              <el-table-column label="部位" width="100">
+            <el-table v-else :data="colorViewRows" row-key="key" max-height="420" scrollbar-always-on empty-text="还没有物料">
+              <el-table-column label="部位" width="100" fixed="left">
                 <template #default="{ row }">{{ bomParts.labelOf(row.item.part) }}</template>
               </el-table-column>
-              <el-table-column label="物料" min-width="170">
+              <el-table-column label="物料" min-width="170" fixed="left">
                 <template #default="{ row }"><button type="button" data-testid="bom-row" class="link-btn" @mouseenter="inspectedBomId = row.item.id" @focus="inspectedBomId = row.item.id" @click="inspectedBomId = row.item.id">{{ row.item.materialName }}</button></template>
               </el-table-column>
               <el-table-column label="物料 SKU" min-width="170">
@@ -1549,9 +1553,16 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
   padding: 4px 16px 8px 56px;
 }
 
+.mini-scroll {
+  max-width: 100%;
+  max-height: 240px;
+  overflow: auto;
+}
+
 .mini {
   font-size: 12px;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
 }
 
 .mini th,
@@ -1562,8 +1573,13 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
 }
 
 .mini th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
   font-weight: 500;
   color: var(--lm-muted);
+  white-space: nowrap;
+  background: var(--lm-paper);
 }
 
 .mini .num {

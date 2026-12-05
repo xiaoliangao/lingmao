@@ -231,12 +231,12 @@ const importVisible = ref(false)
           :page-sizes="pageSizes"
           :total="total"
         />
+
+        <BatchBar :rows="selected" :table="tableRef" :actions="batchActions" @done="load">
+          <el-button v-perm="'basic:material:export'" size="small" :loading="exportingPicked" @click="exportPicked">导出选中</el-button>
+        </BatchBar>
       </div>
     </div>
-
-    <BatchBar :rows="selected" :table="tableRef" :actions="batchActions" @done="load">
-      <el-button v-perm="'basic:material:export'" size="small" :loading="exportingPicked" @click="exportPicked">导出选中</el-button>
-    </BatchBar>
 
     <ImportDialog
       v-model="importVisible"

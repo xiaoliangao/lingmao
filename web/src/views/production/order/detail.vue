@@ -63,6 +63,7 @@ import ProdEditDialog from './ProdEditDialog.vue'
 import ProdIssueDialogs from './ProdIssueDialogs.vue'
 import ProdNodeDialogs from './ProdNodeDialogs.vue'
 import ProdCutDialog from './ProdCutDialog.vue'
+import ProdCutDiffMatrix from './ProdCutDiffMatrix.vue'
 import ProdReceiveDialog from './ProdReceiveDialog.vue'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { useFieldAccess } from '@/composables/useFieldAccess'
@@ -395,6 +396,14 @@ function onMore(command: MoreCommand) {
 }
 
 // ---------- 颜色 × 尺码 ----------
+type LinesView = 'order' | 'cut' | 'diff'
+const linesView = ref<LinesView>('order')
+const LINES_VIEW_OPTIONS = [
+  { label: '下单', value: 'order' },
+  { label: '裁剪', value: 'cut' },
+  { label: '差额', value: 'diff' },
+]
+
 const matrixColors = computed<MatrixColor[]>(() => {
   const seen = new Map<string, MatrixColor>()
   for (const it of detail.value?.items ?? []) {
@@ -404,13 +413,17 @@ const matrixColors = computed<MatrixColor[]>(() => {
 })
 const matrixCells = computed<MatrixCell[]>(() => (detail.value?.items ?? []).map((it) => ({ id: it.id, colorId: it.colorId, sizeCode: it.sizeCode })))
 const matrixQtys = computed(() => Object.fromEntries((detail.value?.items ?? []).map((it) => [it.id, it.qty])))
-/** 进度页签"裁剪"那一行展开的裁床数（RFC 023 §21）：登记过的才有 */
+/** 登记过的裁床数（RFC 023 §21）：进度的"看颜色尺码"弹层和明细的"裁剪 / 差额"共用 */
 const cutQtys = computed(() => Object.fromEntries((detail.value?.items ?? []).filter((it) => it.cutQty != null).map((it) => [it.id, it.cutQty!])))
 const hasCut = computed(() => Object.keys(cutQtys.value).length > 0)
-const cutOpen = ref(false)
+const cutTotal = computed(() => (detail.value?.items ?? []).reduce((s, it) => s + (it.cutQty ?? 0), 0))
+const cutDiffTotal = computed(() => cutTotal.value - (detail.value?.totalQty ?? 0))
+const cutViewVisible = ref(false)
+const formatDiff = (n: number) => (n > 0 ? `+${formatQty(n)}` : n < 0 ? `−${formatQty(-n)}` : '0')
+const diffToneClass = (n: number) => (n < 0 ? 'danger' : n > 0 ? 'warn' : '')
 const cutSub = (itemId: string) => {
   const it = detail.value?.items.find((x) => x.id === itemId)
-  return it ? `件数 ${it.qty}` : null
+  return it ? `下单 ${it.qty}` : null
 }
 const lineSub = (itemId: string) => {
   if (!audited.value) return null
@@ -418,10 +431,65 @@ const lineSub = (itemId: string) => {
   return it ? `${it.cutQty != null ? `裁 ${it.cutQty} · ` : ''}回 ${it.returnedQty} · 次 ${it.defectQty} · 未 ${it.remainQty}` : null
 }
 
-/** 打印表：颜色 × 尺码 */
+/** 节点汇报记录里的裁床数 → 颜色 × 尺码小表（RFC 028 §0 #8） */
+interface HistoryCutMatrix {
+  colors: MatrixColor[]
+  sizes: string[]
+  cells: MatrixCell[]
+  qtys: Record<string, number>
+  sub: (id: string) => string | null
+}
+const historyCutMap = computed(() => {
+  const map = new Map<string, HistoryCutMatrix>()
+  const colorMeta = new Map<string, { order: number; hex: string | null }>()
+  for (const it of detail.value?.items ?? []) {
+    if (!colorMeta.has(it.colorName)) colorMeta.set(it.colorName, { order: colorMeta.size, hex: it.colorHex })
+  }
+  const sizeOrder = new Map((detail.value?.sizes ?? []).map((s, i) => [s, i]))
+  for (const row of historyRows.value) {
+    if (!row.cutItems?.length) continue
+    const colorSeen = new Set<string>()
+    const sizeSeen = new Set<string>()
+    const cells: MatrixCell[] = []
+    const qtys: Record<string, number> = {}
+    const cleared = new Set<string>()
+    const zeroed = new Set<string>()
+    for (const c of row.cutItems) {
+      colorSeen.add(c.colorName)
+      sizeSeen.add(c.sizeCode)
+      cells.push({ id: c.skuCode, colorId: c.colorName, sizeCode: c.sizeCode })
+      if (c.cutQty == null) cleared.add(c.skuCode)
+      else if (c.cutQty === 0) zeroed.add(c.skuCode)
+      else qtys[c.skuCode] = c.cutQty
+    }
+    const colors: MatrixColor[] = [...colorSeen]
+      .sort((a, b) => (colorMeta.get(a)?.order ?? 9999) - (colorMeta.get(b)?.order ?? 9999))
+      .map((name) => ({ id: name, name, hex: colorMeta.get(name)?.hex ?? null }))
+    const sizes = [...sizeSeen].sort((a, b) => (sizeOrder.get(a) ?? 9999) - (sizeOrder.get(b) ?? 9999))
+    map.set(row.id, {
+      colors,
+      sizes,
+      cells,
+      qtys,
+      sub: (skuId: string) => (cleared.has(skuId) ? '清空' : zeroed.has(skuId) ? '0' : null),
+    })
+  }
+  return map
+})
+
+/** 打印表：颜色 × 尺码（整行/整列为 0 的不打印，RFC 028 §0 #6） */
 const qtyAt = (colorId: string, size: string) => detail.value?.items.find((i) => i.colorId === colorId && i.sizeCode === size)?.qty ?? 0
 const colorTotal = (colorId: string) => detail.value?.items.filter((i) => i.colorId === colorId).reduce((s, i) => s + i.qty, 0) ?? 0
 const sizeTotal = (size: string) => detail.value?.items.filter((i) => i.sizeCode === size).reduce((s, i) => s + i.qty, 0) ?? 0
+const printSizes = computed(() => {
+  const all = detail.value?.sizes ?? []
+  const used = all.filter((s) => sizeTotal(s) > 0)
+  return used.length ? used : all
+})
+const printColors = computed(() => {
+  const used = matrixColors.value.filter((c) => colorTotal(c.id) > 0)
+  return used.length ? used : matrixColors.value
+})
 
 // ---------- 其他显示 ----------
 const issueBannerText = (i: ProductionDetail['openIssues'][number]) =>
@@ -506,7 +574,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
                     <span class="dim num small">计划 {{ formatDate(n.planStart).slice(5) }} ~ {{ formatDate(n.planFinish).slice(5) }}</span>
                     <span class="num small">实际 {{ nodeDateText(n) }}</span>
                     <span v-if="n.doneQty !== null" class="num small">{{ n.nodeCode === 'CUT' ? '裁了' : '完成' }} {{ formatQty(n.doneQty) }} 件</span>
-                    <button v-if="n.nodeCode === 'CUT' && hasCut" type="button" class="link-btn small" @click.stop="cutOpen = !cutOpen">{{ cutOpen ? '收起颜色尺码' : '看颜色尺码' }}</button>
+                    <button v-if="n.nodeCode === 'CUT' && hasCut" type="button" class="link-btn small" @click.stop="cutViewVisible = true">看颜色尺码</button>
                     <span class="gap" />
                     <span v-if="n.state === 'LATE'" class="danger small">{{ n.actualFinish ? `晚了 ${n.lateDays ?? 0} 天` : `延期 ${n.lateDays ?? 0} 天` }}</span>
                     <span v-else-if="n.state === 'WARN'" class="warn small">临期</span>
@@ -516,9 +584,6 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
                   <div v-if="nodeLastText(n) || n.reportCount > 1" class="tl-sub dim">
                     {{ nodeLastText(n) }}
                     <button v-if="n.reportCount > 1" type="button" class="link-btn" @click.stop="openHistory(n)">汇报记录 {{ n.reportCount }} 次</button>
-                  </div>
-                  <div v-if="n.nodeCode === 'CUT' && hasCut && cutOpen" class="tl-cut" @click.stop>
-                    <SkuMatrix :model-value="cutQtys" :sizes="detail.sizes" :colors="matrixColors" :skus="matrixCells" readonly :sub="cutSub" />
                   </div>
                   <p v-if="n.remark" class="tl-rmk">{{ n.remark }}</p>
                   <div v-if="n.photos.length" class="pics">
@@ -532,7 +597,46 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
           </el-tab-pane>
 
           <el-tab-pane label="明细" name="lines">
-            <SkuMatrix :model-value="matrixQtys" :sizes="detail.sizes" :colors="matrixColors" :skus="matrixCells" readonly :sub="lineSub" />
+            <div class="lines-bar">
+              <el-segmented v-model="linesView" size="small" :options="LINES_VIEW_OPTIONS" />
+              <span class="lines-sum num dim">
+                下单 {{ formatQty(detail.totalQty) }}
+                <template v-if="hasCut">
+                  · 裁剪 {{ formatQty(cutTotal) }}
+                  · 差 <strong :class="diffToneClass(cutDiffTotal)">{{ formatDiff(cutDiffTotal) }}</strong>
+                </template>
+                <template v-else> · 还没登记裁床数</template>
+              </span>
+            </div>
+            <SkuMatrix
+              v-if="linesView === 'order'"
+              :model-value="matrixQtys"
+              :sizes="detail.sizes"
+              :colors="matrixColors"
+              :skus="matrixCells"
+              readonly
+              :sub="lineSub"
+            />
+            <template v-else-if="linesView === 'cut'">
+              <SkuMatrix
+                v-if="hasCut"
+                :model-value="cutQtys"
+                :sizes="detail.sizes"
+                :colors="matrixColors"
+                :skus="matrixCells"
+                readonly
+              />
+              <p v-else class="lines-empty dim">还没有登记裁床数：报「裁剪」节点或从右上角「更多 › 登记裁床数」登记后，这里按颜色尺码显示裁剪数。</p>
+            </template>
+            <template v-else>
+              <ProdCutDiffMatrix
+                v-if="hasCut"
+                :items="detail.items"
+                :sizes="detail.sizes"
+                :colors="matrixColors"
+              />
+              <p v-else class="lines-empty dim">还没有登记裁床数，登记后这里比对裁剪与下单的差额。</p>
+            </template>
           </el-tab-pane>
 
           <el-tab-pane :label="`领料 · 料账 ${detail.stockDocCount || ''}`" name="materials">
@@ -835,7 +939,18 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
       />
       <SourceInvDocDialog v-model="invDocVisible" source-kind="PRODUCTION" :source-id="id" :doc-type="invDocType" @created="onInvCreated" />
 
-      <el-dialog v-model="historyVisible" :title="`${historyNode?.nodeName ?? ''}的汇报记录`" width="560px">
+      <el-dialog v-model="cutViewVisible" :title="`裁床数 · ${detail.no}`" width="min(760px, 94vw)">
+        <p class="cut-dlg-sum num dim">
+          下单 {{ formatQty(detail.totalQty) }} · 裁剪 {{ formatQty(cutTotal) }} · 差
+          <strong :class="diffToneClass(cutDiffTotal)">{{ formatDiff(cutDiffTotal) }}</strong>
+        </p>
+        <SkuMatrix :model-value="cutQtys" :sizes="detail.sizes" :colors="matrixColors" :skus="matrixCells" readonly :sub="cutSub" />
+        <template #footer>
+          <el-button @click="cutViewVisible = false">关闭</el-button>
+        </template>
+      </el-dialog>
+
+      <el-dialog v-model="historyVisible" :title="`${historyNode?.nodeName ?? ''}的汇报记录`" :width="historyNode?.nodeCode === 'CUT' ? 'min(740px, 94vw)' : '560px'">
         <ul v-loading="historyLoading" class="hist">
           <li v-for="h in historyRows" :key="h.id">
             <div>
@@ -846,8 +961,16 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
               </span>
               <span class="dim small"> · {{ h.createByName ?? '—' }} {{ formatDateTime(h.createTime) }}</span>
             </div>
-            <div v-if="h.cutItems?.length" class="small hist-cut">
-              裁床数：<span v-for="c in h.cutItems" :key="c.skuCode" class="num">{{ c.colorName }} {{ c.sizeCode }} {{ c.cutQty == null ? '清空' : formatQty(c.cutQty) }}</span>
+            <div v-if="historyCutMap.get(h.id)" class="hist-cut">
+              <SkuMatrix
+                :model-value="historyCutMap.get(h.id)!.qtys"
+                :sizes="historyCutMap.get(h.id)!.sizes"
+                :colors="historyCutMap.get(h.id)!.colors"
+                :skus="historyCutMap.get(h.id)!.cells"
+                readonly
+                :sub="historyCutMap.get(h.id)!.sub"
+                max-height="220px"
+              />
             </div>
             <div v-if="h.remark" class="small">{{ h.remark }}</div>
             <div v-if="h.photos.length" class="pics">
@@ -898,19 +1021,19 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
           <thead>
             <tr>
               <th>颜色</th>
-              <th v-for="s in detail.sizes" :key="s" class="r">{{ s }}</th>
+              <th v-for="s in printSizes" :key="s" class="r">{{ s }}</th>
               <th class="r">合计</th>
             </tr>
           </thead>
           <tbody>
-            <tr v-for="c in matrixColors" :key="c.id">
+            <tr v-for="c in printColors" :key="c.id">
               <td>{{ c.name }}</td>
-              <td v-for="s in detail.sizes" :key="s" class="r">{{ qtyAt(c.id, s) || '' }}</td>
+              <td v-for="s in printSizes" :key="s" class="r">{{ qtyAt(c.id, s) || '' }}</td>
               <td class="r">{{ formatQty(colorTotal(c.id)) }}</td>
             </tr>
             <tr>
               <td>合计</td>
-              <td v-for="s in detail.sizes" :key="s" class="r">{{ formatQty(sizeTotal(s)) }}</td>
+              <td v-for="s in printSizes" :key="s" class="r">{{ formatQty(sizeTotal(s)) }}</td>
               <td class="r">{{ formatQty(detail.totalQty) }}</td>
             </tr>
           </tbody>
@@ -1192,12 +1315,29 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
 .ledger-btn {
   margin-left: auto;
 }
-.tl-cut {
-  margin-top: 8px;
-  cursor: default;
+.lines-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 14px;
+  margin-bottom: 10px;
 }
 
-.hist-cut span + span::before {
-  content: '、';
+.lines-sum {
+  font-size: 12.5px;
+}
+
+.lines-empty {
+  padding: 20px 0;
+  font-size: 13px;
+}
+
+.cut-dlg-sum {
+  margin: 0 0 10px;
+  font-size: 12.5px;
+}
+
+.hist-cut {
+  margin-top: 6px;
 }
 </style>

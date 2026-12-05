@@ -130,9 +130,10 @@ class StyleControllerTest {
     }
 
     @Test
-    void colorImageRequiredForAddingAndReplacement() throws Exception {
+    void colorImageOptionalForAddingButReplacementStillRequiresFile() throws Exception {
         mockMvc.perform(post("/api/styles/7/colors").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
-                        .content("{\"colors\":[{\"colorId\":\"2\"}]}")).andExpect(jsonPath("$.code").value(400));
+                        .content("{\"colors\":[{\"colorId\":\"2\"}]}")).andExpect(jsonPath("$.code").value(0));
+        verify(styleService).addColors(7L, List.of(new com.lingmao.scm.module.style.dto.StyleColorInput(2L, null)));
         mockMvc.perform(put("/api/styles/7/colors/2/image").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
                         .content("{}")).andExpect(jsonPath("$.code").value(400));
         when(styleService.replaceColorImage(eq(7L), eq(2L), any())).thenReturn(
@@ -140,6 +141,15 @@ class StyleControllerTest {
         mockMvc.perform(put("/api/styles/7/colors/2/image").with(loginAs("style:style:edit")).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"file\":{\"name\":\"a.png\",\"url\":\"/files/a.png\"}}"))
                 .andExpect(jsonPath("$.data.url").value("/files/a.png"));
+    }
+
+    @Test
+    void create_acceptsColorWithoutImage() throws Exception {
+        when(styleService.create(any())).thenReturn(new StyleCreateResult(100L, "FS2611080701", 5));
+        String body = BODY.formatted("测试风衣").replace("\"image\":{\"url\":\"/files/a.jpg\",\"name\":\"a.jpg\"},", "")
+                .replace(",\"image\":{\"url\":\"/files/a.jpg\",\"name\":\"a.jpg\"}", "");
+        mockMvc.perform(post("/api/styles").with(loginAs("style:style:add")).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value(0));
     }
 
     @Test

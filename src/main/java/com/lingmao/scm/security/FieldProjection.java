@@ -94,7 +94,8 @@ public class FieldProjection {
                     || typeName.contains(".techpack.") && COST_TOTALS.contains(name) && !FieldPermissions.has(FieldPermissions.COST)
                     || typeName.contains(".price.") && Set.of("reason", "remark").contains(name) && !FieldPermissions.has(permission)
                     || (name.equals("summary") || name.equals("feeNote")) && typeName.contains(".order.") && !FieldPermissions.has(FieldPermissions.ORDER)) {
-                if (name.equals("costPrice")) object.putNull(name);
+                // Excel 填数协议固定保留 price:null；实际价格仍由服务端和这里双重遮蔽。
+                if (name.equals("costPrice") || name.equals("price") && typeName.endsWith(".OrderSkuTemplateParseVO$Row")) object.putNull(name);
                 else object.remove(name);
             } else {
                 Object child = property(source, name);

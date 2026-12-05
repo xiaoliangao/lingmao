@@ -697,20 +697,6 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
           </el-table>
         </section>
 
-        <BatchBar
-          v-if="can('edit')"
-          ref="batchRef"
-          :rows="selected"
-          :table="tableRef"
-          unit="行"
-          :row-name="(r: MrpItem) => r.skuCode"
-          @done="onBatchDone"
-        >
-          <template #default="{ running }">
-            <el-button size="small" :disabled="running || working" @click="openSetSupplier">设供应商</el-button>
-          </template>
-        </BatchBar>
-
         <section v-if="factoryRows.length" class="panel">
           <div class="panel-head">厂购<span class="dim head-sub">只看，不采购</span></div>
           <el-table :data="factoryRows" row-key="id">
@@ -734,6 +720,20 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
             <DocLogList ref="logRef" :load="loadLogs" :actions="MRP_LOG_ACTION" :statuses="LOG_STATUSES" />
           </el-tab-pane>
         </el-tabs>
+
+        <BatchBar
+          v-if="can('edit')"
+          ref="batchRef"
+          :rows="selected"
+          :table="tableRef"
+          unit="行"
+          :row-name="(r: MrpItem) => r.skuCode"
+          @done="onBatchDone"
+        >
+          <template #default="{ running }">
+            <el-button size="small" :disabled="running || working" @click="openSetSupplier">设供应商</el-button>
+          </template>
+        </BatchBar>
       </div>
 
       <aside class="doc-aside">

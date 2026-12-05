@@ -26,6 +26,6 @@ const rowTotal = computed(() => props.sizes.reduce((total, size) => total + qtyO
   <tr :class="{ off: color.orderable === false }" :title="color.orderable === false ? color.reason ?? undefined : undefined">
     <td class="head-col color-head"><span class="swatch" :style="{ background: color.hex ?? undefined }" /><span>{{ color.name }}</span><span v-if="color.code" class="code dim">{{ color.code }}</span><span v-if="color.orderable === false && color.reason" class="reason">{{ color.reason }}</span></td>
     <SkuMatrixCell v-for="(size, c) in sizes" :key="size" :color="color" :size="size" :cell="cellOf(size)" :qty="qtyOf(size)" :readonly="readonly" :r="row" :c="c" :max="max" :error="error" :sub="sub" @change="(id, value) => emit('change', id, value)" />
-    <td class="num total-col">{{ formatQty(rowTotal) }}</td>
+    <td class="num total-col end-col">{{ formatQty(rowTotal) }}</td>
   </tr>
 </template>

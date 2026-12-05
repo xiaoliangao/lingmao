@@ -270,13 +270,13 @@ async function voidCurrentReceipt() {
         <button type="button" class="hdr-btn primary" @click="fillRemainQtys">按待收填</button>
       </div>
     </div>
-    <SkuMatrix v-model="form.qtys" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="overOf" :sub="qtySub" />
+    <SkuMatrix v-model="form.qtys" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="overOf" :sub="qtySub" max-height="280px" />
 
     <div class="sec-title mt-12">
       <el-checkbox v-model="hasDefect" @change="onHasDefectChange">有次品</el-checkbox>
       <span v-if="hasDefect && totalDefect > 0" class="dim num">次品合计 {{ formatQty(totalDefect) }} 件</span>
     </div>
-    <SkuMatrix v-if="hasDefect" v-model="form.defects" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="defectError" />
+    <SkuMatrix v-if="hasDefect" v-model="form.defects" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="defectError" max-height="280px" />
 
     <el-collapse class="mt-12">
       <el-collapse-item title="分色分码备注" name="remarks">
@@ -319,7 +319,7 @@ async function voidCurrentReceipt() {
         <span class="dim">{{ viewingReceipt.createByName ?? '—' }} 登记于 {{ formatDateTime(viewingReceipt.createTime) }}</span>
       </div>
 
-      <el-table :data="viewingReceipt.items" size="small" row-key="id" show-summary :summary-method="summaryMethod">
+      <el-table :data="viewingReceipt.items" size="small" row-key="id" max-height="360" show-summary :summary-method="summaryMethod">
         <el-table-column label="颜色" min-width="110">
           <template #default="{ row }">{{ (row as ReceiptItem).colorName }}</template>
         </el-table-column>
@@ -416,6 +416,9 @@ async function voidCurrentReceipt() {
   grid-template-columns: 120px minmax(0, 1fr) 120px minmax(0, 1fr);
   gap: 6px 10px;
   align-items: center;
+  max-height: 240px;
+  padding-right: 4px;
+  overflow-y: auto;
   font-size: 12.5px;
 }
 

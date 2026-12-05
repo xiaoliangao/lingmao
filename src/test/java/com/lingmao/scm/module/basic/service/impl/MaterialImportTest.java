@@ -375,6 +375,25 @@ class MaterialImportTest {
     }
 
     /** 带图片的文件：images 是 工作表名 → {行（从 0 数，表头是 0）, 图片内容的第一个字节}，图片都放在第 0 列 */
+    /** RFC 028 #3：显式领猫规格编号仍原样采用，不套页面规格码字符规则或自动重新计算。 */
+    @Test
+    void importFile_preservesExplicitLegacySpecCode() throws IOException {
+        Map<String, Object[][]> sheets = new LinkedHashMap<>();
+        sheets.put("物料信息", new Object[][]{{"物料类型", "物料分类", "物料编码", "物料名称", "单位"},
+                {"面料", "面料>梭织", "ML0007", "多维规格布", "米"}});
+        sheets.put("物料信息SKU", new Object[][]{{"物料编码", "物料SKU编码", "规格名称", "规格编号"},
+                {"ML0007", "legacy-sku", "40cm×50cm", "old*Spec"}});
+        when(serialNoGenerator.nextSeq("ML")).thenReturn(101);
+        materialImport.importFile(xlsx(sheets));
+        ArgumentCaptor<MaterialSku> sku = ArgumentCaptor.captor();
+        verify(materialSkuMapper).insert(sku.capture());
+        assertThat(sku.getValue().getSpecCode()).isEqualTo("old*Spec");
+        assertThat(sku.getValue().getSpec()).isEqualTo("40cm×50cm");
+        assertThat(sku.getValue().getLegacyCode()).isEqualTo("legacy-sku");
+        assertThat(sku.getValue().getCode()).isEqualTo("ML0101-old*Spec");
+        verify(materialSkuMapper, never()).update(any(MaterialSku.class), any());
+    }
+
     private static MockMultipartFile xlsx(Map<String, Object[][]> sheets, Map<String, int[][]> images) throws IOException {
         try (XSSFWorkbook workbook = new XSSFWorkbook(xlsx(sheets).getInputStream())) {
             images.forEach((name, placed) -> {

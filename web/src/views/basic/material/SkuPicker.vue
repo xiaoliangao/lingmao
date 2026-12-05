@@ -91,7 +91,7 @@ defineExpose({ preview })
     </div>
     <div class="row">
       <span class="label">规格</span>
-      <el-input v-model="specs" class="code" placeholder="可以填多个，空格隔开：15cm 18cm 60cm；不填 = 不分规格" />
+      <el-input v-model="specs" class="code" placeholder="可以填多个，空格隔开：15cm 40*50 60cm；不填 = 不分规格" />
     </div>
     <div v-if="parsedSpecs.length" class="row codes">
       <span class="label">规格码</span>

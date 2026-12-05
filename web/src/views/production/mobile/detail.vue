@@ -343,13 +343,19 @@ function openDesktopPage() {
 
         <div v-if="isCutNode && detail" class="m-field">
           <span>裁床数（到现在为止每个颜色尺码裁了多少，合计 <b class="num">{{ formatQty(cutTotal) }}</b> 件）</span>
-          <div v-for="item in detail.items" :key="item.id" class="cut-row" :class="{ out: cutOut(item, reportForm.cutQtys) }">
-            <div class="cut-label">
-              <strong>{{ item.colorName }} · {{ item.sizeCode }}</strong>
-              <span class="dim num">件数 {{ formatQty(item.qty) }}<template v-if="item.returnedQty - item.defectQty > 0"> · 已回良品 {{ formatQty(item.returnedQty - item.defectQty) }}</template></span>
+          <div class="cut-scroll">
+            <div class="cut-head">
+              <span>颜色 · 尺码</span>
+              <span class="num">实裁数（件）</span>
             </div>
-            <el-input-number v-model="reportForm.cutQtys[item.id]" :min="0" :precision="0" :controls="false" :value-on-clear="null" :placeholder="String(item.qty)" class="cut-input" />
-            <span v-if="cutOut(item, reportForm.cutQtys)" class="cut-hint">能填 {{ item.minCutQty }} ~ {{ item.maxCutQty }}</span>
+            <div v-for="item in detail.items" :key="item.id" class="cut-row" :class="{ out: cutOut(item, reportForm.cutQtys) }">
+              <div class="cut-label">
+                <strong>{{ item.colorName }} · {{ item.sizeCode }}</strong>
+                <span class="dim num">件数 {{ formatQty(item.qty) }}<template v-if="item.returnedQty - item.defectQty > 0"> · 已回良品 {{ formatQty(item.returnedQty - item.defectQty) }}</template></span>
+              </div>
+              <el-input-number v-model="reportForm.cutQtys[item.id]" :min="0" :precision="0" :controls="false" :value-on-clear="null" :placeholder="String(item.qty)" class="cut-input" />
+              <span v-if="cutOut(item, reportForm.cutQtys)" class="cut-hint">能填 {{ item.minCutQty }} ~ {{ item.maxCutQty }}</span>
+            </div>
           </div>
         </div>
         <label v-else class="m-field">
@@ -376,21 +382,27 @@ function openDesktopPage() {
       <div v-else-if="view === 'cut'" class="m-body">
         <p class="sub-hint dim">每个颜色尺码实际裁了多少件；空着 = 还没登记。回货的良品按实裁数算上限</p>
         <p v-if="factory" class="sub-hint dim">裁得比件数少很多、某个颜色尺码不做了，找跟单在电脑上登记</p>
-        <div v-for="item in detail.items" :key="item.id" class="cut-row" :class="{ out: cutOut(item) }">
-          <div class="cut-label">
-            <strong>{{ item.colorName }} · {{ item.sizeCode }}</strong>
-            <span class="dim num">件数 {{ formatQty(item.qty) }}<template v-if="item.returnedQty - item.defectQty > 0"> · 已回良品 {{ formatQty(item.returnedQty - item.defectQty) }}</template></span>
+        <div class="cut-scroll">
+          <div class="cut-head">
+            <span>颜色 · 尺码</span>
+            <span class="num">实裁数（件）</span>
           </div>
-          <el-input-number
-            v-model="cutForm[item.id]"
-            :min="0"
-            :precision="0"
-            :controls="false"
-            :value-on-clear="null"
-            :placeholder="String(item.qty)"
-            class="cut-input"
-          />
-          <span v-if="cutOut(item)" class="cut-hint">能填 {{ item.minCutQty }} ~ {{ item.maxCutQty }}</span>
+          <div v-for="item in detail.items" :key="item.id" class="cut-row" :class="{ out: cutOut(item) }">
+            <div class="cut-label">
+              <strong>{{ item.colorName }} · {{ item.sizeCode }}</strong>
+              <span class="dim num">件数 {{ formatQty(item.qty) }}<template v-if="item.returnedQty - item.defectQty > 0"> · 已回良品 {{ formatQty(item.returnedQty - item.defectQty) }}</template></span>
+            </div>
+            <el-input-number
+              v-model="cutForm[item.id]"
+              :min="0"
+              :precision="0"
+              :controls="false"
+              :value-on-clear="null"
+              :placeholder="String(item.qty)"
+              class="cut-input"
+            />
+            <span v-if="cutOut(item)" class="cut-hint">能填 {{ item.minCutQty }} ~ {{ item.maxCutQty }}</span>
+          </div>
         </div>
         <button type="button" class="full-btn primary" :disabled="submitting" @click="submitCut">保存实裁数</button>
       </div>
@@ -699,6 +711,34 @@ function openDesktopPage() {
   accent-color: var(--lm-accent);
 }
 
+.cut-scroll {
+  max-height: min(400px, 52vh);
+  overflow-y: auto;
+  background: var(--lm-paper);
+  border: 1px solid var(--lm-line);
+  border-radius: var(--lm-radius-panel);
+}
+
+.cut-head {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: grid;
+  grid-template-columns: 1fr 120px;
+  gap: 10px;
+  align-items: center;
+  padding: 7px 12px;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--lm-muted);
+  background: var(--lm-subtle);
+  border-bottom: 1px solid var(--lm-line-soft);
+}
+
+.cut-head .num {
+  text-align: right;
+}
+
 .cut-row {
   display: grid;
   grid-template-columns: 1fr 120px;
@@ -706,12 +746,15 @@ function openDesktopPage() {
   align-items: center;
   padding: 10px 12px;
   background: var(--lm-paper);
-  border: 1px solid var(--lm-line);
-  border-radius: var(--lm-radius-panel);
+  border-bottom: 1px solid var(--lm-line-soft);
+}
+
+.cut-row:last-child {
+  border-bottom: 0;
 }
 
 .cut-row.out {
-  border-color: var(--lm-danger-line);
+  background: var(--lm-danger-bg);
 }
 
 .cut-label {

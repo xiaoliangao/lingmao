@@ -17,6 +17,7 @@ import com.lingmao.scm.module.style.dto.SkuPriceBatch;
 import com.lingmao.scm.module.style.dto.SkuPrices;
 import com.lingmao.scm.module.style.dto.SkuSelection;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
+import com.lingmao.scm.module.style.dto.StyleColorInput;
 import com.lingmao.scm.module.style.dto.StyleCreateResult;
 import com.lingmao.scm.module.style.dto.StyleListVO;
 import com.lingmao.scm.module.style.dto.StylePickQuery;
@@ -341,6 +342,22 @@ class StyleServiceImplIT {
         long id = styleService.create(form).id();
         assertThat(styleService.detail(id).getImages()).singleElement().satisfies(a -> assertThat(a.url()).contains("背面"));
         assertThat(styleService.detail(id).getImage().url()).contains("color-" + f.colorId());
+    }
+
+    /** RFC 028 #1：新建、复制、样衣转款共用 create，可先不带颜色图；启用仍拦，补图后主图正确。 */
+    @Test
+    void createWithoutColorImage_canSaveButNeedsImageToEnable() {
+        Fixture f = fixture();
+        StyleCreateReq form = req(f, "无图草稿");
+        form.setColors(List.of(new StyleColorInput(f.colorId(), null)));
+        long id = styleService.create(form).id();
+        assertThat(styleService.detail(id).getMissingColorImages()).isOne();
+        assertThat(styleService.detail(id).getImage()).isNull();
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.enable(id)).getMessage()).contains("还没有图");
+        styleService.replaceColorImage(id, f.colorId(), image("补齐颜色"));
+        styleService.enable(id);
+        assertThat(styleService.detail(id).getStatus()).isEqualTo(StyleStatus.ENABLED);
+        assertThat(styleService.detail(id).getImage().url()).contains("补齐颜色");
     }
 
     @Test

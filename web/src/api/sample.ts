@@ -37,7 +37,7 @@ export const sampleApi = {
   convert: (id: string, { images, colors, ...data }: StyleCreateForm) =>
     http.post<StyleCreateResult>(`${base}/${id}/convert`, {
       ...data,
-      colors: colors.map(({ colorId, image }) => ({ colorId, image: attachmentBody([image])[0] })),
+      colors: colors.map(({ colorId, image }) => ({ colorId, image: image ? attachmentBody([image])[0] : null })),
       images: attachmentBody(images),
     }),
 }

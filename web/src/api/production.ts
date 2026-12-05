@@ -112,7 +112,7 @@ export const ledgerApi = {
   exportMaterials: (params: LedgerMaterialQuery) => download('/api/factory-ledger/materials/export', params, '工厂料账.xlsx'),
 }
 
-/** 工厂产能（PRD 08.02）：理单、生产跟单每月登记；排单、改草稿的加工厂或交期时排满了拦住 */
+/** 工厂产能（PRD 08.02，RFC 028 §1.5）：理单、生产跟单每月登记；排单、改草稿的加工厂或交期时超了只提示 */
 export const capacityApi = {
   list: (params: CapacityQuery) => http.get<CapacityRow[]>('/api/factory-capacities', params),
   save: (data: CapacityForm) => http.post<string>('/api/factory-capacities', data),

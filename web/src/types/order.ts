@@ -270,6 +270,21 @@ export interface OrderUpdateForm extends OrderForm {
   expectedCompanyId?: string
 }
 
+/** 从 Excel 填数解析出的一行（POST /api/orders/sku-template/parse，RFC 028 §1.4） */
+export interface OrderSkuFillRow {
+  styleId: string
+  styleSkuId: string
+  qty: number
+  price: number | null
+  lineDueDate: string | null
+}
+
+/** POST /api/orders/sku-template/parse 返回：能对上的行 + 对不上的行（不存库） */
+export interface OrderSkuFillResult {
+  rows: OrderSkuFillRow[]
+  errors: { row: number; message: string }[]
+}
+
 /** 录单矩阵里一个款的一个 SKU */
 export interface OrderStyleSku {
   id: string

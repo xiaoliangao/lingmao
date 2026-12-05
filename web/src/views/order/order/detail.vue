@@ -383,7 +383,7 @@ function openKitting() {
                 <p v-if="lineNote(st)" class="dim small">{{ lineNote(st) }}</p>
                 <SkuMatrix :model-value="qtysOf(st.styleId)" :sizes="st.sizes" :colors="colorsOf(st.styleId)" :skus="cellsOf(st.styleId)" readonly :sub="subOf" />
                 <el-collapse><el-collapse-item title="逐 SKU 单价 / 行交期 / 备注">
-                  <el-table :data="itemsOf(st.styleId)" size="small">
+                  <el-table :data="itemsOf(st.styleId)" size="small" max-height="360">
                     <el-table-column prop="skuCode" label="SKU" min-width="160" />
                     <el-table-column v-if="canSeeOrderPrice" label="单价" width="130"><template #default="{ row }">{{ row.price == null ? '未填' : formatPrice(row.price) }}</template></el-table-column>
                     <el-table-column label="行交期" width="140"><template #default="{ row }">{{ row.lineDueDate || '同要求交期' }}</template></el-table-column>

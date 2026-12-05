@@ -157,6 +157,9 @@ public interface StyleService {
     /** 款号 → 款式 id（导入订单时按款号找款，不分大小写）：key 是大写的款号；查不到的不在 map 里 */
     Map<String, Long> idsByCodes(Collection<String> codes);
 
+    /** SKU 码 → 款式 id（订单 Excel 填数，不分大小写）；调用方照品类线过滤，查不到的不在 map 里。 */
+    Map<String, Long> idsBySkuCodes(Collection<String> codes);
+
     /** 资料包生效时回写款式上的资料包状态（列表能按它筛，选款式时看它）。不存在 404；不写操作记录（资料包那边记了） */
     void updateTechPackStatus(long styleId, TechPackStatus status);
 }

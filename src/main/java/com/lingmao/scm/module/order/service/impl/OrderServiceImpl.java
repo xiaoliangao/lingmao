@@ -56,6 +56,7 @@ import com.lingmao.scm.module.order.dto.OrderReviewInfo;
 import com.lingmao.scm.module.order.dto.OrderReviewStyle;
 import com.lingmao.scm.module.order.dto.OrderRowVO;
 import com.lingmao.scm.module.order.dto.OrderSaveReq;
+import com.lingmao.scm.module.order.dto.OrderSkuTemplateParseVO;
 import com.lingmao.scm.module.order.dto.OrderStyleOptionVO;
 import com.lingmao.scm.module.order.dto.OrderStyleRef;
 import com.lingmao.scm.module.order.dto.OrderStyleVO;
@@ -1182,6 +1183,16 @@ public class OrderServiceImpl implements OrderService {
     @Override
     public byte[] importTemplate() {
         return excel.template();
+    }
+
+    @Override
+    public byte[] skuTemplate(List<Long> styleIds) {
+        return excel.skuTemplate(styleIds);
+    }
+
+    @Override
+    public OrderSkuTemplateParseVO parseSkuTemplate(MultipartFile file) {
+        return excel.parseSkuTemplate(file);
     }
 
     @Override

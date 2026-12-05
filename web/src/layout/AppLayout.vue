@@ -139,7 +139,7 @@ onBeforeUnmount(() => window.removeEventListener('keydown', onKey))
 </script>
 
 <template>
-  <div class="shell">
+  <div class="shell" :class="{ 'with-side': sideOpen && !narrow }">
     <AppSidebar ref="sidebar" :area="area" :menus="menus" />
     <div class="shell-work">
       <TabsBar v-if="withTabs" />

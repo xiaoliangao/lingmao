@@ -33,7 +33,7 @@ public class StyleCreateReq extends StyleSaveReq {
     @Size(max = 32, message = "款号最长 32 位")
     private String code;
 
-    /** 按显示顺序排列的颜色和每色一张的图片。 */
+    /** 按显示顺序排列的颜色和每色可选的一张图片；启用款式前补齐启用颜色的图片。 */
     @Size(max = 100, message = "一次最多选 100 个颜色")
     private List<@NotNull(message = "请选择颜色") @Valid StyleColorInput> colors = new ArrayList<>();
 

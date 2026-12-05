@@ -2,18 +2,20 @@
 import { computed, reactive, ref, watch } from 'vue'
 import { ElMessage } from 'element-plus'
 import { scheduleApi } from '@/api/order'
-import { productionApi as productionApiBase } from '@/api/production'
+import { capacityApi, productionApi as productionApiBase } from '@/api/production'
 import DictSelect from '@/components/DictSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import CompanySelect from '@/components/doc/CompanySelect.vue'
 import { reloadOnConflict } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { PROCESS_MODE_FULL, type ScheduleQuote } from '@/types/order'
-import { PRODUCTION_KIND, type ProductionDetail } from '@/types/production'
+import { PRODUCTION_KIND, type CapacityPreview, type ProductionDetail } from '@/types/production'
 import { formatPrice } from '@/utils/format'
 import { orNull } from '@/views/basic/common'
+import { formatCapacityHint } from '@/views/production/capacity/hint'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 const { canSeeProductionPrice } = useFieldAccess()
@@ -98,6 +100,27 @@ const priceTip = computed(() => {
 })
 
 const factoryError = computed(() => (quote.value && !quote.value.usable ? (quote.value.reason ?? '不能下大货单') : ''))
+
+// ---------- 工厂产能提示（RFC 028 §1.5）：改加工厂或交期时看还能排多少，超了琥珀色提示、不拦 ----------
+const capacityRows = ref<CapacityPreview[]>([])
+const capacityRequest = useLatestRequest()
+watch(
+  () => [visible.value, form.factoryId, form.dueDate] as const,
+  async ([open, factoryId, dueDate]) => {
+    const read = capacityRequest.begin()
+    capacityRows.value = []
+    if (!open || !factoryId || !dueDate) return
+    try {
+      const rows = await read.run(() =>
+        capacityApi.preview({ factoryId, styleId: props.doc.styleId, dueDate, excludeId: props.doc.id }, { silent: true }),
+      )
+      if (read.current()) capacityRows.value = rows
+    } catch {
+      // 读不到不显示
+    }
+  },
+)
+const capacityHint = computed(() => formatCapacityHint(capacityRows.value, props.doc.totalQty))
 
 let quoteSeq = 0
 /** 取现价。applyPrice：换了加工厂时把单价换成现价、带出结算方式和税率；打开时只取不改 */
@@ -272,6 +295,7 @@ async function save() {
 
       <el-form-item label="交期" required>
         <el-date-picker v-model="form.dueDate" type="date" value-format="YYYY-MM-DD" :clearable="false" />
+        <p v-if="capacityHint" class="tip" :class="capacityHint.over ? 'warn-text' : 'dim'">{{ capacityHint.text }}</p>
       </el-form-item>
 
       <el-form-item label="生产跟单" required>
@@ -343,6 +367,10 @@ async function save() {
 .tip {
   margin: 3px 0 0;
   font-size: 11.5px;
+}
+
+.warn-text {
+  color: var(--lm-pending-text);
 }
 
 .terms-pick {

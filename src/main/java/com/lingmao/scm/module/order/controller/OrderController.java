@@ -27,6 +27,7 @@ import com.lingmao.scm.module.order.dto.OrderImportHead;
 import com.lingmao.scm.module.order.dto.OrderQuery;
 import com.lingmao.scm.module.order.dto.OrderRowVO;
 import com.lingmao.scm.module.order.dto.OrderSaveReq;
+import com.lingmao.scm.module.order.dto.OrderSkuTemplateParseVO;
 import com.lingmao.scm.module.order.dto.OrderStyleOptionVO;
 import com.lingmao.scm.module.order.dto.StyleOrderRowVO;
 import com.lingmao.scm.module.order.service.OrderService;
@@ -205,6 +206,20 @@ public class OrderController extends IdempotencyReplayGuard {
     @PreAuthorize("hasAuthority('order:order:import')")
     public ResponseEntity<byte[]> importTemplate() {
         return Excel.download("需求订单导入模板.xlsx", orderService.importTemplate());
+    }
+
+    @Operation(summary = "导出订单 Excel 填数模板：已选款式一行一个启用 SKU，没有看价权限时不含单价列")
+    @GetMapping("/sku-template")
+    @PreAuthorize("hasAnyAuthority('order:order:add', 'order:order:edit')")
+    public ResponseEntity<byte[]> skuTemplate(@RequestParam("styleIds") List<Long> styleIds) {
+        return Excel.download("需求订单填数模板.xlsx", orderService.skuTemplate(styleIds));
+    }
+
+    @Operation(summary = "从 Excel 填数：只解析不存库，按 SKU 码或款号、颜色、尺码匹配；数量空、0 跳过，返回有效行和问题行")
+    @PostMapping(value = "/sku-template/parse", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAnyAuthority('order:order:add', 'order:order:edit')")
+    public R<OrderSkuTemplateParseVO> parseSkuTemplate(@RequestParam("file") MultipartFile file) {
+        return R.ok(orderService.parseSkuTemplate(file));
     }
 
     @Operation(summary = "导入：单头在查询参数里，按分单号一组一张草稿；有一处不对整批不导（1003）")

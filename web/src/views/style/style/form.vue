@@ -30,7 +30,7 @@ import { sizeGroupLabel } from './sizeGroupLabel'
  * - 款号：新建时选"自动编号"（大类 + 今天 + 设计师编号 + 2 位流水，保存时才取号，这里只是预览）或"手填"；建好不改
  *   预览编不出来（没选设计师、设计师没编号、品类没填编码……）时保存前就拦在款号上，旁边给「改成手填」（RFC 026 §3；样衣转款也走这里）
  * - 大类进了款号，建好不改；已经生成 SKU 的不能换尺码组（后端也拦）
- * - 新建时带颜色（每个颜色一张图，RFC 023 §12）和一组价格（RFC 023 §14）：按 颜色 × 尺码组 当场生成 SKU，都带上这组价格。
+ * - 新建时带颜色（图选填，启用款式前补齐，RFC 028 §1.1）和一组价格（RFC 023 §14）：按 颜色 × 尺码组 当场生成 SKU，都带上这组价格。
  *   编辑时颜色、图片、价格在详情页改。主力面料、吊牌品名、设计附件、款式上的价格去掉了（RFC 023 §8–10、§14）
  * 一个地址一个页签（router/index.ts 的 DETAIL_ROUTES）：id 在这里取一次
  */
@@ -85,7 +85,6 @@ const form = reactive<FormState>({
 })
 /** 样衣转款：颜色在样衣上改过名的，卡片上提示"样衣上叫 xx"（RFC 023 §11） */
 const colorHints = ref<Record<string, string>>({})
-const colorsRef = ref<InstanceType<typeof ColorImages>>()
 const guard = useUnsavedChanges(form)
 /** 干净的新建沿用上次新建选的（RFC 025 §2）；复制、转款不用 */
 const last = useLastChoices('style')
@@ -316,7 +315,7 @@ function body(): StyleCreateForm {
     aliasName: orNull(form.aliasName),
     composition: orNull(form.composition),
     remark: orNull(form.remark),
-    colors: form.colors.map((c) => ({ colorId: c.colorId, image: c.image! })),
+    colors: form.colors.map((c) => ({ colorId: c.colorId, image: c.image })),
   }
 }
 
@@ -403,11 +402,6 @@ async function save(andNext = false) {
     await formRef.value?.validate()
   } catch {
     ElMessage.warning('有几项没填对，看标红的地方')
-    return
-  }
-  const noImage = editing ? 0 : (colorsRef.value?.missing ?? form.colors.filter((c) => !c.image).length)
-  if (noImage) {
-    ElMessage.warning(`还有 ${noImage} 个颜色没传图：每个颜色要一张图，同一颜色的 SKU 都用它`)
     return
   }
   saving.value = true
@@ -592,9 +586,10 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : activeCop
 
         <template v-if="!editing">
           <h3 class="sec">颜色和图片</h3>
-          <el-form-item label="颜色（每个颜色传一张图，第一个颜色的图是主图）">
-            <ColorImages ref="colorsRef" v-model="form.colors" :hints="colorHints" />
+          <el-form-item label="颜色">
+            <ColorImages v-model="form.colors" :hints="colorHints" />
             <p class="hint">
+              启用款式前每个颜色要有图，第一个有图的颜色是主图。
               <template v-if="skuPreview.total">{{ skuPreview.colors }} 个颜色 × {{ skuPreview.sizes }} 个尺码 = 建好就生成 {{ skuPreview.total }} 个 SKU</template>
               <template v-else>不选也能建，之后在详情的「颜色尺码」里加颜色、生成 SKU</template>
             </p>

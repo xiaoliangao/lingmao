@@ -68,8 +68,12 @@ const props = withDefaults(
     totalLabel?: string
     /** #size-extra 那一行（列）的标题 */
     sizeExtraLabel?: string
+    /** 表体限高（默认 400px，约 10 行，超出表内滚动、表头/颜色列/合计行合计列钉住）；传 null 或 'none' 不限高 */
+    maxHeight?: string | number | null
+    /** 只读且全部为 0 时的提示 */
+    emptyText?: string
   }>(),
-  { readonly: false, max: undefined, error: undefined, sub: undefined, totalLabel: '合计', sizeExtraLabel: '' },
+  { readonly: false, max: undefined, error: undefined, sub: undefined, totalLabel: '合计', sizeExtraLabel: '', maxHeight: '400px', emptyText: '暂无数量' },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: Record<string, number>] }>()
@@ -80,10 +84,31 @@ const columnTotals = reactive<Record<string, number>>({})
 /** 每个颜色的合计：转过来的排法在底下一行显示（一般的排法每行自己算） */
 const colorTotals = reactive<Record<string, number>>({})
 const grandTotal = ref(0)
-/** 尺码多：行列转过来 */
-const transposed = computed(() => props.sizes.length > 12 && props.sizes.length > props.colors.length)
 const cellMap = computed(() => new Map(props.skus.map((cell) => [`${cell.colorId}|${cell.sizeCode}`, cell])))
 const cellsById = computed(() => new Map(props.skus.map((cell) => [cell.id, cell])))
+
+/** 只读时这一格算不算有内容：件数 > 0，或小字（sub）有字（如已排、已回、清空） */
+function cellHasContent(colorId: string, size: string): boolean {
+  const cell = cellMap.value.get(`${colorId}|${size}`)
+  if (!cell) return false
+  if ((quantities[cell.id] ?? 0) > 0) return true
+  const subText = props.sub?.(cell.id)
+  return subText != null && subText !== ''
+}
+
+/** 只读时整行都是 0 或没有的颜色、整列都是 0 或没有的尺码不显示；编辑时照旧全显示（RFC 028 §0 #6） */
+const displayColors = computed(() =>
+  props.readonly ? props.colors.filter((c) => props.sizes.some((s) => cellHasContent(c.id, s))) : props.colors,
+)
+const displaySizes = computed(() =>
+  props.readonly ? props.sizes.filter((s) => props.colors.some((c) => cellHasContent(c.id, s))) : props.sizes,
+)
+/** 尺码多：行列转过来 */
+const transposed = computed(() => displaySizes.value.length > 12 && displaySizes.value.length > displayColors.value.length)
+const containerStyle = computed(() => {
+  if (props.maxHeight == null || props.maxHeight === '' || props.maxHeight === 'none') return undefined
+  return { maxHeight: typeof props.maxHeight === 'number' ? `${props.maxHeight}px` : props.maxHeight }
+})
 let emitted: Record<string, number> | undefined
 watch([() => props.modelValue, () => props.skus], ([value]) => {
   if (toRaw(value) === emitted && Object.keys(value).length === Object.keys(quantities).length && Object.entries(value).every(([key, qty]) => quantities[key] === qty)) { emitted = undefined; return }
@@ -205,28 +230,29 @@ function onMouseUp(event: MouseEvent) {
 </script>
 
 <template>
-  <div class="sku-matrix" :class="{ transposed }">
+  <p v-if="readonly && (!displayColors.length || !displaySizes.length)" class="matrix-empty dim">{{ emptyText }}</p>
+  <div v-else class="sku-matrix" :class="{ transposed }" :style="containerStyle">
     <table ref="tableRef" @paste="onPaste" @keydown="onKeydown" @focusin="onFocusIn" @mouseup="onMouseUp">
       <template v-if="!transposed">
         <thead>
           <tr>
             <th class="head-col">颜色 \ 尺码</th>
-            <th v-for="size in sizes" :key="size" class="num">{{ size }}</th>
+            <th v-for="size in displaySizes" :key="size" class="num">{{ size }}</th>
             <th class="num total-col end-col">{{ totalLabel }}</th>
           </tr>
           <tr v-if="$slots['size-extra']" class="extra-row">
             <td class="head-col dim">{{ sizeExtraLabel }}</td>
-            <td v-for="size in sizes" :key="size" class="extra-col"><slot name="size-extra" :size="size" /></td>
+            <td v-for="size in displaySizes" :key="size" class="extra-col"><slot name="size-extra" :size="size" /></td>
             <td class="end-col" />
           </tr>
         </thead>
         <tbody>
-          <SkuMatrixRow v-for="(color, r) in colors" :key="color.id" :color="color" :row="r" :sizes="sizes" :cells="cellMap" :quantities="quantities" :readonly="readonly" :max="max" :error="error" :sub="sub" @change="updateCell" />
+          <SkuMatrixRow v-for="(color, r) in displayColors" :key="color.id" :color="color" :row="r" :sizes="displaySizes" :cells="cellMap" :quantities="quantities" :readonly="readonly" :max="max" :error="error" :sub="sub" @change="updateCell" />
         </tbody>
         <tfoot>
           <tr>
             <td class="head-col">{{ totalLabel }}</td>
-            <td v-for="size in sizes" :key="size" class="num total-col">{{ formatQty(columnTotals[size] ?? 0) }}</td>
+            <td v-for="size in displaySizes" :key="size" class="num total-col">{{ formatQty(columnTotals[size] ?? 0) }}</td>
             <td class="num total-col end-col grand">{{ formatQty(grandTotal) }}</td>
           </tr>
         </tfoot>
@@ -236,14 +262,14 @@ function onMouseUp(event: MouseEvent) {
           <tr>
             <th class="head-col">尺码 \ 颜色</th>
             <th v-if="$slots['size-extra']" class="extra-col">{{ sizeExtraLabel }}</th>
-            <th v-for="color in colors" :key="color.id" class="num color-th" :class="{ off: color.orderable === false }" :title="color.orderable === false ? color.reason ?? '这个颜色不能下' : undefined">
+            <th v-for="color in displayColors" :key="color.id" class="num color-th" :class="{ off: color.orderable === false }" :title="color.orderable === false ? color.reason ?? '这个颜色不能下' : undefined">
               <span class="swatch" :style="{ background: color.hex ?? undefined }" />{{ color.name }}<span v-if="color.code" class="code dim">{{ color.code }}</span>
             </th>
             <th class="num total-col end-col">{{ totalLabel }}</th>
           </tr>
         </thead>
         <tbody>
-          <SkuMatrixSizeRow v-for="(size, c) in sizes" :key="size" :size="size" :column="c" :colors="colors" :cells="cellMap" :quantities="quantities" :readonly="readonly" :total="columnTotals[size] ?? 0" :max="max" :error="error" :sub="sub" @change="updateCell">
+          <SkuMatrixSizeRow v-for="(size, c) in displaySizes" :key="size" :size="size" :column="c" :colors="displayColors" :cells="cellMap" :quantities="quantities" :readonly="readonly" :total="columnTotals[size] ?? 0" :max="max" :error="error" :sub="sub" @change="updateCell">
             <template v-if="$slots['size-extra']" #extra><slot name="size-extra" :size="size" /></template>
           </SkuMatrixSizeRow>
         </tbody>
@@ -251,7 +277,7 @@ function onMouseUp(event: MouseEvent) {
           <tr>
             <td class="head-col">{{ totalLabel }}</td>
             <td v-if="$slots['size-extra']" class="extra-col" />
-            <td v-for="color in colors" :key="color.id" class="num total-col">{{ formatQty(colorTotals[color.id] ?? 0) }}</td>
+            <td v-for="color in displayColors" :key="color.id" class="num total-col">{{ formatQty(colorTotals[color.id] ?? 0) }}</td>
             <td class="num total-col end-col grand">{{ formatQty(grandTotal) }}</td>
           </tr>
         </tfoot>
@@ -261,8 +287,13 @@ function onMouseUp(event: MouseEvent) {
 </template>
 
 <style scoped>
+.matrix-empty {
+  padding: 12px 0;
+  font-size: 12.5px;
+}
+
 .sku-matrix {
-  overflow-x: auto;
+  overflow: auto;
 }
 
 :deep(table) {
@@ -274,13 +305,33 @@ function onMouseUp(event: MouseEvent) {
   border-left: 1px solid var(--lm-line-soft);
 }
 
-/* separate + 只画右、下两条：左右两列 sticky 横滚时边线跟着走（collapse 的边线留在原地） */
+/* separate + 只画右、下两条：上下左右 sticky 滚动时边线跟着走（collapse 的边线留在原地） */
 :deep(th),
 :deep(td) {
   padding: 4px 6px;
   text-align: right;
   border-right: 1px solid var(--lm-line-soft);
   border-bottom: 1px solid var(--lm-line-soft);
+}
+
+:deep(thead) {
+  position: sticky;
+  top: 0;
+  z-index: 3;
+}
+
+:deep(thead tr:first-child th) {
+  box-shadow: inset 0 1px 0 var(--lm-line-soft);
+}
+
+:deep(thead .extra-row td) {
+  background: var(--lm-paper);
+}
+
+:deep(tfoot) {
+  position: sticky;
+  bottom: 0;
+  z-index: 3;
 }
 
 :deep(th) {
@@ -294,16 +345,18 @@ function onMouseUp(event: MouseEvent) {
 :deep(.head-col) {
   position: sticky;
   left: 0;
-  z-index: 1;
+  z-index: 2;
   width: 1%;
   padding-right: 10px;
   text-align: left;
   white-space: nowrap;
   background: var(--lm-paper);
+  box-shadow: inset 1px 0 0 var(--lm-line-soft);
 }
 
 :deep(thead .head-col),
 :deep(tfoot .head-col) {
+  z-index: 4;
   background: var(--lm-subtle);
 }
 
@@ -311,9 +364,21 @@ function onMouseUp(event: MouseEvent) {
 :deep(.end-col) {
   position: sticky;
   right: 0;
-  z-index: 1;
+  z-index: 2;
   width: 1%;
   background: var(--lm-subtle);
+  box-shadow: inset 1px 0 0 var(--lm-line);
+}
+
+:deep(thead .end-col) {
+  z-index: 4;
+}
+
+:deep(tfoot .end-col) {
+  z-index: 4;
+  box-shadow:
+    inset 1px 0 0 var(--lm-line),
+    inset 0 1px 0 var(--lm-line);
 }
 
 :deep(.swatch) {
@@ -434,6 +499,13 @@ function onMouseUp(event: MouseEvent) {
 :deep(tfoot td) {
   font-weight: 600;
   background: var(--lm-subtle);
+  box-shadow: inset 0 1px 0 var(--lm-line);
+}
+
+:deep(tfoot .head-col) {
+  box-shadow:
+    inset 1px 0 0 var(--lm-line-soft),
+    inset 0 1px 0 var(--lm-line);
 }
 
 :deep(.grand) {

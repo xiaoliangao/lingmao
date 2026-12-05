@@ -21,6 +21,7 @@ import com.lingmao.scm.module.basic.dto.MaterialPickVO;
 import com.lingmao.scm.module.basic.dto.MaterialQuery;
 import com.lingmao.scm.module.basic.dto.MaterialSkuSaveReq;
 import com.lingmao.scm.module.basic.dto.SkuSpecReq;
+import com.lingmao.scm.module.basic.dto.SkuBatchReq;
 import com.lingmao.scm.module.basic.service.ColorService;
 import com.lingmao.scm.module.basic.service.MaterialCategoryService;
 import com.lingmao.scm.module.basic.service.MaterialService;
@@ -204,6 +205,44 @@ class MaterialServiceImplIT {
 
         TestIdentity.login(900501L, List.of("basic:material:edit"));
         assertThat(updateDiff(id).get(2)).isEqualTo(new FieldChangeVO("refPrice", "参考单价", null, null, true));
+    }
+
+    /** RFC 028 #3：只给新 SKU 用新规则，编辑物料、追加规格都不重算老规格码、老 SKU 码。 */
+    @Test
+    void dimensionalSpecCodesOnlyApplyToNewSkus() {
+        Leaf leaf = leafCategory();
+        MaterialCreateReq req = createReq(leaf.id(), "多维规格物料");
+        SkuSpecReq legacy = spec("40cm*50cm");
+        legacy.setSpecCode("OLD4050");
+        req.setSpecs(List.of(legacy));
+        long id = materialService.create(req);
+        String oldCode = jdbcTemplate.queryForObject("SELECT code FROM bas_material_sku WHERE material_id=?", String.class, id);
+        req.setName("多维规格物料改名");
+        materialService.update(id, req);
+        SkuBatchReq add = new SkuBatchReq();
+        add.setSpecs(List.of(spec("40cm×50cm")));
+        assertThat(materialService.addSkus(id, add)).singleElement().satisfies(s -> {
+            assertThat(s.spec()).isEqualTo("40cm×50cm");
+            assertThat(s.specCode()).isEqualTo("40X50");
+        });
+        assertThat(jdbcTemplate.queryForObject("SELECT code FROM bas_material_sku WHERE material_id=? AND spec_code='OLD4050'",
+                String.class, id)).isEqualTo(oldCode);
+        assertThat(jdbcTemplate.queryForObject("SELECT spec FROM bas_material_sku WHERE material_id=? AND spec_code='OLD4050'",
+                String.class, id)).isEqualTo("40cm*50cm");
+    }
+
+    /** RFC 028 #3 审查回归：尺码中的 X 不拆开，L、XL、XXL 等各建独立 SKU，不碰撞或去重丢失。 */
+    @Test
+    void sizeSpecsWithXRemainDistinct() {
+        Leaf leaf = leafCategory();
+        MaterialCreateReq req = createReq(leaf.id(), "尺码规格物料");
+        List<String> sizes = List.of("L", "XL", "XXL", "2XL", "4XL");
+        req.setSpecs(sizes.stream().map(MaterialServiceImplIT::spec).toList());
+        long id = materialService.create(req);
+        assertThat(jdbcTemplate.queryForList("SELECT spec_code FROM bas_material_sku WHERE material_id=? ORDER BY id", String.class, id))
+                .containsExactlyElementsOf(sizes);
+        assertThat(jdbcTemplate.queryForList("SELECT code FROM bas_material_sku WHERE material_id=?", String.class, id))
+                .hasSize(sizes.size()).doesNotHaveDuplicates();
     }
 
     /** 规则（RFC 016 §3）：改 SKU 记改了什么，备注写 SKU 编码；单价要"看成本"才看得到值；叫法照页面（最小库存） */

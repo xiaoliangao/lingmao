@@ -402,9 +402,10 @@ public class StyleServiceImpl implements StyleService {
         Map<Long, AttachmentReq> images = new LinkedHashMap<>();
         if (colors == null) return images;
         for (StyleColorInput color : colors) {
-            if (color == null || color.colorId() == null) throw new BizException(400, "请选择颜色并上传图片");
-            requireColorImage(color.image());
-            if (images.put(color.colorId(), color.image()) != null) throw new BizException(400, "不能重复选颜色");
+            if (color == null || color.colorId() == null) throw new BizException(400, "请选择颜色");
+            if (color.image() != null) requireColorImage(color.image());
+            if (images.containsKey(color.colorId())) throw new BizException(400, "不能重复选颜色");
+            images.put(color.colorId(), color.image());
         }
         return images;
     }
@@ -847,6 +848,20 @@ public class StyleServiceImpl implements StyleService {
     }
 
     @Override
+    public Map<String, Long> idsBySkuCodes(Collection<String> codes) {
+        List<String> upper = codes == null ? List.of() : codes.stream().filter(Objects::nonNull)
+                .map(c -> c.strip().toUpperCase(Locale.ROOT)).distinct().toList();
+        Map<String, Long> ids = new HashMap<>();
+        if (upper.isEmpty()) return ids;
+        String placeholders = IntStream.range(0, upper.size()).mapToObj(i -> "{" + i + "}").collect(Collectors.joining(","));
+        styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>()
+                        .select(StyleSku::getCode, StyleSku::getStyleId)
+                        .apply("upper(code) IN (" + placeholders + ")", upper.toArray()))
+                .forEach(k -> ids.put(k.getCode().toUpperCase(Locale.ROOT), k.getStyleId()));
+        return ids;
+    }
+
+    @Override
     public void updateTechPackStatus(long styleId, TechPackStatus status) {
         int updated = styleMapper.update(new Style(), new LambdaUpdateWrapper<Style>()
                 .set(Style::getTechPackStatus, status)
@@ -957,7 +972,8 @@ public class StyleServiceImpl implements StyleService {
             sc.setStatus(ENABLED_FLAG);
             try {
                 styleColorMapper.insert(sc);
-                attachmentService.replace(BizType.STYLE_COLOR, sc.getId(), Attachment.IMAGE, List.of(images.get(color.getId())));
+                AttachmentReq image = images.get(color.getId());
+                if (image != null) attachmentService.replace(BizType.STYLE_COLOR, sc.getId(), Attachment.IMAGE, List.of(image));
             } catch (DuplicateKeyException e) {
                 throw new BizException("已经有这个颜色了：" + color.getName());
             }

@@ -1,5 +1,5 @@
 <script setup lang="ts" generic="T">
-import { computed, ref } from 'vue'
+import { computed, onBeforeUnmount, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { useUserStore } from '@/stores/user'
 import type { BatchAction, BatchResult, BatchTable } from './batchBar'
@@ -46,6 +46,8 @@ const props = defineProps<{
   rowName?: (row: T) => string
   /** 量词，默认"条"；单据用"张" */
   unit?: string
+  /** 留在容器内用 sticky（对话框、抽屉内也会自动退回 sticky）；默认固定在视口底部、内容区居中 */
+  sticky?: boolean
 }>()
 
 const emit = defineEmits<{
@@ -69,6 +71,32 @@ const running = ref<{ label: string; done: number; total: number } | null>(null)
 /** 没全部成功时弹的清单 */
 const reportVisible = ref(false)
 const report = ref({ title: '', message: '', items: [] as { name: string; message: string }[] })
+
+const barRef = ref<HTMLElement>()
+const inOverlay = ref(false)
+const spacerHeight = ref(68)
+const useSticky = computed(() => Boolean(props.sticky) || inOverlay.value)
+
+let resizeObserver: ResizeObserver | null = null
+function stopObserve() {
+  resizeObserver?.disconnect()
+  resizeObserver = null
+}
+function syncBarHeight(el: HTMLElement) {
+  const h = el.offsetHeight
+  if (h > 0) spacerHeight.value = Math.max(56, Math.ceil(h + 28))
+}
+watch(barRef, (el) => {
+  stopObserve()
+  if (!el) return
+  inOverlay.value = Boolean(el.closest('.el-dialog, .el-drawer'))
+  syncBarHeight(el)
+  if (typeof ResizeObserver !== 'undefined') {
+    resizeObserver = new ResizeObserver(() => syncBarHeight(el))
+    resizeObserver.observe(el)
+  }
+})
+onBeforeUnmount(stopObserve)
 
 function nameOf(row: T): string {
   if (props.rowName) return props.rowName(row)
@@ -151,19 +179,22 @@ defineExpose({ run })
 </script>
 
 <template>
-  <div v-if="rows.length > 0" class="batch-bar" role="toolbar" aria-label="批量操作">
-    <span class="count" aria-live="polite">
-      <template v-if="running">正在{{ running.label }} <b>{{ running.done }}</b> / {{ running.total }}</template>
-      <template v-else>已选 <b>{{ rows.length }}</b> {{ unit }}</template>
-    </span>
-    <span class="sep" />
-    <slot name="before" :rows="rows" :running="!!running" />
-    <el-button v-for="action in shown" :key="action.label" size="small" :disabled="!!running" @click="run(action)">
-      {{ action.label }}
-    </el-button>
-    <slot :rows="rows" :running="!!running" />
-    <span class="sep" />
-    <el-button size="small" class="ghost" :disabled="!!running" @click="clear">取消选择</el-button>
+  <div v-if="rows.length > 0 && !useSticky" class="batch-bar-spacer" :style="{ height: `${spacerHeight}px` }" aria-hidden="true" />
+  <div v-if="rows.length > 0" :class="useSticky ? 'batch-bar-sticky' : 'batch-bar-fixed'">
+    <div ref="barRef" class="batch-bar" role="toolbar" aria-label="批量操作">
+      <span class="count" aria-live="polite">
+        <template v-if="running">正在{{ running.label }} <b>{{ running.done }}</b> / {{ running.total }}</template>
+        <template v-else>已选 <b>{{ rows.length }}</b> {{ unit }}</template>
+      </span>
+      <span class="sep" />
+      <slot name="before" :rows="rows" :running="!!running" />
+      <el-button v-for="action in shown" :key="action.label" size="small" :disabled="!!running" @click="run(action)">
+        {{ action.label }}
+      </el-button>
+      <slot :rows="rows" :running="!!running" />
+      <span class="sep" />
+      <el-button size="small" class="ghost" :disabled="!!running" @click="clear">取消选择</el-button>
+    </div>
   </div>
 
   <el-dialog v-model="reportVisible" :title="report.title" width="min(560px, 94vw)" append-to-body>
@@ -179,20 +210,50 @@ defineExpose({ run })
 </template>
 
 <style scoped>
-/* 深色胶囊，和消息提示同一种底；吸在内容区底部，表格长的时候也看得见 */
-.batch-bar {
+/* 固定在视口底部时页面末尾留出它的高度，保证最后一行和分页不被遮住 */
+.batch-bar-spacer {
+  flex: none;
+  width: 100%;
+  pointer-events: none;
+}
+
+/* 固定在视口底部、内容区居中，不压侧边栏（随侧边栏展开/收起同步过渡） */
+.batch-bar-fixed {
+  position: fixed;
+  right: 0;
+  bottom: 18px;
+  left: var(--lm-content-left, 0px);
+  z-index: 25;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  pointer-events: none;
+  transition: left 0.22s var(--lm-ease);
+}
+
+/* 对话框、抽屉内或显式 sticky 时保留在容器内吸底 */
+.batch-bar-sticky {
   position: sticky;
   bottom: 18px;
   z-index: 6;
+  display: flex;
+  justify-content: center;
+  padding: 0 16px;
+  margin-top: 12px;
+  pointer-events: none;
+}
+
+/* 深色胶囊，和消息提示同一种底 */
+.batch-bar {
   display: flex;
   flex-wrap: wrap;
   gap: 8px;
   align-items: center;
   width: max-content;
-  max-width: calc(100% - 32px);
+  max-width: 100%;
   padding: 6px 8px 6px 14px;
-  margin: 12px auto 0;
   color: var(--lm-on-accent);
+  pointer-events: auto;
   background: var(--lm-toast-bg);
   border-radius: var(--lm-radius-panel);
   box-shadow: 0 14px 34px -10px color-mix(in srgb, var(--lm-ink) 35%, transparent);

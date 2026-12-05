@@ -19,7 +19,7 @@ import { confirmRemove } from '@/views/basic/common'
 /**
  * 工厂产能（/factory-capacity，PRD 08.02，甲方 11-27 答 Q60）：理单、生产跟单每月登记每家厂、每个品类一天能做多少件。
  * 哪个月没再登记，沿用前面最近一次的（标"本月没更新"）。排单、改草稿的加工厂或交期时，交期前还没做完的 + 这次的
- * 超过 日产能 × 天数 就拦住；没登记产能的厂不查
+ * 超过 日产能 × 天数 会提示超了多少件（不拦）；没登记产能的厂不查
  */
 /** 这个月按东八区算（电脑时区不对、零点前后也不会错月） */
 const thisMonth = () => businessToday().slice(0, 7)
@@ -132,7 +132,7 @@ async function remove(row: CapacityRow) {
 
 <template>
   <div>
-    <PageHeader sub="每家厂、每个品类一天能做多少件；排单时交期前排不下就拦住">
+    <PageHeader sub="每家厂、每个品类一天能做多少件；排单超了会提示">
       <template #actions>
         <el-date-picker v-model="query.month" type="month" value-format="YYYY-MM" format="YYYY 年 M 月" :clearable="false"
           style="width: 140px" @change="load" />

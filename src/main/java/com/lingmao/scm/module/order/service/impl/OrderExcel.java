@@ -2,19 +2,24 @@ package com.lingmao.scm.module.order.service.impl;
 
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.num.Num;
 import com.lingmao.scm.common.num.NumericLimits;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
 import com.lingmao.scm.common.excel.ExcelImport;
 import com.lingmao.scm.common.excel.ExcelSchema;
+import com.lingmao.scm.common.excel.ImportError;
 import com.lingmao.scm.module.order.dto.OrderRowVO;
 import com.lingmao.scm.module.order.dto.OrderStyleRef;
+import com.lingmao.scm.module.order.dto.OrderSkuTemplateParseVO;
 import com.lingmao.scm.module.style.dto.StyleOrderInfo;
 import com.lingmao.scm.module.style.entity.StyleStatus;
 import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.system.dto.DictOption;
 import com.lingmao.scm.module.system.service.DictDataService;
+import com.lingmao.scm.security.FieldPermissions;
+import com.lingmao.scm.security.LineScope;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
@@ -23,12 +28,15 @@ import org.springframework.web.multipart.MultipartFile;
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.ArrayList;
+import java.util.Collection;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 /**
@@ -45,6 +53,8 @@ class OrderExcel {
     private static final String STYLE = "款号";
     private static final String COLOR = "颜色";
     private static final String SIZE = "尺码";
+    private static final String QTY = "数量";
+    private static final String SKU = "SKU 码";
 
     private final StyleService styleService;
     private final DictDataService dictDataService;
@@ -59,6 +69,7 @@ class OrderExcel {
         private Integer qty;
         private BigDecimal price;
         private LocalDate lineDueDate;
+        private String skuCode;
     }
 
     private static final ExcelSchema<ImportRow> IMPORT = ExcelSchema.of("需求订单", ImportRow::new,
@@ -73,7 +84,139 @@ class OrderExcel {
                     .check(v -> v <= 0 ? "要大于 0" : null).example("120"),
             ExcelColumn.decimal("单价", 4, ImportRow::getPrice, ImportRow::setPrice).nonNegative().example("89"),
             ExcelColumn.date("行交期", ImportRow::getLineDueDate, ImportRow::setLineDueDate)
-                    .note("不填用导入对话框里的要求交期")).ignore("业务员", "商品专员");
+                    .note("不填用导入对话框里的要求交期")).ignore("业务员", "商品专员", SKU);
+
+    /** 填数与列表导入使用相同的列名和单元格类型；款色码可空，由 SKU 码替代。 */
+    private static ExcelSchema<ImportRow> skuSchema(boolean withPrice) {
+        ExcelSchema<ImportRow> schema = ExcelSchema.of("需求订单", ImportRow::new,
+                ExcelColumn.text(GROUP, ImportRow::getGroup, ImportRow::setGroup).code().maxLength(32),
+                ExcelColumn.text(CONTRACT, ImportRow::getContractNo, ImportRow::setContractNo).code().maxLength(64),
+                ExcelColumn.text(STYLE, ImportRow::getStyleCode, ImportRow::setStyleCode).code(),
+                ExcelColumn.text(COLOR, ImportRow::getColor, ImportRow::setColor),
+                ExcelColumn.text(SIZE, ImportRow::getSize, ImportRow::setSize).code(),
+                ExcelColumn.integer(QTY, ImportRow::getQty, ImportRow::setQty).required()
+                        .check(v -> v < 0 ? "要大于 0" : null),
+                ExcelColumn.decimal("单价", 4, ImportRow::getPrice, ImportRow::setPrice).nonNegative(),
+                ExcelColumn.date("行交期", ImportRow::getLineDueDate, ImportRow::setLineDueDate),
+                ExcelColumn.text(SKU, ImportRow::getSkuCode, ImportRow::setSkuCode).code());
+        if (!withPrice) schema = schema.without("单价").ignore("单价");
+        return schema.ignore("业务员", "商品专员");
+    }
+
+    /** 只取我的品类线内的款，线外的和不存在一样。其他内部批量查询不替调用方做范围判断。 */
+    private Map<Long, StyleOrderInfo> visibleInfos(Collection<Long> styleIds) {
+        Map<Long, String> lines = styleService.productLines(styleIds);
+        List<Long> visible = styleIds.stream().filter(id -> LineScope.current().canSee(lines.get(id))).distinct().toList();
+        return visible.isEmpty() ? Map.of() : styleService.orderInfos(visible);
+    }
+
+    byte[] skuTemplate(List<Long> styleIds) {
+        List<Long> ids = styleIds == null ? List.of() : styleIds.stream().filter(Objects::nonNull).distinct().toList();
+        if (ids.isEmpty()) throw new BizException(400, "请先选款式");
+        Map<Long, StyleOrderInfo> infos = visibleInfos(ids);
+        // 先检查全部款是否可见，避免停用等信息泄露到线外。
+        if (!infos.keySet().containsAll(ids)) throw new BizException(404, "款式不存在");
+        List<ImportRow> rows = new ArrayList<>();
+        for (Long id : ids) {
+            StyleOrderInfo info = infos.get(id);
+            requireEnabled(info);
+            Map<Long, StyleOrderInfo.Color> colors = info.colors().stream()
+                    .filter(StyleOrderInfo.Color::enabled).collect(Collectors.toMap(StyleOrderInfo.Color::id, c -> c));
+            for (StyleOrderInfo.Sku sku : info.skus()) {
+                StyleOrderInfo.Color color = colors.get(sku.colorId());
+                if (!sku.enabled() || color == null || !info.sizes().contains(sku.sizeCode())) continue;
+                ImportRow row = new ImportRow();
+                row.setStyleCode(info.code());
+                row.setColor(color.name() == null ? color.code() : color.name());
+                row.setSize(sku.sizeCode());
+                row.setSkuCode(sku.code());
+                rows.add(row);
+                if (rows.size() > Excel.MAX_IMPORT_ROWS) throw new BizException("所选款式的 SKU 超过 " + Excel.MAX_IMPORT_ROWS + " 行，请分批导出填数模板");
+            }
+        }
+        return Excel.export(skuSchema(FieldPermissions.has(FieldPermissions.ORDER)), rows);
+    }
+
+    OrderSkuTemplateParseVO parseSkuTemplate(MultipartFile file) {
+        ExcelImport<ImportRow> sheet;
+        try {
+            sheet = Excel.read(skuSchema(FieldPermissions.has(FieldPermissions.ORDER)), file);
+        } catch (BizException e) {
+            // 通用导入对表头错误抛 1003；填数把它也列在 errors，不影响只解析的返回协议。
+            if (e.getCode() != ErrorCodes.IMPORT_INVALID) throw e;
+            List<ImportError> headerErrors = ((List<?>) e.getData()).stream().map(ImportError.class::cast).toList();
+            return new OrderSkuTemplateParseVO(List.of(), List.of(new OrderSkuTemplateParseVO.Error(1, errorText(headerErrors))));
+        }
+        Map<Integer, List<ImportError>> cellErrors = sheet.errors().stream()
+                .collect(Collectors.groupingBy(ImportError::row, LinkedHashMap::new, Collectors.toList()));
+        List<OrderSkuTemplateParseVO.Row> rows = new ArrayList<>();
+        List<OrderSkuTemplateParseVO.Error> errors = new ArrayList<>();
+        // 空、0 的行完全跳过（包括未填写的标识或其他字段）；数量格式不对仍要报错。
+        List<ExcelImport.Line<ImportRow>> filled = sheet.lines().stream().filter(l -> {
+            if (Integer.valueOf(0).equals(l.data().getQty())) return false;
+            return l.data().getQty() != null || cellErrors.getOrDefault(l.row(), List.of()).stream()
+                    .anyMatch(e -> QTY.equals(e.column()) && !"必填".equals(e.message()));
+        }).toList();
+        Map<String, Long> bySku = styleService.idsBySkuCodes(filled.stream().map(l -> l.data().getSkuCode())
+                .filter(Objects::nonNull).toList());
+        Map<String, Long> byStyle = styleService.idsByCodes(filled.stream().filter(l -> l.data().getSkuCode() == null)
+                .map(l -> l.data().getStyleCode()).filter(Objects::nonNull).toList());
+        Set<Long> ids = new HashSet<>(bySku.values());
+        ids.addAll(byStyle.values());
+        Map<Long, StyleOrderInfo> infos = visibleInfos(ids);
+        for (ExcelImport.Line<ImportRow> line : filled) {
+            ImportRow r = line.data();
+            List<ImportError> invalid = cellErrors.get(line.row());
+            if (invalid != null) {
+                errors.add(new OrderSkuTemplateParseVO.Error(line.row(), errorText(invalid)));
+                continue;
+            }
+            try {
+                String code = r.getSkuCode();
+                if (code == null && r.getStyleCode() == null) throw new BizException("没有 SKU 码时，款号、颜色、尺码都要填");
+                Long styleId = code == null ? byStyle.get(upper(r.getStyleCode())) : bySku.get(upper(code));
+                StyleOrderInfo info = styleId == null ? null : infos.get(styleId);
+                if (info == null) throw new BizException(code == null ? "款号不存在" : "SKU 码不存在");
+                requireEnabled(info);
+                StyleOrderInfo.Sku sku = code == null ? skuByAxes(info, r) : info.skus().stream()
+                        .filter(k -> k.code().equalsIgnoreCase(code)).findFirst().orElse(null);
+                if (sku == null) throw new BizException("款式还没生成这个 SKU：先在款式里生成");
+                if (!sku.enabled()) throw new BizException("SKU 已停用");
+                StyleOrderInfo.Color color = info.colors().stream().filter(c -> c.id() == sku.colorId()).findFirst().orElse(null);
+                if (color == null || !color.enabled()) throw new BizException("颜色在款上停用了或不存在");
+                if (!info.sizes().contains(sku.sizeCode())) throw new BizException("尺码组里没有这个尺码");
+                NumericLimits.price(r.getPrice(), "");
+                NumericLimits.amount(Num.amount(r.getQty(), r.getPrice()), "行");
+                rows.add(new OrderSkuTemplateParseVO.Row(info.id(), sku.id(), r.getQty(), r.getPrice(), r.getLineDueDate()));
+            } catch (BizException e) {
+                errors.add(new OrderSkuTemplateParseVO.Error(line.row(), e.getMessage()));
+            }
+        }
+        return new OrderSkuTemplateParseVO(rows, errors);
+    }
+
+    private static String errorText(List<ImportError> errors) {
+        return errors.stream().map(e -> (e.column() == null ? "" : e.column() + "：") + e.message()).collect(Collectors.joining("；"));
+    }
+
+    private static String upper(String text) {
+        return text == null ? null : text.toUpperCase(Locale.ROOT);
+    }
+
+    private static void requireEnabled(StyleOrderInfo info) {
+        if (info.status() != StyleStatus.ENABLED) throw new BizException("款式现在是「" + info.status().getLabel() + "」，启用后才能下单");
+    }
+
+    private static StyleOrderInfo.Sku skuByAxes(StyleOrderInfo info, ImportRow row) {
+        if (row.getColor() == null || row.getSize() == null) throw new BizException("没有 SKU 码时，款号、颜色、尺码都要填");
+        StyleOrderInfo.Color color = info.colors().stream()
+                .filter(c -> row.getColor().equals(c.name()) || row.getColor().equalsIgnoreCase(c.code())).findFirst().orElse(null);
+        if (color == null) throw new BizException("款上没有这个颜色");
+        if (!color.enabled()) throw new BizException("颜色在款上停用了");
+        String size = info.sizes().stream().filter(s -> s.equalsIgnoreCase(row.getSize())).findFirst().orElse(null);
+        if (size == null) throw new BizException("尺码组里没有这个尺码：" + String.join("、", info.sizes()));
+        return info.skus().stream().filter(k -> k.colorId() == color.id() && k.sizeCode().equals(size)).findFirst().orElse(null);
+    }
 
     /** 导进来的一行，对上了 SKU */
     record Line(int row, long styleId, String styleCode, long styleSkuId, int qty, BigDecimal price, LocalDate lineDueDate) {

@@ -227,10 +227,16 @@ kbd {
 
 /* ---------- 外框：侧边栏 + 右边（页签条 + 页面） ---------- */
 .shell {
+  --lm-content-left: 0px;
+
   display: flex;
   height: 100%;
   overflow: hidden;
   background: var(--lm-paper);
+}
+
+.shell.with-side {
+  --lm-content-left: var(--lm-side-width);
 }
 
 .shell-work {

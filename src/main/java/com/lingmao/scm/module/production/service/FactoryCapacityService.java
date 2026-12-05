@@ -25,13 +25,14 @@ public interface FactoryCapacityService {
     List<CapacityPreviewVO> preview(long factoryId, long styleId, LocalDate dueDate, Long excludeId);
 
     /**
-     * 排单、改草稿的加工厂或交期时查（一个请求里的几块按顺序累计）：排不下的每条一句，没登记产能的厂不查。
+     * 产能提示计算（一个请求里的几块按顺序累计）：超出的每条一句，没登记产能的厂不查。
+     * RFC 028 #10：排单、改草稿不再用这些提示阻止保存。
      *
      * @param exclude 不算进已排的生产单（改草稿时是这张单自己）
      */
     List<String> check(List<Demand> demands, Collection<Long> exclude);
 
-    /** 要排的一块：where 是报错的前缀（如"第 1 块（款号 / 厂）："） */
+    /** 要排的一块：where 是提示的前缀（如"第 1 块（款号 / 厂）："） */
     record Demand(String where, long factoryId, long styleId, LocalDate dueDate, int qty) {
     }
 }

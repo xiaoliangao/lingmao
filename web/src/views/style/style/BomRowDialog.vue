@@ -122,11 +122,32 @@ const slots = computed(() => {
 })
 
 const skuLabel = (s: MaterialSku) => [s.code, s.colorName, s.spec].filter(Boolean).join(' ')
+/** 随尺码、随款色和尺码时支持勾选多格一次配成同一个 SKU（RFC 028 #4） */
+const batchAssignable = computed(() => form.skuMode === 'BY_SIZE' || form.skuMode === 'BY_COLOR_SIZE')
+const slotKeys = computed(() => slots.value.map((s) => s.key))
+const checkedSlotKeys = ref<string[]>([])
+const batchSkuId = ref<string | null>(null)
+const allSlotsChecked = computed(() => slotKeys.value.length > 0 && slotKeys.value.every((k) => checkedSlotKeys.value.includes(k)))
+const someSlotsChecked = computed(() => checkedSlotKeys.value.length > 0 && !allSlotsChecked.value)
+watch(slotKeys, (keys) => {
+  const allowed = new Set(keys)
+  const kept = checkedSlotKeys.value.filter((k) => allowed.has(k))
+  if (kept.length !== checkedSlotKeys.value.length) checkedSlotKeys.value = kept
+})
+function toggleAllSlots(checked: boolean | string | number) {
+  checkedSlotKeys.value = checked ? [...slotKeys.value] : []
+}
+function toggleSlot(key: string, checked: boolean | string | number) {
+  checkedSlotKeys.value = checked
+    ? [...new Set([...checkedSlotKeys.value, key])]
+    : checkedSlotKeys.value.filter((k) => k !== key)
+}
 /** 下拉的选项：启用的 SKU，加上已经配了的停用 SKU（照样显示、标红） */
 const skuOptions = computed(() => {
   const used = new Set(Object.values(skuMap).map((v) => v.materialSkuId))
   return materialSkus.value.filter((s) => s.status === 1 || used.has(s.id))
 })
+const enabledSkuOptions = computed(() => materialSkus.value.filter((s) => s.status === 1))
 const skuOf = (id: string | undefined) => materialSkus.value.find((s) => s.id === id)
 
 const skuRequest = useLatestRequest()
@@ -147,6 +168,8 @@ async function loadMaterialSkus(materialId: string) {
 
 function resetFromProps() {
   Object.keys(skuMap).forEach((k) => delete skuMap[k])
+  checkedSlotKeys.value = []
+  batchSkuId.value = null
   materialSkus.value = []
   skuRequest.cancel()
   lastDefault.value = null
@@ -241,6 +264,8 @@ function autoMatch() {
 
 function onSkuModeChange() {
   // 换了方式，不属于新方式的格子去掉，再按当前物料 SKU 自动匹配
+  checkedSlotKeys.value = []
+  batchSkuId.value = null
   const keep = new Set(slots.value.map((s) => s.key))
   Object.keys(skuMap).forEach((k) => {
     if (!keep.has(k)) delete skuMap[k]
@@ -277,6 +302,17 @@ async function onPickMaterial(rows: PickedRows) {
 async function onSkuChange(key: string, skuId: string | null) {
   if (skuId == null) delete skuMap[key]
   else skuMap[key] = { materialSkuId: skuId, refPrice: null }
+  await applyDefaults(false)
+}
+
+async function applyBatchSku(skuId: string | null) {
+  if (!skuId) return
+  const allowed = new Set(slotKeys.value)
+  const targets = checkedSlotKeys.value.filter((k) => allowed.has(k))
+  if (!targets.length) return
+  for (const key of targets) skuMap[key] = { materialSkuId: skuId, refPrice: null }
+  batchSkuId.value = null
+  checkedSlotKeys.value = []
   await applyDefaults(false)
 }
 
@@ -386,7 +422,35 @@ function submit() {
       <el-form-item label="配料" class="full">
         <div v-if="!form.materialId" class="dim">先选物料</div>
         <div v-else class="slot-list">
+          <div v-if="batchAssignable && slots.length" class="slot-batch">
+            <el-checkbox
+              :model-value="allSlotsChecked"
+              :indeterminate="someSlotsChecked"
+              @update:model-value="toggleAllSlots"
+            >
+              全选
+            </el-checkbox>
+            <template v-if="checkedSlotKeys.length">
+              <span class="dim small">已勾 {{ checkedSlotKeys.length }} 格</span>
+              <span class="small">配成</span>
+              <el-select
+                :model-value="batchSkuId"
+                size="small"
+                filterable
+                placeholder="选 SKU"
+                class="batch-sel"
+                @update:model-value="(v: string | null) => applyBatchSku(v)"
+              >
+                <el-option v-for="s in enabledSkuOptions" :key="s.id" :label="skuLabel(s)" :value="s.id" />
+              </el-select>
+            </template>
+          </div>
           <div v-for="slot in slots" :key="slot.key" class="slot-row">
+            <el-checkbox
+              v-if="batchAssignable"
+              :model-value="checkedSlotKeys.includes(slot.key)"
+              @update:model-value="(v) => toggleSlot(slot.key, v)"
+            />
             <span class="slot-lbl">{{ slot.label }}</span>
             <el-select
               :model-value="skuMap[slot.key]?.materialSkuId"
@@ -519,6 +583,20 @@ function submit() {
   background: var(--lm-subtle);
   border: 1px solid var(--lm-line-soft);
   border-radius: var(--lm-radius);
+}
+
+.slot-batch {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  padding-bottom: 6px;
+  margin-bottom: 2px;
+  border-bottom: 1px solid var(--lm-line-soft);
+}
+
+.slot-batch .batch-sel {
+  width: 240px;
 }
 
 .slot-row {

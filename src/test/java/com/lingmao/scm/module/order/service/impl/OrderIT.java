@@ -413,6 +413,56 @@ class OrderIT {
         }
     }
 
+    /** RFC 028 #5：模板查真 SKU、填数不写订单；同一文件列表导入收 SKU 码列，价格与品类线边界生效。 */
+    @Test
+    void skuTemplate_roundTripsWithoutSavingAndListImportAcceptsExtraColumn() throws IOException {
+        Fixture f = fixture();
+        jdbcTemplate.update("UPDATE sty_style_sku SET status=0 WHERE id=?", f.sku("C", "L"));
+        byte[] filled;
+        try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(orderService.skuTemplate(List.of(f.style))))) {
+            Sheet sheet = book.getSheetAt(0);
+            assertThat(sheet.getRow(0).getCell(8).getStringCellValue()).isEqualTo("SKU 码");
+            assertThat(sheet.getLastRowNum()).isEqualTo(5);
+            for (int i = 1; i <= sheet.getLastRowNum(); i++) {
+                Row row = sheet.getRow(i);
+                row.getCell(5, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK).setCellValue(i);
+                row.getCell(6, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK).setCellValue("89.1234");
+                row.getCell(7, Row.MissingCellPolicy.CREATE_NULL_AS_BLANK).setCellValue("2026/12/20");
+            }
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            book.write(out);
+            filled = out.toByteArray();
+        }
+        var parsed = orderService.parseSkuTemplate(new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled));
+        assertThat(parsed.errors()).isEmpty();
+        assertThat(parsed.rows()).hasSize(5).allSatisfy(row -> {
+            assertThat(row.styleId()).isEqualTo(f.style);
+            assertThat(row.price()).isEqualByComparingTo("89.1234");
+            assertThat(row.lineDueDate()).isEqualTo(LocalDate.of(2026, 12, 20));
+        });
+        assertThat(count("SELECT count(*) FROM ord_order WHERE company_id=?", f.company)).isZero();
+        assertThat(count("SELECT count(*) FROM ord_order_item WHERE style_id=?", f.style)).isZero();
+
+        OrderImportHead head = new OrderImportHead();
+        head.setCompanyId(f.company); head.setOrderType("FIRST"); head.setRequiredDate(LocalDate.now().plusDays(30));
+        assertThat(orderService.importExcel(head, new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled)).total()).isEqualTo(5);
+
+        loginAs(f.user, PERMS.stream().filter(p -> !p.equals("order:price:query")).toList());
+        assertThat(orderService.parseSkuTemplate(new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled)).rows())
+                .hasSize(5).allSatisfy(row -> assertThat(row.price()).isNull());
+        try (XSSFWorkbook book = new XSSFWorkbook(new ByteArrayInputStream(orderService.skuTemplate(List.of(f.style))))) {
+            assertThat(java.util.stream.StreamSupport.stream(book.getSheetAt(0).getRow(0).spliterator(), false)
+                    .map(cell -> cell.getStringCellValue()).toList()).doesNotContain("单价");
+        }
+        jdbcTemplate.update("UPDATE sty_style SET product_line='FOOTWEAR' WHERE id=?", f.style);
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new LoginUser(f.user, "it-line"), null,
+                List.of(new SimpleGrantedAuthority("line:APPAREL"), new SimpleGrantedAuthority("order:order:add"))));
+        var hidden = orderService.parseSkuTemplate(new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled));
+        assertThat(hidden.rows()).isEmpty();
+        assertThat(hidden.errors()).hasSize(5).allSatisfy(error -> assertThat(error.message()).isEqualTo("SKU 码不存在"));
+        assertThatThrownBy(() -> orderService.skuTemplate(List.of(f.style))).isInstanceOf(BizException.class).extracting("code").isEqualTo(404);
+    }
+
     @Test
     void orderCapacityRejectsJsonAndWholeExcelBatchBeforeWrites() throws IOException {
         Fixture f = fixture();

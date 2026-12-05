@@ -3,6 +3,8 @@ package com.lingmao.scm.module.order.controller;
 import com.lingmao.scm.config.SecurityConfig;
 import com.lingmao.scm.module.biz.service.DocCommonService;
 import com.lingmao.scm.module.order.dto.OrderImportHead;
+import com.lingmao.scm.module.order.dto.OrderSkuTemplateParseVO;
+import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.module.order.service.OrderService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.PermissionService;
@@ -25,6 +27,7 @@ import org.springframework.test.web.servlet.request.RequestPostProcessor;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.util.Arrays;
+import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
@@ -32,10 +35,14 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.header;
 
 @WebMvcTest(OrderController.class)
 @Import(SecurityConfig.class)
@@ -64,6 +71,42 @@ class OrderControllerTest {
 
     @MockitoBean
     private AiSwitchService aiSwitchService;
+
+    @Test
+    void skuTemplate_requiresAddOrEditAndDownloadsXlsx() throws Exception {
+        byte[] bytes = {1, 2, 3};
+        when(orderService.skuTemplate(List.of(1L, 2L))).thenReturn(bytes);
+        mockMvc.perform(get("/api/orders/sku-template").param("styleIds", "1,2").with(loginAs("order:order:import")))
+                .andExpect(jsonPath("$.code").value(403));
+        verify(orderService, never()).skuTemplate(any());
+        for (String permission : List.of("order:order:add", "order:order:edit")) {
+            mockMvc.perform(get("/api/orders/sku-template").param("styleIds", "1,2").with(loginAs(permission)))
+                    .andExpect(content().contentType(Excel.CONTENT_TYPE)).andExpect(content().bytes(bytes))
+                    .andExpect(header().exists("Content-Disposition"));
+        }
+        mockMvc.perform(get("/api/orders/sku-template").with(loginAs("order:order:add")))
+                .andExpect(jsonPath("$.code").value(400));
+    }
+
+    @Test
+    void parseSkuTemplate_requiresAddOrEditAndReturnsRowsAndErrors() throws Exception {
+        MockMultipartFile file = new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, new byte[]{1});
+        when(orderService.parseSkuTemplate(any())).thenReturn(new OrderSkuTemplateParseVO(
+                List.of(new OrderSkuTemplateParseVO.Row(1L, 11L, 12, new java.math.BigDecimal("12.3456"), LocalDate.of(2026, 12, 20))),
+                List.of(new OrderSkuTemplateParseVO.Error(4, "SKU 码不存在"))));
+        mockMvc.perform(multipart("/api/orders/sku-template/parse").file(file).with(loginAs("order:order:list")))
+                .andExpect(jsonPath("$.code").value(403));
+        verify(orderService, never()).parseSkuTemplate(any());
+        for (String permission : List.of("order:order:add", "order:order:edit")) {
+            mockMvc.perform(multipart("/api/orders/sku-template/parse").file(file).with(loginAs(permission)))
+                    .andExpect(jsonPath("$.code").value(0)).andExpect(jsonPath("$.data.rows[0].qty").value(12))
+                    .andExpect(jsonPath("$.data.rows[0].price").value(org.hamcrest.Matchers.nullValue()))
+                    .andExpect(jsonPath("$.data.rows[0].lineDueDate").value("2026-12-20"))
+                    .andExpect(jsonPath("$.data.errors[0].row").value(4));
+        }
+        mockMvc.perform(multipart("/api/orders/sku-template/parse").file(file).with(loginAs("order:order:add", "order:price:query")))
+                .andExpect(jsonPath("$.data.rows[0].price").value(12.3456));
+    }
 
     /**
      * 规则（docs/api/02 §3.1、§3.7）：审核不看权限码（谁能审由多级审批判断），但承诺交期必填；反审核要 order:order:audit

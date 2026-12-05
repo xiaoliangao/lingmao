@@ -15,8 +15,8 @@ import java.util.List;
 public interface FactoryCapacityMapper extends BaseMapper<FactoryCapacity> {
 
     /**
-     * 按加工厂加事务级咨询锁：同一家厂的排单、改草稿、取消结案、改产能排成一队，后一个等前一个提交了再算负荷
-     * （不然两人同时给同一家厂排单，都读到同样的余量，一起放行，叠起来超产）。
+     * 按加工厂加事务级咨询锁：同一家厂的产能登记、显式产能计算排成一队，后一个等前一个提交了再算。
+     * RFC 028 #10：排单、改草稿不以产能阻断保存，不再在保存路径取此锁。
      * 键 = (7501 &lt;&lt; 32) | factoryId，和别处的咨询锁错开；从小到大加，免得互相等。调用方在锁完自己的单据之后再调
      */
     @Select("<script>SELECT count(pg_advisory_xact_lock((7501::bigint &lt;&lt; 32) | k)) FROM "

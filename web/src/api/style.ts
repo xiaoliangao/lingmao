@@ -55,14 +55,14 @@ export interface StyleForm {
   remark: string | null
 }
 
-/** 建款时带的一个颜色：图必填（RFC 023 §12） */
+/** 建款、加颜色时带的一个颜色：图选填，启用款式前补齐（RFC 028 §1.1） */
 export interface StyleColorForm {
   colorId: string
-  image: FileVO
+  image: FileVO | null
 }
 
 /**
- * 新建多出来的：款号怎么来、第一批颜色（建款时就按 颜色 × 尺码组 生成 SKU，每个颜色带一张图）、
+ * 新建多出来的：款号怎么来、第一批颜色（建款时就按 颜色 × 尺码组 生成 SKU，颜色图选填）、
  * 一组价格（生成的 SKU 都带上，RFC 023 §14）、其他图片（复制、样衣转款时带过来的，新建页不传）
  */
 export interface StyleCreateForm extends StyleForm {
@@ -76,7 +76,7 @@ export interface StyleCreateForm extends StyleForm {
 /** 只发要改的价格：有的键才改，值 null 是清空 */
 export type SkuPricePatch = Partial<SkuPrices>
 
-const colorBody = (colors: StyleColorForm[]) => colors.map(({ colorId, image }) => ({ colorId, image: attachmentBody([image])[0] }))
+const colorBody = (colors: StyleColorForm[]) => colors.map(({ colorId, image }) => ({ colorId, image: image ? attachmentBody([image])[0] : null }))
 
 export const styleApi = {
   page: (params: PageParams & StyleQuery, options?: RequestOptions) => http.get<PageResult<StyleRow>>(base, params, options),
@@ -112,7 +112,7 @@ export const styleApi = {
   exportSkuPrices: (params: StyleQuery) => download(`${base}/sku-prices/export`, params, 'SKU价格.xlsx'),
 
   // ---------- 颜色、SKU ----------
-  /** 加颜色：每个颜色带一张图（RFC 023 §12） */
+  /** 加颜色：图选填，启用款式前补齐（RFC 028 §1.1） */
   addColors: (id: string, colors: StyleColorForm[]) => http.post<void>(`${base}/${id}/colors`, { colors: colorBody(colors) }),
   /** 换一个颜色的图；只能换不能删 */
   setColorImage: (id: string, colorId: string, file: FileVO) =>

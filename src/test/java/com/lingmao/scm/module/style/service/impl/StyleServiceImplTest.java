@@ -4,6 +4,9 @@ import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
+import com.lingmao.scm.module.style.dto.StyleColorInput;
+import com.lingmao.scm.module.biz.dto.AttachmentReq;
+import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.style.dto.StyleRef;
 import com.lingmao.scm.module.style.dto.StyleSaveReq;
 import com.lingmao.scm.module.style.entity.Style;
@@ -35,6 +38,36 @@ import static org.mockito.Mockito.when;
  */
 @ExtendWith(MockitoExtension.class)
 class StyleServiceImplTest extends StyleTestBase {
+
+    @Test
+    void createAndAddColors_allowMissingImagesButEnableStillChecks() {
+        StyleCreateReq req = autoReq();
+        req.setCodeMode(StyleCreateReq.CodeMode.MANUAL);
+        req.setCode("TEST001");
+        req.setColors(List.of(new StyleColorInput(KQ.getId(), null)));
+        assertThat(service.create(req).skuCount()).isEqualTo(SIZES.size());
+        verify(attachmentService, never()).replace(eq(BizType.STYLE_COLOR), anyLong(), any(), any());
+
+        when(styleMapper.lockById(5L)).thenReturn(5L);
+        when(styleMapper.selectById(5L)).thenReturn(style(5L, "TEST002", StyleStatus.DRAFT));
+        service.addColors(5L, List.of(new StyleColorInput(ZQ.getId(), null)));
+        when(styleColorMapper.selectList(any())).thenReturn(List.of(styleColor(5L, ZQ, 1)));
+        when(styleSkuMapper.exists(any())).thenReturn(true);
+        assertThatThrownBy(() -> service.enable(5L)).isInstanceOf(BizException.class).hasMessageContaining("还没有图");
+    }
+
+    @Test
+    void colors_rejectDuplicateEvenWithoutImageAndStillRejectNonImage() {
+        StyleCreateReq req = autoReq();
+        req.setColors(List.of(new StyleColorInput(KQ.getId(), null), new StyleColorInput(KQ.getId(), null)));
+        assertThatThrownBy(() -> service.create(req)).hasMessage("不能重复选颜色");
+        AttachmentReq pdf = new AttachmentReq();
+        pdf.setUrl("/files/a.pdf");
+        pdf.setName("a.pdf");
+        req.setColors(List.of(new StyleColorInput(KQ.getId(), pdf)));
+        assertThatThrownBy(() -> service.create(req)).hasMessage("请上传颜色图片");
+        verify(styleMapper, never()).insert(any(Style.class));
+    }
 
     /** 规则：款号建好不改，换设计师也不变：保存不取号，整条写回时 code 列不在 SET 里 */
     @Test

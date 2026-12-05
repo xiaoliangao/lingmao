@@ -1,9 +1,9 @@
-import { http, snapshotRequestBody, type RequestOptions } from '@/utils/request'
+import { download, http, snapshotRequestBody, upload, type RequestOptions } from '@/utils/request'
 import type { PageResult } from '@/types/system'
 import type {
   ChangeStatus, OrderAuditReq, OrderChangeCreateForm, OrderChangeDetail, OrderChangeQuery, OrderChangeRow, OrderChangeUpdateForm,
   OrderCreateForm, OrderDetail, OrderImportHead, OrderProgressCounts, OrderProgressQuery, OrderProgressRow, OrderQuery, OrderReview, OrderRow,
-  OrderStatus, OrderStyleOption, OrderUpdateForm,
+  OrderSkuFillResult, OrderStatus, OrderStyleOption, OrderUpdateForm,
   ScheduleBlock, SchedulePrefill, ScheduleQuote, ScheduleResult, StyleOrderRow,
 } from '@/types/order'
 import { attachmentBody } from './basic'
@@ -35,6 +35,10 @@ export const orderApi = {
   audit: async (id: string, body: OrderAuditReq, options?: RequestOptions) => http.post<void>(`${base}/${id}/audit`, snapshotRequestBody(body), await documentOptions(base, id, options)),
   /** 录单、提变更画矩阵用：几个款的尺码、颜色、SKU、能不能下（登录即可，订单页面用） */
   styleOptions: (styleIds: string[]) => http.get<OrderStyleOption[]>(`${base}/style-options`, { styleIds }),
+  /** 导出订单填数模板（已选的款，一行一个启用的 SKU，RFC 028 §1.4） */
+  skuTemplate: (styleIds: string[]) => download(`${base}/sku-template`, { styleIds }, '需求订单填数模板.xlsx'),
+  /** 从 Excel 填数：只解析不存库，返回能对上的行和对不上的行（RFC 028 §1.4） */
+  parseSkuTemplate: (file: File) => upload<OrderSkuFillResult>(`${base}/sku-template/parse`, file),
   /** 款式详情的"需求订单"页签：含这个款的订单，按下单日期倒序（要 order:order:list，照数据范围） */
   byStyle: (styleId: string, params: PageParams) => http.get<PageResult<StyleOrderRow>>(`${base}/by-style`, { styleId, ...params }),
   /** ImportDialog 的 template-url、export 用的地址 */

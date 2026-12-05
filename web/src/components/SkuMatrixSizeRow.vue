@@ -26,6 +26,6 @@ const qtyOf = (color: MatrixColor) => { const cell = cellOf(color); return cell 
     <td class="head-col size-head">{{ size }}</td>
     <td v-if="$slots.extra" class="extra-col"><slot name="extra" /></td>
     <SkuMatrixCell v-for="(color, r) in colors" :key="color.id" :color="color" :size="size" :cell="cellOf(color)" :qty="qtyOf(color)" :readonly="readonly" :r="r" :c="column" :max="max" :error="error" :sub="sub" @change="(id, value) => emit('change', id, value)" />
-    <td class="num total-col">{{ formatQty(total) }}</td>
+    <td class="num total-col end-col">{{ formatQty(total) }}</td>
   </tr>
 </template>

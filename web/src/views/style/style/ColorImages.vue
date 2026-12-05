@@ -5,16 +5,14 @@ import ColorSelect from '@/components/ColorSelect.vue'
 import ImageUpload from '@/components/ImageUpload.vue'
 
 /**
- * 挑颜色、每个颜色传一张图（RFC 023 §12：颜色必须有图，同一颜色的 SKU 共用这张，主图取第一个颜色的）。
- * 上面是 ColorSelect 的色块，点上的颜色在下面排成卡片，每张卡片传一张图；没图的卡片标红。
+ * 挑颜色、选填颜色图（RFC 028 §1.1：建款、加颜色时图可先不传，启用款式前补齐；同一颜色的 SKU 共用这张，主图取第一个有图的颜色）。
+ * 上面是 ColorSelect 的色块，点上的颜色在下面排成卡片，每张卡片可以传一张图。
  * v-model 是 ColorDraft 数组（顺序 = 点的先后 = 款式上颜色的顺序）。新建款式、详情页"加颜色"用；
  * 复制成新款、样衣转款时预先放好几个（复制的带图，样衣的不带）。
  *
  *   <ColorImages v-model="colors" />
  *   <ColorImages v-model="adding" :exclude="detail.colors.map((c) => c.colorId)" />
  *   <ColorImages v-model="colors" :hints="{ [colorId]: '样衣上叫 曜石黑' }" />
- *
- * 保存前用 missing（defineExpose）数还有几个没图
  */
 export interface ColorDraft {
   colorId: string
@@ -69,7 +67,7 @@ defineExpose({ missing })
   <div class="color-images">
     <ColorSelect ref="selectRef" v-model="ids" :exclude="props.exclude" />
     <div v-if="model.length" class="cards">
-      <div v-for="c in model" :key="c.colorId" class="card" :class="{ missing: !c.image }">
+      <div v-for="c in model" :key="c.colorId" class="card">
         <div class="head">
           <span class="swatch" :style="{ background: c.hex ?? 'var(--lm-line)' }" />
           <span class="code">{{ c.code }}</span>
@@ -80,7 +78,6 @@ defineExpose({ missing })
         </div>
         <p v-if="props.hints[c.colorId]" class="hint">{{ props.hints[c.colorId] }}</p>
         <ImageUpload :model-value="imagesOf(c)" single compact @update:model-value="(files: FileVO[]) => setImage(c, files)" />
-        <p v-if="!c.image" class="need">要传一张图</p>
       </div>
     </div>
   </div>
@@ -104,10 +101,6 @@ defineExpose({ missing })
   border: 1px solid var(--lm-line);
   border-radius: var(--lm-radius);
   background: var(--lm-paper);
-}
-
-.card.missing {
-  border-color: var(--lm-danger-line);
 }
 
 .head {
@@ -159,19 +152,10 @@ defineExpose({ missing })
   background: var(--lm-sunken);
 }
 
-.hint,
-.need {
+.hint {
   margin: 0 0 6px;
   font-size: 12px;
   line-height: 1.4;
-}
-
-.hint {
   color: var(--lm-muted);
-}
-
-.need {
-  margin: 6px 0 0;
-  color: var(--lm-danger-text);
 }
 </style>

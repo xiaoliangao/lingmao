@@ -24,7 +24,7 @@ import type { OrderDetail, OrderForm, OrderItemForm, OrderStyleOption } from '@/
 import { STYLE_STATUS, type StylePickRow } from '@/types/style'
 import type { FileVO } from '@/types/system'
 import { formatMoney, formatPrice, formatQty } from '@/utils/format'
-import { ApiError } from '@/utils/request'
+import { ApiError, MAX_UPLOAD_SIZE } from '@/utils/request'
 import { applySkuValues, buildSkuRows, hydrateSkuValues, lineAmountCents, MAX_UNIT_PRICE, validateOrderCapacity, type SkuValues } from '@/utils/orderSku'
 import { orNull } from '@/views/basic/common'
 import { bindCompanyApi } from '@/utils/companyScope'
@@ -186,17 +186,147 @@ function onBySizeChange(b: StyleBlock, on: boolean) {
   for (const sz of b.opt.sizes) if (b.sizePrices[sz] == null) b.sizePrices[sz] = b.unitPrice
 }
 
-async function appendStyles(styleIds: string[]) {
-  const fresh = styleIds.filter((sid) => !blocks.value.some((b) => b.opt.styleId === sid))
-  if (!fresh.length) return
+async function appendStyles(styleIds: string[], options?: { silent?: boolean }): Promise<Map<string, { code: string; reason: string }>> {
+  const skipped = new Map<string, { code: string; reason: string }>()
+  const fresh = [...new Set(styleIds)].filter((sid) => !blocks.value.some((b) => b.opt.styleId === sid))
+  if (!fresh.length) return skipped
   const opts = await orderApi.styleOptions(fresh)
+  const returned = new Set<string>()
   for (const opt of opts) {
+    returned.add(opt.styleId)
     if (blocks.value.length && orderLine.value && opt.productLine && opt.productLine !== orderLine.value) {
-      ElMessage.warning(`${opt.code} 不在当前订单品类线，已跳过`)
+      if (!options?.silent) ElMessage.warning(`${opt.code} 不在当前订单品类线，已跳过`)
+      skipped.set(opt.styleId, { code: opt.code, reason: '不在当前订单品类线' })
       continue
     }
     if (!orderLine.value && opt.productLine) orderLine.value = opt.productLine
     blocks.value.push({ opt, unitPrice: null, bySizePrice: false, sizePrices: {}, lineDueDate: null, remark: '', qtys: {}, values: {} })
+  }
+  for (const sid of fresh) {
+    if (!returned.has(sid)) skipped.set(sid, { code: sid, reason: '找不到这个款式或没有权限' })
+  }
+  return skipped
+}
+
+// ---------- Excel 填数（RFC 028 §1.4） ----------
+const excelInputRef = ref<HTMLInputElement>()
+const excelBusy = ref(false)
+const excelReportVisible = ref(false)
+const excelReport = ref({ title: '', message: '', items: [] as { where: string; message: string }[] })
+
+async function exportSkuTemplate() {
+  if (!blocks.value.length) return
+  excelBusy.value = true
+  try {
+    await orderApi.skuTemplate(blocks.value.map((b) => b.opt.styleId))
+  } finally {
+    excelBusy.value = false
+  }
+}
+
+function onExcelCommand(cmd: string) {
+  if (cmd === 'template') void exportSkuTemplate()
+  else if (cmd === 'fill') excelInputRef.value?.click()
+}
+
+async function onExcelFile(event: Event) {
+  const input = event.target as HTMLInputElement
+  const file = input.files?.[0]
+  input.value = ''
+  if (!file) return
+  if (!/\.xlsx$/i.test(file.name)) {
+    ElMessage.warning(`${file.name} 不是 .xlsx 文件，请先在 Excel 里另存为 .xlsx`)
+    return
+  }
+  if (file.size > MAX_UPLOAD_SIZE) {
+    ElMessage.warning(`文件超过 ${MAX_UPLOAD_SIZE / 1024 / 1024}MB，请拆分后再试`)
+    return
+  }
+  excelBusy.value = true
+  try {
+    const res = await orderApi.parseSkuTemplate(file)
+    const rows = res.rows ?? []
+    const mismatches: { where: string; message: string }[] = (res.errors ?? []).map((e) => ({
+      where: e.row > 0 ? `第 ${e.row} 行` : '整张表',
+      message: e.message,
+    }))
+    const existingIds = new Set(blocks.value.map((b) => b.opt.styleId))
+    const skippedStyles = rows.length ? await appendStyles(rows.map((r) => r.styleId), { silent: true }) : new Map()
+    const blockByStyle = new Map(blocks.value.map((b) => [b.opt.styleId, b]))
+
+    const skippedCounts = new Map<string, number>()
+    const filledSkus = new Set<string>()
+    const touchedBlocks = new Set<StyleBlock>()
+
+    for (const row of rows) {
+      if (skippedStyles.has(row.styleId)) {
+        skippedCounts.set(row.styleId, (skippedCounts.get(row.styleId) ?? 0) + 1)
+        continue
+      }
+      const block = blockByStyle.get(row.styleId)
+      if (!block) {
+        mismatches.push({ where: row.styleId, message: '款式未能加入当前订单' })
+        continue
+      }
+      const sku = block.opt.skus.find((s) => s.id === row.styleSkuId)
+      if (!sku) {
+        mismatches.push({ where: block.opt.code, message: `SKU ${row.styleSkuId} 不在这个款里` })
+        continue
+      }
+      const color = block.opt.colors.find((c) => c.id === sku.colorId)
+      if (color && color.orderable === false) {
+        mismatches.push({ where: sku.code, message: color.reason ?? '这个颜色不能下' })
+        continue
+      }
+      if (sku.status === 0) {
+        mismatches.push({ where: sku.code, message: '这个 SKU 已停用' })
+        continue
+      }
+      block.qtys[sku.id] = row.qty
+      const val = valuesOf(block, sku.id)
+      if (canSeeOrderPrice.value && row.price != null) val.price = row.price
+      if (row.lineDueDate != null && row.lineDueDate !== '') val.lineDueDate = row.lineDueDate
+      filledSkus.add(sku.id)
+      touchedBlocks.add(block)
+    }
+
+    for (const [sid, count] of skippedCounts) {
+      const info = skippedStyles.get(sid)!
+      mismatches.push({ where: info.code, message: count > 1 ? `${info.reason}（跳过 ${count} 个 SKU）` : info.reason })
+    }
+
+    // 新加入但一行都没填进去的款撤回，不留空块
+    blocks.value = blocks.value.filter((b) => existingIds.has(b.opt.styleId) || touchedBlocks.has(b))
+    if (!blocks.value.length) orderLine.value = null
+
+    // 新加入的款如果所有已填 SKU 单价/行交期一致，同步到顶部输入框方便查看
+    for (const b of touchedBlocks) {
+      if (existingIds.has(b.opt.styleId)) continue
+      const activeIds = Object.entries(b.qtys).filter(([, q]) => q > 0).map(([k]) => k)
+      if (!activeIds.length) continue
+      if (canSeeOrderPrice.value) {
+        const prices = new Set(activeIds.map((k) => b.values[k]?.price ?? null))
+        if (prices.size === 1) b.unitPrice = [...prices][0] ?? null
+      }
+      const dates = new Set(activeIds.map((k) => b.values[k]?.lineDueDate ?? null))
+      if (dates.size === 1) b.lineDueDate = [...dates][0] ?? null
+    }
+
+    const n = filledSkus.size
+    if (mismatches.length > 0) {
+      excelReport.value = {
+        title: n > 0 ? `从 Excel 填：有 ${mismatches.length} 处对不上` : '从 Excel 填没有对上的行',
+        message: `${n > 0 ? `填了 ${n} 个 SKU；` : ''}下面 ${mismatches.length} 处对不上，已跳过。`,
+        items: mismatches,
+      }
+      excelReportVisible.value = true
+    } else if (n > 0) {
+      ElMessage.success(`填了 ${n} 个 SKU`)
+    } else {
+      ElMessage.info('文件里没有填数量的行')
+    }
+  } finally {
+    excelBusy.value = false
   }
 }
 
@@ -587,7 +717,19 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
       <div class="sec-bar">
         <h3 class="sec">款式</h3>
         <span class="summary num">合计 <strong>{{ formatQty(totalQty) }}</strong> 件<template v-if="canSeeOrderPrice"> · {{ head.currency }} <strong>{{ formatMoney(totalAmount) }}</strong></template></span>
+        <el-dropdown trigger="click" @command="onExcelCommand">
+          <el-button :loading="excelBusy">Excel<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="template" :disabled="!blocks.length || excelBusy" :title="blocks.length ? undefined : '先加款式，再导出模板'">
+                导出模板
+              </el-dropdown-item>
+              <el-dropdown-item command="fill" :disabled="excelBusy">从 Excel 填</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
         <el-button icon="Plus" @click="stylePicking = true">加款式</el-button>
+        <input ref="excelInputRef" type="file" accept=".xlsx" class="sr-only" @change="onExcelFile" />
       </div>
 
       <p v-if="!blocks.length" class="empty dim">还没加款式：点「加款式」从款式库挑，一个款一张矩阵</p>
@@ -645,7 +787,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
           </SkuMatrix>
           <el-collapse class="sku-values">
             <el-collapse-item :title="canSeeOrderPrice ? '逐 SKU 单价 / 行交期 / 备注' : '逐 SKU 行交期 / 备注'" name="sku-values">
-              <el-table :data="b.opt.skus.filter((sk) => (b.qtys[sk.id] ?? 0) > 0)" size="small">
+              <el-table :data="b.opt.skus.filter((sk) => (b.qtys[sk.id] ?? 0) > 0)" size="small" max-height="360">
                 <el-table-column label="SKU" min-width="170"><template #default="{ row }">{{ row.code }} · {{ row.sizeCode }}</template></el-table-column>
                 <el-table-column v-if="canSeeOrderPrice" label="单价" width="150"><template #default="{ row }"><el-input-number v-model="valuesOf(b, row.id).price" :min="0" :max="MAX_UNIT_PRICE" :precision="4" :controls="false" size="small" /></template></el-table-column>
                 <el-table-column label="行交期" width="175"><template #default="{ row }"><el-date-picker v-model="valuesOf(b, row.id).lineDueDate" type="date" value-format="YYYY-MM-DD" placeholder="同要求交期" size="small" /></template></el-table-column>
@@ -663,6 +805,17 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
     </div>
 
     <DataPick v-model="stylePicking" kind="style" :have="pickedStyleIds" :params="pickParams" @pick="onPickedStyles" />
+
+    <el-dialog v-model="excelReportVisible" :title="excelReport.title" width="min(560px, 94vw)" append-to-body>
+      <p class="excel-report-msg">{{ excelReport.message }}</p>
+      <el-table :data="excelReport.items" max-height="360">
+        <el-table-column prop="where" label="位置" min-width="110" class-name="code" />
+        <el-table-column prop="message" label="原因" min-width="260" />
+      </el-table>
+      <template #footer>
+        <el-button type="primary" @click="excelReportVisible = false">知道了</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -778,5 +931,22 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
 
 .size-price :deep(.el-input-number) {
   width: 76px;
+}
+
+.sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.excel-report-msg {
+  margin: 0 0 12px;
+  color: var(--lm-danger-text);
 }
 </style>

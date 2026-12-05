@@ -11,8 +11,9 @@ import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { PROCESS_MODE_FULL, type ScheduleBlock, type SchedulePrefill, type ScheduleQuote, type ScheduleStyle } from '@/types/order'
 import type { CapacityPreview } from '@/types/production'
-import { formatDate, formatMoney, formatPrice, formatQty } from '@/utils/format'
+import { formatMoney, formatPrice } from '@/utils/format'
 import { orNull } from '@/views/basic/common'
+import { formatCapacityHint } from '@/views/production/capacity/hint'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { createLatestRequest } from '@/utils/requestScope'
 import { useLatestRequest } from '@/composables/useLatestRequest'
@@ -36,7 +37,6 @@ const props = defineProps<{ orderId: string; companyId: string; productLine: str
 const emit = defineEmits<{ scheduled: [] }>()
 
 const modes = useDict('process_mode')
-const termsDict = useDict('prod_terms')
 
 interface BlockDraft {
   uid: number
@@ -50,7 +50,6 @@ interface BlockDraft {
   merchId: string | null
   merchName: string | null
   settleMethod: string | null
-  terms: string
   remark: string
   quote: ScheduleQuote | null
   quoting: boolean
@@ -101,7 +100,6 @@ function makeBlock(st: ScheduleStyle, pf: SchedulePrefill, fill: boolean): Block
     merchId: pf.merchId,
     merchName: pf.merchName,
     settleMethod: null,
-    terms: '',
     remark: '',
     quote: null,
     quoting: false,
@@ -190,7 +188,7 @@ watch(visible, async (on) => {
 const sameStyleCount = (b: BlockDraft) => blocks.value.filter((x) => x.style.styleId === b.style.styleId).length
 const hasMultiStyles = computed(() => new Set(blocks.value.map((b) => b.style.styleId)).size > 1)
 
-/** 把首块的加工厂、加工方式、生产跟单、条款套用到其余尚未选择加工厂的款式，并按各款档案重新取价 */
+/** 把首块的加工厂、加工方式、生产跟单套用到其余尚未选择加工厂的款式，并按各款档案重新取价 */
 async function applyToOtherStyles(src: BlockDraft) {
   if (!src.factoryId) {
     ElMessage.warning('请先为首款选择加工厂')
@@ -208,7 +206,6 @@ async function applyToOtherStyles(src: BlockDraft) {
     if (src.processMode) t.processMode = src.processMode
     t.merchId = src.merchId
     t.merchName = src.merchName
-    t.terms = src.terms
   }
   await Promise.all(targets.map((t) => requote(t, true)))
   if (customSettle) {
@@ -249,7 +246,7 @@ const remainSub = (itemId: string) => {
 
 const blockQty = (b: BlockDraft) => Object.values(b.qtys).reduce((s, q) => s + (q > 0 ? q : 0), 0)
 
-// ---------- 工厂产能（PRD 08.02）：选了加工厂、交期，看这家厂做这个款到交期还能排多少；排满了提交时后端拦住 ----------
+// ---------- 工厂产能（PRD 08.02，RFC 028 §1.5）：选了加工厂、交期，看这家厂做这个款到交期还能排多少；超了只提示、不拦 ----------
 /** 加工厂|款|交期 → 管它的产能（没登记是 []）；读不到不显示 */
 const capacities = ref(new Map<string, CapacityPreview[]>())
 const capacityKey = (b: BlockDraft) => (b.factoryId && b.dueDate ? `${b.factoryId}|${b.style.styleId}|${b.dueDate}` : '')
@@ -265,17 +262,8 @@ watch(
     }
   },
 )
-/** 这块的产能提示：这块的件数超了哪条，就说哪条 */
-function capacityHint(b: BlockDraft): { text: string; over: boolean } | null {
-  const rows = capacities.value.get(capacityKey(b)) ?? []
-  if (!rows.length) return null
-  const qty = blockQty(b)
-  const tight = rows.reduce((a, r) => (r.free < a.free ? r : a))
-  const name = tight.categoryName ? `「${tight.categoryName}」` : ''
-  const free = Math.max(tight.free, 0)
-  if (qty > free) return { text: `排不下：这家厂${name}到 ${formatDate(tight.until)} 只能再排 ${formatQty(free)} 件，这块 ${formatQty(qty)} 件。改交期、换工厂，或先改工厂产能`, over: true }
-  return { text: `产能：这家厂${name}到 ${formatDate(tight.until)} 还能排 ${formatQty(free)} 件（每天 ${formatQty(tight.dailyQty)} 件）`, over: false }
-}
+/** 这块的产能提示：超了琥珀色提示超出多少件，照样能排 */
+const capacityHint = (b: BlockDraft) => formatCapacityHint(capacities.value.get(capacityKey(b)) ?? [], blockQty(b))
 const activeBlocks = computed(() => blocks.value.filter((b) => blockQty(b) > 0))
 const footText = computed(() => {
   const n = activeBlocks.value.length
@@ -283,11 +271,6 @@ const footText = computed(() => {
   const buy = activeBlocks.value.filter((b) => b.processMode === PROCESS_MODE_FULL).length
   return `生成 ${n} 张生产单：外发加工单 ${n - buy} 张、成品采购单 ${buy} 张`
 })
-
-function addTerm(b: BlockDraft, value: string) {
-  const text = termsDict.options.value.find((o) => o.value === value)?.label
-  if (text) b.terms = b.terms ? `${b.terms}\n${text}` : text
-}
 
 function buildBlocks(): ScheduleBlock[] | null {
   if (!canSeeProductionPrice.value) return warn('排单需要确认加工价，请由有生产价格权限的人员办理')
@@ -310,7 +293,7 @@ function buildBlocks(): ScheduleBlock[] | null {
       dueDate: b.dueDate,
       merchId: b.merchId,
       settleMethod: b.settleMethod,
-      terms: orNull(b.terms),
+      terms: null,
       remark: orNull(b.remark),
       items: Object.entries(b.qtys)
         .map(([itemId, qty]) => ({ orderItemId: itemId, qty }))
@@ -393,7 +376,7 @@ async function submit() {
           </el-form-item>
           <el-form-item label="交期" required>
             <el-date-picker v-model="b.dueDate" type="date" value-format="YYYY-MM-DD" :clearable="false" />
-            <span v-if="capacityHint(b)" class="field-tip" :class="capacityHint(b)!.over ? 'danger-text' : 'dim'">{{ capacityHint(b)!.text }}</span>
+            <span v-if="capacityHint(b)" class="field-tip" :class="capacityHint(b)!.over ? 'warn-text' : 'dim'">{{ capacityHint(b)!.text }}</span>
           </el-form-item>
           <el-form-item label="生产跟单" required>
             <UserSelect v-model="b.merchId" :label="b.merchName" />
@@ -403,12 +386,6 @@ async function submit() {
           </el-form-item>
           <el-form-item label="备注">
             <el-input v-model="b.remark" maxlength="200" />
-          </el-form-item>
-          <el-form-item label="条款" class="full">
-            <el-input v-model="b.terms" type="textarea" :autosize="{ minRows: 1, maxRows: 4 }" maxlength="500" />
-            <el-select v-if="termsDict.enabled.value.length" class="terms-pick" size="small" filterable placeholder="填常用条款" :model-value="''" @change="addTerm(b, $event)">
-              <el-option v-for="t in termsDict.enabled.value" :key="t.value" :label="t.label" :value="t.value" />
-            </el-select>
           </el-form-item>
         </el-form>
 
@@ -463,13 +440,8 @@ async function submit() {
   line-height: 1.5;
 }
 
-.danger-text {
-  color: var(--lm-danger-text);
-}
-
-.terms-pick {
-  width: 180px !important;
-  margin-top: 6px;
+.warn-text {
+  color: var(--lm-pending-text);
 }
 
 .foot-text {

@@ -80,19 +80,14 @@ async function removeColor(c: StyleColor) {
   changed()
 }
 
-// ---------- 加颜色：每个颜色一张图 ----------
+// ---------- 加颜色：图选填（启用款式前补齐，RFC 028 §1.1） ----------
 const adding = ref<ColorDraft[]>([])
 const addingSkus = computed(() => adding.value.length * d.value.sizes.length)
 
 async function addColors() {
-  const missing = adding.value.filter((c) => !c.image).length
-  if (missing) {
-    ElMessage.warning(`还有 ${missing} 个颜色没传图`)
-    return
-  }
   working.value = true
   try {
-    await styleApi.addColors(props.styleId, adding.value.map((c) => ({ colorId: c.colorId, image: c.image! })))
+    await styleApi.addColors(props.styleId, adding.value.map((c) => ({ colorId: c.colorId, image: c.image })))
     const created = await styleApi.generateSkus(props.styleId, { colorIds: adding.value.map((c) => c.colorId) })
     ElMessage.success(`加了 ${adding.value.length} 个颜色，生成 ${created} 个 SKU`)
     adding.value = []
@@ -311,7 +306,7 @@ const emptyText = computed(() => (props.skus.length ? '没有符合条件的 SKU
         </template>
       </li>
     </ul>
-    <p v-else class="dim">还没有颜色：在下面挑颜色、每个传一张图，加上就按 颜色 × 尺码 生成 SKU</p>
+    <p v-else class="dim">还没有颜色：在下面挑颜色，加上就按 颜色 × 尺码 生成 SKU；启用款式前每个颜色要有图</p>
 
     <div v-if="canEdit" class="add">
       <ColorImages v-model="adding" :exclude="d.colors.map((c) => c.colorId)" />

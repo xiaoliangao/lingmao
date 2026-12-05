@@ -12,18 +12,22 @@ final class SkuCodes {
     /** 规格末尾的单位：去掉以后才是规格码（60cm → 60） */
     private static final Pattern UNIT_SUFFIX = Pattern.compile("(cm|mm|厘米|毫米|码)$", Pattern.CASE_INSENSITIVE);
     private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+    /** *、× 总是分隔；x/X 只分隔数字尺寸，不能把 XL、XXL、2XL 这类尺码切坏。 */
+    private static final Pattern DIMENSIONS = Pattern.compile("\\*|×|(?<=\\d|cm|mm|厘米|毫米|码)x(?=\\d)", Pattern.CASE_INSENSITIVE);
     /** 页面上新建的规格码：进 SKU 码，只收字母、数字、小数点。导入的照用领猫的，不查 */
     static final Pattern SPEC_CODE = Pattern.compile("^[A-Z0-9.]{1,16}$");
 
     private SkuCodes() {
     }
 
-    /** 规格 → 规格码：去掉空格和末尾的单位，转大写。"15 cm" → "15"，"60CM" → "60"；算完是空的返回 null */
+    /** 规格 → 规格码：去空白，按尺寸分隔符分段去末尾单位，以 X 连接并大写；尺码字母中的 X 保留，结果为空返回 null。 */
     static String specCodeOf(String spec) {
         if (spec == null) {
             return null;
         }
-        String code = UNIT_SUFFIX.matcher(WHITESPACE.matcher(spec).replaceAll("")).replaceAll("").toUpperCase(Locale.ROOT);
+        String code = DIMENSIONS.splitAsStream(WHITESPACE.matcher(spec).replaceAll(""))
+                .map(part -> UNIT_SUFFIX.matcher(part).replaceAll(""))
+                .filter(part -> !part.isEmpty()).collect(Collectors.joining("X")).toUpperCase(Locale.ROOT);
         return code.isEmpty() ? null : code;
     }
 

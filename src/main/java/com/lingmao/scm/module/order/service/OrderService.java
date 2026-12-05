@@ -15,6 +15,7 @@ import com.lingmao.scm.module.order.dto.OrderQuery;
 import com.lingmao.scm.module.order.dto.OrderReviewInfo;
 import com.lingmao.scm.module.order.dto.OrderRowVO;
 import com.lingmao.scm.module.order.dto.OrderSaveReq;
+import com.lingmao.scm.module.order.dto.OrderSkuTemplateParseVO;
 import com.lingmao.scm.module.order.dto.OrderStyleOptionVO;
 import com.lingmao.scm.module.order.dto.OrderTotals;
 import com.lingmao.scm.module.order.dto.ProductionProgress;
@@ -67,6 +68,12 @@ public interface OrderService {
     PageResult<StyleOrderRowVO> byStyle(long styleId, PageQuery page);
 
     byte[] importTemplate();
+
+    /** 已选款式一行一个启用 SKU 的 Excel 填数模板；无看价权限时不含单价列。 */
+    byte[] skuTemplate(List<Long> styleIds);
+
+    /** 只解析 Excel 填数，不保存；数量空、0 的跳过，其余行分别返回数据或原因。 */
+    OrderSkuTemplateParseVO parseSkuTemplate(MultipartFile file);
 
     /** 导入：同一个分单号一张草稿订单；有一行错整批不导（1003） */
     ImportResult importExcel(OrderImportHead head, MultipartFile file);

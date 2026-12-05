@@ -259,10 +259,6 @@ class ProductionIT {
     }
 
     /**
-     * 工厂产能（PRD 08.02，甲方 11-27 答 Q60）：这家厂登记每天 1 件（不分品类），交期前五十来天能做 50 件左右，排 100 件拦住、
-     * 一张都不建；改成每天 10 件就能排。草稿把交期提到后天（3 天 × 10 = 30 件 < 100）拦住；草稿自己不算进已排的
-     */
-    /**
      * 改价的档案价快照（V70）：A 单 38 审核后档案是 38；B 单改成 40（写原因），草稿时比档案现价 38，
      * 审核后 40 记进档案，详情还是"原来档案 38"（按快照），不是现价 40
      */
@@ -298,8 +294,9 @@ class ProductionIT {
                 new DocActionReq(productionOrderService.detail(prdId).getVersion(), null)));
     }
 
+    /** RFC 028 #10：超产仍能排、改草稿；预览继续准确反映负荷和缺口，排除当前草稿后不重复占量。 */
     @Test
-    void factoryCapacityBlocksSchedule() {
+    void factoryCapacityOnlyWarnsWhenSchedulingAndEditingDraft() {
         Fixture f = fixture();
         LocalDate commit = LocalDate.now().plusDays(60);
         long order = approvedOrder(f, commit);
@@ -309,27 +306,39 @@ class ProductionIT {
         cap.setDailyQty(1);
         long capId = capacityService.save(cap);
         var req = scheduleReq(f, order, commit.minusDays(10), Map.of(orderLine(order, f.skuM()), 60, orderLine(order, f.skuL()), 40));
-        assertThatThrownBy(() -> scheduleService.schedule(req))
-                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getData()).asString().contains("排满了", "这次 100 件"));
-        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM prd_order WHERE order_id = ?", Long.class, order)).isZero();
-
-        cap.setDailyQty(10);
-        assertThat(capacityService.save(cap)).isEqualTo(capId);
         long id = scheduleService.schedule(req).getFirst().id();
+        assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM prd_order WHERE order_id = ?", Long.class, order)).isEqualTo(1);
         assertThat(capacityService.preview(f.factory(), f.style(), commit.minusDays(10), null)).singleElement()
-                .satisfies(p -> assertThat(p.load()).isEqualTo(100));
+                .satisfies(p -> {
+                    assertThat(p.load()).isEqualTo(100);
+                    assertThat(p.free()).isNegative();
+                });
         assertThat(capacityService.preview(f.factory(), f.style(), commit.minusDays(10), id)).singleElement()
                 .satisfies(p -> assertThat(p.load()).isZero());
 
         ProductionSaveReq edit = saveReq(productionOrderService.detail(id));
         edit.setDueDate(LocalDate.now().plusDays(2));
-        assertThatThrownBy(() -> productionOrderService.update(id, edit))
-                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getMessage()).contains("排满了", "能做 30 件"));
-        edit.setDueDate(commit.minusDays(12));
         productionOrderService.update(id, edit);
+        assertThat(productionOrderService.detail(id).getDueDate()).isEqualTo(edit.getDueDate());
+        assertThat(capacityService.preview(f.factory(), f.style(), edit.getDueDate(), null)).singleElement()
+                .satisfies(p -> assertThat(p.free()).isNegative());
+        String factoryCode = "ITCAP" + ThreadLocalRandom.current().nextLong(1_000_000_000L);
+        long otherFactory = jdbcTemplate.queryForObject("""
+                INSERT INTO sup_supplier (code, name, short_name, status, settle_method, tax_pct)
+                VALUES (?, ?, ?, 'ACTIVE', 'MONTHLY', 3) RETURNING id""", Long.class, factoryCode, factoryCode, factoryCode);
+        jdbcTemplate.update("INSERT INTO sup_supplier_category (supplier_id, category) VALUES (?, 'GARMENT')", otherFactory);
+        cap.setFactoryId(otherFactory);
+        long otherCapId = capacityService.save(cap);
+        ProductionSaveReq switchFactory = saveReq(productionOrderService.detail(id));
+        switchFactory.setFactoryId(otherFactory);
+        productionOrderService.update(id, switchFactory);
+        assertThat(productionOrderService.detail(id).getFactoryId()).isEqualTo(otherFactory);
+        assertThat(capacityService.preview(otherFactory, f.style(), switchFactory.getDueDate(), null)).singleElement()
+                .satisfies(p -> assertThat(p.free()).isNegative());
         assertThat(capacityService.list(new com.lingmao.scm.module.production.dto.CapacityQuery()))
                 .anySatisfy(r -> assertThat(r.getId()).isEqualTo(capId));
         capacityService.delete(capId);
+        capacityService.delete(otherCapId);
     }
 
     /**

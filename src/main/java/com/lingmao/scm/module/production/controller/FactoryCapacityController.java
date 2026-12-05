@@ -24,7 +24,7 @@ import org.springframework.web.bind.annotation.RestController;
 import java.time.LocalDate;
 import java.util.List;
 
-/** 工厂产能（PRD 08.02，甲方 11-27 答 Q60）：理单、生产跟单每月登记，排单时排满了拦住 */
+/** 工厂产能（RFC 028 #10）：理单、生产跟单每月登记，排单时仅提示超出产能。 */
 @Tag(name = "工厂产能")
 @RestController
 @RequestMapping("/api/factory-capacities")
