@@ -39,5 +39,12 @@ export function useBomOwner() {
     return params
   })
 
-  return { ownerOf, canFill, canFillAny, pickParams }
+  /** 某一个块（DEV / PROD）对应的物料类型过滤条件，给块下方"+ 加一行"快速搜料用（RFC 030 §4） */
+  function pickParamsFor(owner: BomOwner): Record<string, string> {
+    const list = prodTypes.value.join(',')
+    if (owner === 'PROD') return { materialTypes: list || '-' }
+    return list ? { excludeMaterialTypes: list } : {}
+  }
+
+  return { ownerOf, canFill, canFillAny, pickParams, pickParamsFor }
 }

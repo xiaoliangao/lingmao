@@ -24,6 +24,7 @@ import {
   packName,
   type BomItem,
   type BomSku,
+  type BomSkuMode,
   type CostItemForm,
   type CostMode,
   type CostRow,
@@ -39,11 +40,29 @@ import {
 import { formatDateTime, formatMoney, formatPrice, formatQty } from '@/utils/format'
 import { ApiError } from '@/utils/request'
 import { confirmRemove, orNull } from '@/views/basic/common'
+import BomCopyDialog from './BomCopyDialog.vue'
+import BomCostCard from './BomCostCard.vue'
+import BomEditCell from './BomEditCell.vue'
 import BomImportDialog, { type BomImportApply } from './BomImportDialog.vue'
 import BomPartSelect from './BomPartSelect.vue'
+import BomQuickAdd from './BomQuickAdd.vue'
 import BomSkuCell from './BomSkuCell.vue'
+import BomSpecCell from './BomSpecCell.vue'
 import BomRowDialog, { type BomDraftRow } from './BomRowDialog.vue'
 import { BOM_OWNERS, BOM_OWNER_TITLE, useBomOwner, type BomOwner } from './bomOwner'
+import {
+  bomCostSummary,
+  centsToYuan,
+  cloneData,
+  copyRowsFromPack,
+  displayRefPrice,
+  formatFillDownMessage,
+  hasSkuRefPrice,
+  planFillDown,
+  rowCostCents,
+  sumRowsCostCents,
+  type BomInlineField,
+} from './bomTable'
 import TechPackFiles from './TechPackFiles.vue'
 
 /**
@@ -115,14 +134,35 @@ const draft = reactive({
 })
 
 const editable = computed(() => detail.value?.actions.includes('edit') ?? false)
-const { ownerOf: bomOwnerOf, canFill: canFillBom, canFillAny: canFillBomAny, pickParams: bomPickParams } = useBomOwner()
+const { ownerOf: bomOwnerOf, canFill: canFillBom, canFillAny: canFillBomAny, pickParams: bomPickParams, pickParamsFor: bomPickParamsFor } = useBomOwner()
 /** 物料清单分两块（RFC 012 §3，甲方 11-21 改分工）：开发填的主料和工艺、生产填的辅料，按物料类型分；没有这一块权限的只读 */
-const bomBlocks = computed(() => BOM_OWNERS.map((owner) => ({
-  owner,
-  title: BOM_OWNER_TITLE[owner],
-  rows: draft.bomItems.filter((b) => bomOwnerOf(b.materialType) === owner),
-  editable: editable.value && canFillBom(owner),
-})))
+const bomBlocks = computed(() => {
+  const firstColorId = detail.value?.colors[0]?.id ?? null
+  const baseSize = detail.value?.baseSize ?? ''
+  return BOM_OWNERS.map((owner) => {
+    const rows = draft.bomItems.filter((b) => bomOwnerOf(b.materialType) === owner)
+    return {
+      owner,
+      title: BOM_OWNER_TITLE[owner],
+      rows,
+      editable: editable.value && canFillBom(owner),
+      subtotal: centsToYuan(sumRowsCostCents(rows, firstColorId, baseSize)),
+    }
+  })
+})
+/** 页签顶部的预估单件成本卡（RFC 030 §3）：按草稿实时算，算法和后端 CostCalculator 一致 */
+const bomCost = computed(() =>
+  bomCostSummary(draft.bomItems, {
+    firstColorId: detail.value?.colors[0]?.id ?? null,
+    baseSize: detail.value?.baseSize ?? '',
+    costReady: costState.value === 'ready' && costDraftPackId.value === detail.value?.id,
+    costMode: draft.costMode,
+    buyPrice: draft.buyPrice,
+    buyPriceDefault: costData.value?.buyPriceDefault ?? null,
+    laborPrice: draft.laborPrice,
+    costItems: draft.costItems,
+  }),
+)
 /**
  * 两块连着编号（主料 1…n，辅料接着往下），存的时候也按这个顺序交：后端报"物料清单第 N 行"的 N 和页面上的 # 对得上
  * （原来各块从 1 编、交上去是混着的，报错行号对不上，走查 T-8a56c5）
@@ -218,20 +258,31 @@ function problemText(p: PublishProblem) {
   return item ? `第 ${p.row} 行 ${item.materialName}：${p.message}` : `第 ${p.row} 行：${p.message}`
 }
 const tpRoot = ref<HTMLElement>()
-const flashBomId = ref<string | null>(null)
+/**
+ * 正在直接改的格子、开着"⋯"菜单的行（RFC 030 §1、§6）。要声明在 loadPack 前面：
+ * 页签一建好就立即加载版本，loadPack 会清这两个，声明在后面会抛 "Cannot access before initialization"
+ */
+const editingCell = ref<{ block: BomOwner; rowId: string; field: BomInlineField } | null>(null)
+const openMenuRowId = ref<string | null>(null)
+const flashBomIds = ref<Set<string>>(new Set())
 let flashTimer: ReturnType<typeof setTimeout> | undefined
+async function flashRows(ids: string[], scrollFirst = false) {
+  flashBomIds.value = new Set(ids)
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => { flashBomIds.value = new Set() }, 2400)
+  if (scrollFirst && ids[0]) {
+    await nextTick()
+    tpRoot.value?.querySelector(`.bom-row-${CSS.escape(ids[0])}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  }
+}
 async function gotoProblem(p: PublishProblem) {
   const item = problemRowItem(p)
   if (!item) return
   subTab.value = 'bom'
   bomView.value = 'bom'
-  flashBomId.value = item.id
-  await nextTick()
-  tpRoot.value?.querySelector(`.bom-row-${CSS.escape(item.id)}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
-  clearTimeout(flashTimer)
-  flashTimer = setTimeout(() => { flashBomId.value = null }, 2400)
+  await flashRows([item.id], true)
 }
-const bomRowClass = ({ row }: { row: BomItem }) => `bom-row-${row.id}${row.id === flashBomId.value ? ' bom-flash' : ''}`
+const bomRowClass = ({ row }: { row: BomItem }) => `bom-row-${row.id}${flashBomIds.value.has(row.id) ? ' bom-flash' : ''}`
 
 async function loadPack(packId: string) {
   const read = packRequest.begin()
@@ -243,6 +294,8 @@ async function loadPack(packId: string) {
   costState.value = 'idle'
   loadError.value = null
   inspectedBomId.value = null
+  editingCell.value = null
+  openMenuRowId.value = null
   loading.value = true
   detail.value = null
   try {
@@ -501,7 +554,84 @@ function moveBomRow(rows: BomItem[], row: BomItem, step: -1 | 1) {
 }
 
 function removeBomRow(row: BomItem) {
-  draft.bomItems.splice(draft.bomItems.indexOf(row), 1)
+  const idx = draft.bomItems.indexOf(row)
+  if (idx !== -1) draft.bomItems.splice(idx, 1)
+  if (editingCell.value?.rowId === row.id) editingCell.value = null
+}
+
+/** 复制一行（RFC 030 §6）：插在当前行下面、闪一下 */
+function duplicateBomRow(row: BomItem) {
+  const idx = draft.bomItems.indexOf(row)
+  if (idx === -1) return
+  const copy: BomItem = { ...cloneData(row), id: String(--tempId), seq: 0 }
+  draft.bomItems.splice(idx + 1, 0, copy)
+  void flashRows([copy.id])
+}
+
+/** 表内直接编辑与往下填（RFC 030 §1）；editingCell、openMenuRowId 声明在 loadPack 前面 */
+watch([subTab, bomView, activePackId], () => {
+  editingCell.value = null
+  openMenuRowId.value = null
+})
+
+function isEditingCell(block: BomOwner, rowId: string, field: BomInlineField): boolean {
+  return editingCell.value?.block === block && editingCell.value.rowId === rowId && editingCell.value.field === field
+}
+function startEditCell(block: BomOwner, rowId: string, field: BomInlineField) {
+  editingCell.value = { block, rowId, field }
+}
+function cancelEditCell() {
+  editingCell.value = null
+}
+function isFieldInlineEditable(row: BomItem, field: BomInlineField): boolean {
+  if (field === 'usage') return row.usageMode !== 'BY_SIZE'
+  if (field === 'price') return !hasSkuRefPrice(row)
+  return true
+}
+function commitInlineEdit(
+  blk: { owner: BomOwner; rows: BomItem[] },
+  row: BomItem,
+  field: BomInlineField,
+  value: number | string | null,
+  moveNext: boolean,
+) {
+  if (field === 'usage') row.usageQty = value as number | null
+  else if (field === 'loss') row.lossPct = (value as number | null) ?? 0
+  else if (field === 'price') row.refPrice = value as number | null
+  else row.remark = value as string | null
+
+  if (moveNext) {
+    const idx = blk.rows.indexOf(row)
+    const nextRow = idx >= 0 ? blk.rows.slice(idx + 1).find((r) => isFieldInlineEditable(r, field)) : undefined
+    editingCell.value = nextRow ? { block: blk.owner, rowId: nextRow.id, field } : null
+  } else {
+    editingCell.value = null
+  }
+}
+function onFillDown(blk: { owner: BomOwner; rows: BomItem[] }, row: BomItem, field: BomInlineField) {
+  editingCell.value = null
+  const plan = planFillDown(blk.rows, row, field)
+  for (const target of plan.targets) {
+    if (field === 'usage') target.usageQty = row.usageQty
+    else if (field === 'loss') target.lossPct = row.lossPct
+    else if (field === 'price') target.refPrice = row.refPrice ?? null
+    else target.remark = row.remark
+  }
+  const valueText =
+    field === 'usage'
+      ? (row.usageQty == null ? '空' : formatPrice(row.usageQty))
+      : field === 'loss'
+        ? `${formatQty(row.lossPct)}%`
+        : field === 'price'
+          ? (row.refPrice == null ? '空' : formatPrice(row.refPrice))
+          : (row.remark ?? '空')
+  const feedback = formatFillDownMessage(field, valueText, plan)
+  if (feedback.ok) {
+    void flashRows(plan.targets.map((r) => r.id))
+    ElMessage.success(feedback.text)
+  } else {
+    ElMessage.info(feedback.text)
+  }
 }
 
 /** 一键填写（RFC 012 §5.5）：两块各自勾行，底下一个批量条，勾的行一起填用量或损耗。只改草稿，保存才算 */
@@ -549,6 +679,7 @@ async function fillBom(field: 'usage' | 'loss') {
 
 // ---------- 物料清单 ----------
 const bomDialogVisible = ref(false)
+const copyDialogVisible = ref(false)
 const editingBomIdx = ref<number | null>(null)
 const editingBomRow = computed(() => (editingBomIdx.value != null ? (draft.bomItems[editingBomIdx.value] ?? null) : null))
 const skuPicking = ref(false)
@@ -562,12 +693,16 @@ const importer = ref<InstanceType<typeof BomImportDialog>>()
 /** 选料弹窗里标"已加"的物料（同一块料能用在几个部位，照样能再勾） */
 const bomMaterialIds = computed(() => [...new Set(draft.bomItems.map((b) => b.materialId))])
 
-/** 物料的启用 SKU，"物料颜色"那一格的下拉用；按物料缓存，选料时带回来的直接放进来 */
+/** 物料的启用 SKU，"物料颜色"和"规格"格子的下拉用；按物料缓存，选料时带回来的直接放进来 */
 const materialSkuCache = new Map<string, Promise<MaterialGroupPickSku[]>>()
+const materialSkuMap = reactive<Record<string, MaterialGroupPickSku[]>>({})
 function materialSkusOf(materialId: string): Promise<MaterialGroupPickSku[]> {
   let hit = materialSkuCache.get(materialId)
   if (!hit) {
-    hit = materialApi.get(materialId).then((d) => d.skus)
+    hit = materialApi.get(materialId).then((d) => {
+      materialSkuMap[materialId] = d.skus
+      return d.skus
+    })
     hit.catch(() => materialSkuCache.delete(materialId))
     materialSkuCache.set(materialId, hit)
   }
@@ -581,7 +716,8 @@ async function onBomSkus(row: BomItem, skus: BomSku[]) {
   const read = loadedPackRead
   if (!d || !read?.current() || !skus.length) return
   try {
-    const [def] = await read.run(() => techPackApi.bomDefaults(d.id, [{ materialId: row.materialId, supplierId: row.supplierId, skuIds: skus.map((k) => k.materialSkuId) }]))
+    const skuIds = [...new Set(skus.map((k) => k.materialSkuId))]
+    const [def] = await read.run(() => techPackApi.bomDefaults(d.id, [{ materialId: row.materialId, supplierId: row.supplierId, skuIds }]))
     if (!def || !read.current()) return
     Object.assign(row, { refPrice: def.refPrice, priceSourceId: def.priceSourceId, priceTaxIncluded: def.priceTaxIncluded, priceFreightIncluded: def.priceFreightIncluded })
     const prices = new Map((def.skuPrices ?? []).map((p) => [p.materialSkuId, p.refPrice]))
@@ -590,17 +726,18 @@ async function onBomSkus(row: BomItem, skus: BomSku[]) {
     // 单价取不到不影响配料，保存时后端会再算
   }
 }
+
+/** 规格列按码换规格（RFC 030 §2）：更新配料方式和配料列表，再按同一套逻辑重取单价 */
+function onBomSpecChange(row: BomItem, patch: { skuMode: BomSkuMode; skus: BomSku[] }) {
+  row.skuMode = patch.skuMode
+  void onBomSkus(row, patch.skus)
+}
 /** 新加的行还没有 id：给一个负数当 row-key，保存时不发 id */
 let tempId = 0
 
 function bomEmptyText(owner: BomOwner, canEdit: boolean): string {
-  if (owner === 'DEV') return canEdit ? '还没有主料和工艺：点「从物料库选」加，或者从 BOM 表导入' : '这一版没有主料和工艺'
-  return canEdit ? '还没有辅料：点「从物料库选」加，或者从 BOM 表导入' : '还没有辅料，由生产填'
-}
-
-function openAddBom() {
-  editingBomIdx.value = null
-  bomDialogVisible.value = true
+  if (owner === 'DEV') return canEdit ? '还没有主料和工艺：点「从物料库选」或下方「+ 加一行」' : '这一版没有主料和工艺'
+  return canEdit ? '还没有辅料：点「从物料库选」或下方「+ 加一行」' : '还没有辅料，由生产填'
 }
 
 function openEditBom(idx: number) {
@@ -668,13 +805,15 @@ function onSaveBomRow(saved: BomDraftRow) {
  * （一个 SKU 就配上，几个规格的空着在"物料颜色"里挑）；有几个颜色的"随款色"，和款色同色的配上，配不上的空着标红。
  * 加完一起问一次默认值；弹窗底部选了部位的都填它（RFC 024 §5），没选的空着在表里选
  */
-async function onPickMaterials(rows: PickedRows) {
+async function onPickMaterials(rows: PickedRows, partOverride?: string) {
   const d = detail.value
   const read = loadedPackRead
   if (!d || !read?.current()) return
+  const initialPart = partOverride !== undefined ? partOverride : pickPart.value
   const added: BomItem[] = []
   for (const m of rows as MaterialGroupPickRow[]) {
     materialSkuCache.set(m.materialId, Promise.resolve(m.skus))
+    materialSkuMap[m.materialId] = m.skus
     const colored = new Set(m.skus.map((k) => k.colorId).filter(Boolean))
     const fixed = colored.size <= 1
     const toSku = (k: MaterialGroupPickSku, colorId: string | null): BomSku => {
@@ -703,7 +842,7 @@ async function onPickMaterials(rows: PickedRows) {
     added.push({
       id: String(--tempId),
       seq: 0,
-      part: pickPart.value,
+      part: initialPart,
       materialId: m.materialId,
       materialCode: m.code,
       materialName: m.name,
@@ -729,10 +868,11 @@ async function onPickMaterials(rows: PickedRows) {
     })
   }
   draft.bomItems.push(...added)
+  void flashRows(added.map((b) => b.id))
   try {
     const defaults = await read.run(() => techPackApi.bomDefaults(
       d.id,
-      added.map((b) => ({ materialId: b.materialId, supplierId: null, skuIds: b.skus.map((s) => s.materialSkuId) })),
+      added.map((b) => ({ materialId: b.materialId, supplierId: null, skuIds: [...new Set(b.skus.map((s) => s.materialSkuId))] })),
     ))
     if (!read.current()) return
     // 加行：整套带默认值（01 §3.9）
@@ -759,6 +899,55 @@ async function onPickMaterials(rows: PickedRows) {
   }
   const unmatched = added.filter((b) => !b.skus.length || (b.skuMode === 'BY_COLOR' && b.skus.length < d.colors.length)).length
   ElMessage.success(`加了 ${added.length} 行，选好部位、填上用量${unmatched ? `；${unmatched} 行有没配上的颜色，在「物料颜色」里挑` : ''}`)
+}
+
+function onQuickAddMaterial(row: MaterialGroupPickRow) {
+  void onPickMaterials([row], '')
+}
+
+/** 从别的款复制物料（RFC 030 §5）：按当前款颜色/尺码对齐后追加，再重取当前款单价（取不到留原价） */
+async function onCopyFromPack(payload: { styleId: string; styleCode: string; styleName: string; rows: BomItem[] }) {
+  const d = detail.value
+  const read = loadedPackRead
+  if (!d || !read?.current() || !payload.rows.length) return
+  const copied = copyRowsFromPack(payload.rows, { colors: d.colors, sizes: d.sizes }, () => String(--tempId))
+  draft.bomItems.push(...copied.rows)
+  void flashRows(copied.rows.map((r) => r.id), true)
+  try {
+    const defaults = await read.run(() =>
+      techPackApi.bomDefaults(
+        d.id,
+        copied.rows.map((b) => ({
+          materialId: b.materialId,
+          supplierId: b.supplierId,
+          skuIds: [...new Set(b.skus.map((s) => s.materialSkuId))],
+        })),
+      ),
+    )
+    if (!read.current()) return
+    defaults.forEach((def, i) => {
+      const row = draft.bomItems.find((b) => b.id === copied.rows[i]?.id)
+      if (!row || !def) return
+      const prices = new Map((def.skuPrices ?? []).map((p) => [p.materialSkuId, p.refPrice]))
+      if (def.refPrice != null) {
+        Object.assign(row, {
+          refPrice: def.refPrice,
+          priceSourceId: def.priceSourceId,
+          priceTaxIncluded: def.priceTaxIncluded,
+          priceFreightIncluded: def.priceFreightIncluded,
+        })
+      }
+      row.skus.forEach((sk) => {
+        if (prices.has(sk.materialSkuId)) sk.refPrice = prices.get(sk.materialSkuId)!
+        else if (def.refPrice != null) sk.refPrice = null
+      })
+    })
+  } catch {
+    if (!read.current()) return
+    // 取不到当前款现价时保留来源版本的单价
+  }
+  const suffix = copied.unmatchedColorRows ? `；${copied.unmatchedColorRows} 行有款色没对上，在「物料颜色」里挑` : ''
+  ElMessage.success(`从 ${payload.styleCode} 带过来 ${copied.rows.length} 行${suffix}`)
 }
 
 /**
@@ -804,12 +993,25 @@ async function onImport(payload: BomImportApply) {
 
 /** 用量一格：统一的一个数，分码的"2.1–2.5" */
 function usageText(b: BomItem): string {
-  if (b.usageMode === 'UNIFORM') return b.usageQty == null ? '—' : formatQty(b.usageQty)
+  if (b.usageMode === 'UNIFORM') return b.usageQty == null ? '—' : formatPrice(b.usageQty)
   const values = Object.values(b.sizeUsages).filter((v) => v != null)
   if (!values.length) return '—'
   const min = Math.min(...values)
   const max = Math.max(...values)
-  return min === max ? formatQty(min) : `${formatQty(min)}–${formatQty(max)}`
+  return min === max ? formatPrice(min) : `${formatPrice(min)}–${formatPrice(max)}`
+}
+
+function bySizeUsageTitle(b: BomItem, canEdit: boolean): string {
+  const range = usageText(b)
+  const u = units.labelOf(b.unit)
+  const detailText = range === '—' ? '未填' : `${range}${u ? ` ${u}` : ''}`
+  return canEdit ? `分码用量：${detailText}，点开改` : `分码用量：${detailText}`
+}
+
+function rowDisplayPriceText(b: BomItem): string {
+  const d = detail.value
+  const price = displayRefPrice(b, d?.colors[0]?.id ?? null, d?.baseSize ?? '')
+  return price == null ? '—' : formatPrice(price)
 }
 
 /** 配料摘要里要标红的：随款色少配了的颜色、停用的 SKU（生效时会被拦，先标出来） */
@@ -837,19 +1039,12 @@ function bomProblems(b: BomItem): string[] {
   return out
 }
 
-/** 单件成本：草稿上按输入即时算（保存后以后端为准）。基码用量 ×（1 + 损耗）× 单价；随款色取第一个款色的 SKU 价，随尺码取基码的 */
+/** 单件成本：与后端 CostCalculator 相同的精确十进制算法（每行 HALF_UP 到分） */
 function unitCostOf(b: BomItem): number | null {
-  if (!editable.value) return b.unitCost ?? null
   const d = detail.value
-  if (!d || b.source !== 'PURCHASE') return null
-  const usage = b.usageMode === 'UNIFORM' ? b.usageQty : b.sizeUsages[d.baseSize]
-  if (usage == null) return null
-  const firstColor = d.colors[0]?.id ?? null
-  const sku = b.skus.find(
-    (s) => (s.colorId == null || s.colorId === firstColor) && (s.sizeCode == null || s.sizeCode === d.baseSize),
-  )
-  const price = sku?.refPrice ?? b.refPrice
-  return price == null ? null : usage * (1 + b.lossPct / 100) * price
+  if (!d) return b.unitCost ?? null
+  const cents = rowCostCents(b, d.colors[0]?.id ?? null, d.baseSize)
+  return cents == null ? null : centsToYuan(cents)
 }
 
 /** "按颜色"视图（01 §4.4）：这个颜色实际要用的每个物料 SKU 和各码用量，一个 SKU 一行（随尺码的按码拆开） */
@@ -994,10 +1189,18 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
         <el-tabs v-model="subTab" :inert="saving || loading">
           <!-- 物料清单 -->
           <el-tab-pane :label="`物料清单（${draft.bomItems.length}）`" name="bom">
+            <BomCostCard
+              v-if="canSeeCost"
+              :summary="bomCost"
+              :base-size="detail.baseSize"
+              :first-color-name="detail.colors[0]?.name ?? null"
+              @open-cost="subTab = 'cost'"
+            />
+
             <div class="sub-toolbar">
               <template v-if="editable && canFillBomAny">
                 <el-button type="primary" size="small" icon="Plus" @click="openMaterialPick">从物料库选</el-button>
-                <el-button size="small" @click="openAddBom">加一行</el-button>
+                <el-button size="small" icon="CopyDocument" @click="copyDialogVisible = true">从别的款复制</el-button>
                 <el-button size="small" icon="Upload" @click="importer?.open()">从 BOM 表导入</el-button>
               </template>
               <el-segmented v-model="bomView" size="small" :options="[{ label: '物料清单', value: 'bom' }, { label: '按颜色', value: 'color' }]" />
@@ -1028,7 +1231,12 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
 
             <template v-if="bomView === 'bom'">
             <section v-for="blk in bomBlocks" :key="blk.owner" class="bom-block" :data-testid="`bom-block-${blk.owner}`">
-            <h4 class="bom-block-title">{{ blk.title }} <span class="dim">{{ blk.rows.length }} 行<template v-if="editable && !blk.editable"> · 你没有这一块的权限，只能看</template></span></h4>
+            <div class="bom-block-head">
+              <h4 class="bom-block-title">{{ blk.title }} <span class="dim">{{ blk.rows.length }} 行<template v-if="editable && !blk.editable"> · 你没有这一块的权限，只能看</template></span></h4>
+              <span v-if="canSeeCost" class="bom-block-subtotal num" :data-testid="`bom-subtotal-${blk.owner}`">
+                <span class="dim">小计</span> ¥{{ formatMoney(blk.subtotal) }}
+              </span>
+            </div>
             <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" :row-class-name="bomRowClass" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
               <el-table-column v-if="blk.editable" type="selection" width="36" />
               <el-table-column type="expand" width="32">
@@ -1057,14 +1265,14 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                           <tr><th v-for="sz in detail.sizes" :key="sz" class="num">{{ sz }}</th></tr>
                         </thead>
                         <tbody>
-                          <tr><td v-for="sz in detail.sizes" :key="sz" class="num">{{ row.sizeUsages[sz] == null ? '—' : formatQty(row.sizeUsages[sz]) }}</td></tr>
+                          <tr><td v-for="sz in detail.sizes" :key="sz" class="num">{{ row.sizeUsages[sz] == null ? '—' : formatPrice(row.sizeUsages[sz]) }}</td></tr>
                         </tbody>
                       </table>
                     </div>
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="#" width="40" class-name="num">
+              <el-table-column label="#" width="48" class-name="num">
                 <template #default="{ $index }">{{ bomStart(blk.owner) + $index + 1 }}</template>
               </el-table-column>
               <el-table-column label="" width="48">
@@ -1084,45 +1292,173 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                   {{ row.materialName }}
                 </template>
               </el-table-column>
-              <el-table-column label="物料颜色" min-width="200" :show-overflow-tooltip="false">
+              <el-table-column label="规格" min-width="220" :show-overflow-tooltip="false">
+                <template #default="{ row }">
+                  <BomSpecCell
+                    :row="row as BomItem"
+                    :sizes="detail.sizes"
+                    :base-size="detail.baseSize"
+                    :colors="detail.colors"
+                    :editable="blk.editable"
+                    :can-see-cost="canSeeCost"
+                    :part-label="bomParts.labelOf((row as BomItem).part)"
+                    :cached-skus="materialSkuMap[(row as BomItem).materialId]"
+                    :load="materialSkusOf"
+                    @change="(patch) => onBomSpecChange(row as BomItem, patch)"
+                  />
+                </template>
+              </el-table-column>
+              <el-table-column label="物料颜色" min-width="190" :show-overflow-tooltip="false">
                 <template #default="{ row }">
                   <BomSkuCell :row="row as BomItem" :colors="detail.colors" :editable="blk.editable" :load="materialSkusOf" @change="(skus: BomSku[]) => onBomSkus(row as BomItem, skus)" />
                   <div v-for="p in bomProblems(row as BomItem)" :key="p" class="danger small">{{ p }}</div>
                 </template>
               </el-table-column>
-              <el-table-column label="用量" width="96" class-name="num" align="right">
-                <template #default="{ row }">{{ usageText(row as BomItem) }}</template>
+              <el-table-column label="用量" width="108" class-name="num" align="right" :show-overflow-tooltip="false">
+                <template #default="{ row }">
+                  <template v-if="(row as BomItem).usageMode === 'BY_SIZE'">
+                    <button
+                      v-if="blk.editable"
+                      type="button"
+                      class="cell-dialog-btn"
+                      :title="bySizeUsageTitle(row as BomItem, true)"
+                      @click="openEditBom(draft.bomItems.indexOf(row as BomItem))"
+                    >
+                      分码
+                    </button>
+                    <span v-else class="dim" :title="bySizeUsageTitle(row as BomItem, false)">分码</span>
+                  </template>
+                  <BomEditCell
+                    v-else
+                    :model-value="(row as BomItem).usageQty"
+                    :editable="blk.editable"
+                    :editing="isEditingCell(blk.owner, (row as BomItem).id, 'usage')"
+                    field="usage"
+                    label="用量"
+                    :display-text="(row as BomItem).usageQty == null ? '' : formatPrice((row as BomItem).usageQty)"
+                    :suffix="units.labelOf((row as BomItem).unit)"
+                    :can-fill-down="(row as BomItem).usageQty != null"
+                    @start="startEditCell(blk.owner, (row as BomItem).id, 'usage')"
+                    @commit="(v, move) => commitInlineEdit(blk, row as BomItem, 'usage', v, move)"
+                    @cancel="cancelEditCell"
+                    @fill-down="onFillDown(blk, row as BomItem, 'usage')"
+                  />
+                </template>
               </el-table-column>
-              <el-table-column label="单位" width="56">
-                <template #default="{ row }">{{ units.labelOf(row.unit) }}</template>
+              <el-table-column label="损耗" width="76" class-name="num" align="right" :show-overflow-tooltip="false">
+                <template #default="{ row }">
+                  <BomEditCell
+                    :model-value="(row as BomItem).lossPct"
+                    :editable="blk.editable"
+                    :editing="isEditingCell(blk.owner, (row as BomItem).id, 'loss')"
+                    field="loss"
+                    label="损耗"
+                    :display-text="formatQty((row as BomItem).lossPct)"
+                    suffix="%"
+                    :can-fill-down="true"
+                    @start="startEditCell(blk.owner, (row as BomItem).id, 'loss')"
+                    @commit="(v, move) => commitInlineEdit(blk, row as BomItem, 'loss', v, move)"
+                    @cancel="cancelEditCell"
+                    @fill-down="onFillDown(blk, row as BomItem, 'loss')"
+                  />
+                </template>
               </el-table-column>
-              <el-table-column label="损耗 %" width="66" class-name="num" align="right">
-                <template #default="{ row }">{{ formatQty(row.lossPct) }}</template>
-              </el-table-column>
-              <el-table-column label="来源" width="80">
+              <el-table-column label="来源" width="74">
                 <template #default="{ row }">{{ MATERIAL_SOURCE_LABEL[(row as BomItem).source] }}</template>
               </el-table-column>
               <el-table-column label="供应商" min-width="100">
                 <template #default="{ row }">{{ row.supplierName ?? '—' }}</template>
               </el-table-column>
-              <el-table-column v-if="canSeeCost" label="参考单价" width="86" class-name="num" align="right">
-                <template #default="{ row }">{{ row.refPrice == null ? '—' : formatPrice(row.refPrice) }}</template>
+              <el-table-column v-if="canSeeCost" label="参考单价" width="94" class-name="num" align="right" :show-overflow-tooltip="false">
+                <template #default="{ row }">
+                  <template v-if="hasSkuRefPrice(row as BomItem)">
+                    <button
+                      v-if="blk.editable"
+                      type="button"
+                      class="cell-dialog-btn num"
+                      title="配料有单独单价，点开改"
+                      @click="openEditBom(draft.bomItems.indexOf(row as BomItem))"
+                    >
+                      {{ rowDisplayPriceText(row as BomItem) }}
+                    </button>
+                    <span v-else class="num" title="配料有单独单价">{{ rowDisplayPriceText(row as BomItem) }}</span>
+                  </template>
+                  <BomEditCell
+                    v-else
+                    :model-value="(row as BomItem).refPrice"
+                    :editable="blk.editable"
+                    :editing="isEditingCell(blk.owner, (row as BomItem).id, 'price')"
+                    field="price"
+                    label="参考单价"
+                    :display-text="(row as BomItem).refPrice == null ? '' : formatPrice((row as BomItem).refPrice)"
+                    :can-fill-down="(row as BomItem).refPrice != null"
+                    @start="startEditCell(blk.owner, (row as BomItem).id, 'price')"
+                    @commit="(v, move) => commitInlineEdit(blk, row as BomItem, 'price', v, move)"
+                    @cancel="cancelEditCell"
+                    @fill-down="onFillDown(blk, row as BomItem, 'price')"
+                  />
+                </template>
               </el-table-column>
-              <el-table-column v-if="canSeeCost" label="单件成本" width="86" class-name="num" align="right">
+              <el-table-column v-if="canSeeCost" label="单件成本" width="88" class-name="num" align="right">
                 <template #default="{ row }">{{ unitCostOf(row as BomItem) == null ? '—' : formatMoney(unitCostOf(row as BomItem)) }}</template>
               </el-table-column>
-              <el-table-column label="备注" min-width="100">
-                <template #default="{ row }">{{ row.remark ?? '' }}</template>
+              <el-table-column label="备注" min-width="110" :show-overflow-tooltip="false">
+                <template #default="{ row }">
+                  <BomEditCell
+                    :model-value="(row as BomItem).remark"
+                    :editable="blk.editable"
+                    :editing="isEditingCell(blk.owner, (row as BomItem).id, 'remark')"
+                    field="remark"
+                    label="备注"
+                    align="left"
+                    :maxlength="255"
+                    :display-text="(row as BomItem).remark ?? ''"
+                    :can-fill-down="Boolean((row as BomItem).remark?.trim())"
+                    @start="startEditCell(blk.owner, (row as BomItem).id, 'remark')"
+                    @commit="(v, move) => commitInlineEdit(blk, row as BomItem, 'remark', v, move)"
+                    @cancel="cancelEditCell"
+                    @fill-down="onFillDown(blk, row as BomItem, 'remark')"
+                  />
+                </template>
               </el-table-column>
-              <el-table-column v-if="blk.editable" label="" width="164" align="right" fixed="right" :show-overflow-tooltip="false">
+              <el-table-column v-if="blk.editable" label="" width="136" align="right" fixed="right" :show-overflow-tooltip="false">
                 <template #default="{ row, $index }">
-                  <el-button link size="small" :disabled="$index === 0" aria-label="上移" @click="moveBomRow(blk.rows, row as BomItem, -1)"><el-icon><Top /></el-icon></el-button>
-                  <el-button link size="small" :disabled="$index === blk.rows.length - 1" aria-label="下移" @click="moveBomRow(blk.rows, row as BomItem, 1)"><el-icon><Bottom /></el-icon></el-button>
-                  <el-button link size="small" @click="openEditBom(draft.bomItems.indexOf(row as BomItem))">改</el-button>
-                  <el-button link type="danger" size="small" @click="removeBomRow(row as BomItem)">删</el-button>
+                  <div class="bom-row-ops" :class="{ 'is-open': openMenuRowId === (row as BomItem).id }">
+                    <el-button link size="small" class="op-icon" title="复制一行" aria-label="复制一行" @click="duplicateBomRow(row as BomItem)">
+                      <el-icon><CopyDocument /></el-icon>
+                    </el-button>
+                    <el-button link size="small" class="op-icon" title="修改" aria-label="修改" @click="openEditBom(draft.bomItems.indexOf(row as BomItem))">
+                      <el-icon><Edit /></el-icon>
+                    </el-button>
+                    <el-button link type="danger" size="small" class="op-icon" title="删除" aria-label="删除" @click="removeBomRow(row as BomItem)">
+                      <el-icon><Delete /></el-icon>
+                    </el-button>
+                    <el-dropdown
+                      trigger="click"
+                      @visible-change="(on: boolean) => (openMenuRowId = on ? (row as BomItem).id : openMenuRowId === (row as BomItem).id ? null : openMenuRowId)"
+                      @command="(cmd: string) => moveBomRow(blk.rows, row as BomItem, cmd === 'up' ? -1 : 1)"
+                    >
+                      <el-button link size="small" class="op-icon" title="更多操作" aria-label="更多操作">
+                        <el-icon><MoreFilled /></el-icon>
+                      </el-button>
+                      <template #dropdown>
+                        <el-dropdown-menu>
+                          <el-dropdown-item command="up" :disabled="$index === 0">上移</el-dropdown-item>
+                          <el-dropdown-item command="down" :disabled="$index === blk.rows.length - 1">下移</el-dropdown-item>
+                        </el-dropdown-menu>
+                      </template>
+                    </el-dropdown>
+                  </div>
                 </template>
               </el-table-column>
             </el-table>
+            <BomQuickAdd
+              v-if="blk.editable"
+              :owner="blk.owner"
+              :type-params="bomPickParamsFor(blk.owner)"
+              :existing-material-ids="bomMaterialIds"
+              @pick="onQuickAddMaterial"
+            />
             </section>
             <BatchBar v-if="editable" :rows="bomPicked" unit="行" :row-name="(r: BomItem) => r.materialName" @clear="clearBomSelection">
               <el-button size="small" @click="fillBom('usage')">填用量</el-button>
@@ -1321,12 +1657,20 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
       :editing-row="editingBomRow"
       @save="onSaveBomRow"
     />
-    <DataPick v-model="skuPicking" kind="material" :have="bomMaterialIds" :params="bomPickParams" @pick="onPickMaterials">
+    <DataPick v-model="skuPicking" kind="material" :have="bomMaterialIds" :params="bomPickParams" @pick="(rows) => onPickMaterials(rows)">
       <template #footer-extra>
         <span class="dim pick-part-label">部位</span>
         <BomPartSelect v-model="pickPart" class="pick-part" clearable placeholder="不选就在表里选" />
       </template>
     </DataPick>
+
+    <BomCopyDialog
+      v-if="detail"
+      v-model="copyDialogVisible"
+      :current-style-id="styleId"
+      :existing-material-ids="bomMaterialIds"
+      @copy="onCopyFromPack"
+    />
 
     <BomImportDialog v-if="detail" ref="importer" :pack-id="detail.id" :existing="draft.bomItems.filter((b) => canFillBom(bomOwnerOf(b.materialType))).length" :can-see-cost="canSeeCost" :recognizable="detail.bomRecognizable" @apply="onImport" />
   </div>
@@ -1343,8 +1687,21 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
 }
 
 .bom-block + .bom-block { margin-top: 20px; }
-.bom-block-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
+.bom-block-head { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 8px; margin-bottom: 8px; }
+.bom-block-title { margin: 0; font-size: 14px; font-weight: 600; }
 .bom-block-title .dim { margin-left: 6px; font-weight: 400; font-size: 12.5px; }
+.bom-block-subtotal { font-size: 13px; font-weight: 600; color: var(--lm-ink); }
+.bom-block-subtotal .dim { margin-right: 4px; font-weight: 400; font-size: 12px; }
+.cell-dialog-btn { padding: 0; font: inherit; color: var(--lm-accent); cursor: pointer; background: none; border: 0; border-bottom: 1px dashed var(--lm-line-strong); }
+.cell-dialog-btn:hover { color: var(--lm-accent-2); }
+.bom-row-ops { display: flex; align-items: center; justify-content: flex-end; gap: 2px; opacity: 0; transition: opacity 0.12s var(--lm-ease); }
+:deep(.el-table__row:hover) .bom-row-ops,
+:deep(.el-table__row.hover-row) .bom-row-ops,
+:deep(.el-table__row:focus-within) .bom-row-ops,
+.bom-row-ops.is-open { opacity: 1; }
+.bom-row-ops .op-icon { width: 26px; height: 26px; padding: 0; }
+.bom-row-ops :deep(.el-button.is-link:last-child) { margin-right: 0; }
+.bom-row-ops :deep(.el-button + .el-button) { margin-left: 0; }
 .bom-inspector { display: flex; flex-wrap: wrap; align-items: center; gap: 20px; padding: 12px; margin-bottom: 12px; border: 1px solid var(--lm-line-soft); border-radius: var(--lm-radius); }
 .bom-style-image { display: flex; flex-direction: column; gap: 6px; min-width: 140px; max-width: 220px; }
 .bom-style-image .el-image { width: 120px; height: 120px; }

@@ -265,7 +265,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(STYLE_STATUS).map(([k, v]
       <el-button @click="router.push('/styles')">回款式列表</el-button>
     </BlankState>
 
-    <div v-else-if="s" class="page detail">
+    <div v-else-if="s" class="page detail" :class="{ wide: tab === 'techpack' }">
       <div class="body">
         <div v-if="unmatchedNames" class="unmatched">
           <span>新颜色 {{ unmatchedNames }} 还没配料，订单不能下这个颜色</span>
@@ -333,7 +333,8 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(STYLE_STATUS).map(([k, v]
         </el-tabs>
       </div>
 
-      <aside class="aside">
+      <!-- 资料包页签不出右边这栏：物料清单要整宽（RFC 030），主图在物料清单右上的料卡里有 -->
+      <aside v-show="tab !== 'techpack'" class="aside">
         <section class="panel">
           <div class="panel-head">主图<span class="acts dim">第一个有图的颜色的图</span></div>
           <div class="panel-body">
@@ -388,6 +389,10 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(STYLE_STATUS).map(([k, v]
   grid-template-columns: minmax(0, 1fr) 300px;
   gap: 20px;
   align-items: start;
+}
+
+.detail.wide {
+  grid-template-columns: minmax(0, 1fr);
 }
 
 @media (max-width: 1280px) {
