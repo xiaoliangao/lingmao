@@ -1,6 +1,7 @@
 package com.lingmao.scm.module.dev.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
+import com.lingmao.scm.module.dev.dto.SampleColorAlias;
 import com.lingmao.scm.module.dev.dto.SampleColorInput;
 import com.lingmao.scm.module.dev.dto.SampleColorVO;
 import com.lingmao.scm.module.dev.entity.SampleColor;
@@ -36,6 +37,14 @@ public interface SampleColorMapper extends BaseMapper<SampleColor> {
             GROUP BY sc.name ORDER BY max(sc.name_used_at) DESC, sc.name LIMIT 10
             """)
     List<String> recentNames(@Param("colorId") long colorId);
+
+    /** 所有样衣上起过的名字（只要启用的颜色），最近起的在前；选颜色时按名字搜用 */
+    @Select("""
+            SELECT sc.color_id, sc.name FROM dev_sample_color sc JOIN bas_color c ON c.id = sc.color_id
+            WHERE sc.name IS NOT NULL AND c.status = 1
+            GROUP BY sc.color_id, sc.name ORDER BY max(sc.name_used_at) DESC, sc.name LIMIT 2000
+            """)
+    List<SampleColorAlias> aliases();
 
     @Insert("""
             <script>

@@ -120,6 +120,15 @@ public class ColorServiceImpl implements ColorService {
         return colorMapper.selectByIds(ids).stream().collect(Collectors.toMap(Color::getId, Function.identity()));
     }
 
+    @Override
+    public Map<String, Color> byNames(Collection<String> names) {
+        if (names == null || names.isEmpty()) {
+            return Map.of();
+        }
+        return colorMapper.selectList(new LambdaQueryWrapper<Color>().in(Color::getName, names)).stream()
+                .collect(Collectors.toMap(Color::getName, Function.identity()));
+    }
+
     /** 名称唯一（排除自己）；色系查字典。old 是修改前的（新建传 null），用来放过没改的停用色系 */
     private void fill(Color color, ColorSaveReq req, Color old) {
         String name = Texts.trim(req.getName());

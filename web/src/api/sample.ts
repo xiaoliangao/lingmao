@@ -1,7 +1,7 @@
 import { http, snapshotRequestBody, type RequestOptions } from '@/utils/request'
 import type { PageResult, FileVO } from '@/types/system'
 import type { Attachment, DocActionReq } from '@/types/biz'
-import type { SampleDetail, SampleForm, SampleQuery, SampleRow, SampleStyleDraft } from '@/types/sample'
+import type { SampleColorAlias, SampleDetail, SampleForm, SampleQuery, SampleRow, SampleStyleDraft } from '@/types/sample'
 import type { StyleCreateResult } from '@/types/style'
 import type { StyleCreateForm } from './style'
 import { attachmentBody } from './basic'
@@ -31,6 +31,8 @@ export const sampleApi = {
   styleDraft: (id: string) => http.get<SampleStyleDraft>(`${base}/${id}/style-draft`),
   /** 别的样衣给这个颜色起过的名字，最近用的在前、最多 10 个（RFC 023 §11）；改名时给人挑 */
   colorNames: (colorId: string) => http.get<string[]>(`${base}/color-names`, { colorId }),
+  /** 所有样衣上给颜色起过的名字（启用的颜色），最近的在前、最多 2000 条（RFC 024 §9）；选颜色时按名字搜。要 dev:sample:list */
+  colorAliases: () => http.get<SampleColorAlias[]>(`${base}/color-aliases`),
   /** 转成款式：请求体同新建款式 */
   convert: (id: string, { images, colors, ...data }: StyleCreateForm) =>
     http.post<StyleCreateResult>(`${base}/${id}/convert`, {

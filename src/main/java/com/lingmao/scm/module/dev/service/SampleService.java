@@ -4,6 +4,7 @@ import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
+import com.lingmao.scm.module.dev.dto.SampleColorAlias;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
 import com.lingmao.scm.module.dev.dto.SampleDetailVO;
 import com.lingmao.scm.module.dev.dto.SampleQuery;
@@ -21,6 +22,9 @@ public interface SampleService {
     PageResult<SampleRowVO> page(SampleQuery query);
 
     List<String> colorNames(long colorId);
+
+    /** 所有样衣上给颜色起过的名字（启用的颜色），最近的在前，最多 2000 条（RFC 024 §9） */
+    List<SampleColorAlias> colorAliases();
 
     /** 不存在、不在数据范围里都是 404 */
     SampleDetailVO detail(long id);

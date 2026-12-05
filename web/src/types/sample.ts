@@ -87,6 +87,12 @@ export interface SampleColor {
   status: number
 }
 
+/** 某个样衣给基础颜色起过的名字（RFC 024 §9）：选颜色时按它也能搜到这个颜色 */
+export interface SampleColorAlias {
+  colorId: string
+  name: string
+}
+
 /** 样衣表单上的一个颜色：name 空 = 跟着基础资料，填了 = 只在这个样衣上这么叫，不改基础资料 */
 export interface SampleColorForm {
   colorId: string

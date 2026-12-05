@@ -7,6 +7,7 @@ import com.lingmao.scm.TestStyleColors;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
+import com.lingmao.scm.module.dev.dto.SampleColorAlias;
 import com.lingmao.scm.module.dev.dto.SampleColorInput;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
 import com.lingmao.scm.module.dev.dto.SampleDetailVO;
@@ -121,6 +122,7 @@ class SampleIT {
         req.setColors(List.of(new SampleColorInput(blue, null), new SampleColorInput(red, "莓红")));
         sampleService.update(created.id(), req);
         assertThat(sampleService.colorNames(red)).containsExactly("暗红", "莓红");
+        assertThat(sampleService.colorAliases()).contains(new SampleColorAlias(red, "暗红"), new SampleColorAlias(red, "莓红"));
         sampleService.delete(another.id());
         // 一个样衣转两个款
         StyleCreateResult a = sampleService.convert(created.id(), styleReq(draft, "ITSA" + s));

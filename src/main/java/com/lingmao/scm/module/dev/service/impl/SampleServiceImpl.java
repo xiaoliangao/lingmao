@@ -21,6 +21,7 @@ import com.lingmao.scm.module.biz.entity.Attachment;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
+import com.lingmao.scm.module.dev.dto.SampleColorAlias;
 import com.lingmao.scm.module.dev.dto.SampleColorInput;
 import com.lingmao.scm.module.dev.dto.SampleColorVO;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
@@ -52,6 +53,7 @@ import java.time.Clock;
 import java.time.LocalDate;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -125,6 +127,11 @@ public class SampleServiceImpl implements SampleService {
     }
 
     @Override
+    public List<SampleColorAlias> colorAliases() {
+        return colorMapper.aliases();
+    }
+
+    @Override
     public SampleDetailVO detail(long id) {
         SampleRowVO row = sampleMapper.selectRow(id);
         if (row == null || !DataScope.current(false).canSee(row.getCreateBy(), row.getDesignerId())) {
@@ -185,7 +192,7 @@ public class SampleServiceImpl implements SampleService {
         Sample old = new Sample();
         BeanUtils.copyProperties(s, old);
         fill(s, req, old);
-        List<SampleColorInput> colors = resolveColors(req.getColors(), before.stream().map(SampleColorInput::colorId).toList());
+        List<SampleColorInput> colors = resolveColors(req.getColors(), before);
         sampleMapper.update(s, Updates.replaceById(s).setSql("version = version + 1"));
         if (!colors.equals(before)) {
             List<Long> keep = colors.stream().map(SampleColorInput::colorId).toList();
@@ -362,25 +369,56 @@ public class SampleServiceImpl implements SampleService {
     }
 
     /** 去空、去重；新加的颜色要启用的，原来就有的停用了也照样留着 */
-    private List<SampleColorInput> resolveColors(List<SampleColorInput> input, List<Long> before) {
-        List<SampleColorInput> colors = input == null ? List.of() : input.stream()
+    /**
+     * 颜色整组：不能重复选；新加的要存在、启用。名字（RFC 024 §9，一个颜色能有几个叫法，但一个名字只指一个颜色）：
+     * 和基础资料一样的名字当没改；一个样衣里两个颜色不能叫同一个名字；不能叫基础资料里另一个颜色的名字
+     * （只查这次新起、改了的名字：基础资料后来建了同名颜色，老样衣不至于存不了）。before 是改之前的颜色（新建传空）。
+     */
+    private List<SampleColorInput> resolveColors(List<SampleColorInput> input, List<SampleColorInput> before) {
+        List<SampleColorInput> raw = input == null ? List.of() : input.stream()
                 .map(c -> new SampleColorInput(c.colorId(), trim(c.name()))).toList();
-        List<Long> ids = colors.stream().map(SampleColorInput::colorId).distinct().toList();
-        if (ids.size() != colors.size()) throw new BizException(400, "同一个样衣不能重复选颜色");
-        List<Long> added = ids.stream().filter(c -> !before.contains(c)).toList();
-        if (!added.isEmpty()) {
-            Map<Long, Color> found = colorService.byIds(added);
-            for (Long colorId : added) {
-                Color c = found.get(colorId);
-                if (c == null) {
-                    throw new BizException("选的颜色有一个不存在了，可能刚被删了，请刷新");
-                }
-                if (!Objects.equals(c.getStatus(), ENABLED)) {
-                    throw new BizException("颜色 " + c.getCode() + " " + c.getName() + " 已经停用了");
-                }
+        List<Long> ids = raw.stream().map(SampleColorInput::colorId).distinct().toList();
+        if (ids.size() != raw.size()) throw new BizException(400, "同一个样衣不能重复选颜色");
+        Map<Long, Color> found = ids.isEmpty() ? Map.of() : colorService.byIds(ids);
+        List<Long> had = before.stream().map(SampleColorInput::colorId).toList();
+        for (Long colorId : ids) {
+            if (had.contains(colorId)) continue;
+            Color c = found.get(colorId);
+            if (c == null) {
+                throw new BizException("选的颜色有一个不存在了，可能刚被删了，请刷新");
+            }
+            if (!Objects.equals(c.getStatus(), ENABLED)) {
+                throw new BizException("颜色 " + c.getCode() + " " + c.getName() + " 已经停用了");
             }
         }
+        List<SampleColorInput> colors = raw.stream().map(c -> {
+            Color base = found.get(c.colorId());
+            return base != null && c.name() != null && c.name().equals(base.getName()) ? new SampleColorInput(c.colorId(), null) : c;
+        }).toList();
+        checkColorNames(colors, found, before);
         return colors;
+    }
+
+    private void checkColorNames(List<SampleColorInput> colors, Map<Long, Color> found, List<SampleColorInput> before) {
+        Map<String, Color> seen = new HashMap<>();
+        for (SampleColorInput c : colors) {
+            Color base = found.get(c.colorId());
+            if (base == null) continue;
+            String shown = c.name() != null ? c.name() : base.getName();
+            Color dup = seen.putIfAbsent(shown, base);
+            if (dup != null) {
+                throw new BizException("这个样衣上 " + dup.getCode() + " 和 " + base.getCode() + " 都叫「" + shown + "」，改个名字区分开");
+            }
+        }
+        List<SampleColorInput> renamed = colors.stream().filter(c -> c.name() != null && !before.contains(c)).toList();
+        if (renamed.isEmpty()) return;
+        Map<String, Color> taken = colorService.byNames(renamed.stream().map(SampleColorInput::name).distinct().toList());
+        for (SampleColorInput c : renamed) {
+            Color other = taken.get(c.name());
+            if (other != null && !other.getId().equals(c.colorId())) {
+                throw new BizException("「" + c.name() + "」是基础资料里的另一个颜色 " + other.getCode() + "，要用它就直接选 " + other.getCode() + "，不用改名");
+            }
+        }
     }
 
     private void insertColors(long sampleId, List<SampleColorInput> colors) {

@@ -35,4 +35,7 @@ public interface ColorService {
 
     /** 一批颜色，id → 颜色，停用的也给；查不到的不在结果里。物料拼 SKU 码、显示颜色名用 */
     Map<Long, Color> byIds(Collection<Long> ids);
+
+    /** 按名称找颜色（名称唯一），停用的也给；名称 → 颜色，找不到的不在结果里。样衣改名时查"这个名字是不是别的颜色"用 */
+    Map<String, Color> byNames(Collection<String> names);
 }

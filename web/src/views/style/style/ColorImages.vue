@@ -74,7 +74,9 @@ defineExpose({ missing })
           <span class="swatch" :style="{ background: c.hex ?? 'var(--lm-line)' }" />
           <span class="code">{{ c.code }}</span>
           <span class="name ell">{{ c.name }}</span>
-          <el-button link size="small" class="x" aria-label="不要这个颜色" @click="remove(c)">去掉</el-button>
+          <button type="button" class="x" :aria-label="`去掉 ${c.code} ${c.name}`" title="去掉" @click="remove(c)">
+            <el-icon><Close /></el-icon>
+          </button>
         </div>
         <p v-if="props.hints[c.colorId]" class="hint">{{ props.hints[c.colorId] }}</p>
         <ImageUpload :model-value="imagesOf(c)" single compact @update:model-value="(files: FileVO[]) => setImage(c, files)" />
@@ -135,8 +137,26 @@ defineExpose({ missing })
   white-space: nowrap;
 }
 
+/* 去掉：小圆 ×，同样衣颜色标签、FilterBar 的条件标签 */
 .x {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 22px;
+  height: 22px;
   margin-left: auto;
+  padding: 0;
+  font-size: 13px;
+  color: var(--lm-muted);
+  cursor: pointer;
+  background: transparent;
+  border: 0;
+  border-radius: 50%;
+}
+
+.x:hover {
+  color: var(--lm-ink);
+  background: var(--lm-sunken);
 }
 
 .hint,

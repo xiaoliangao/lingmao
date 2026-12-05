@@ -135,6 +135,35 @@ class SampleServiceImplTest {
         verify(docLogService).add(BizType.SAMPLE, 41L, "create", null, SampleStatus.DEVELOPING, null);
     }
 
+    /** 规则（RFC 024 §9）：一个名字只指一个颜色——样衣里两个颜色不能同名，不能叫基础资料里别的颜色的名字；和基础资料同名当没改 */
+    @Test
+    void create_colorNamesMustTellColorsApart() {
+        when(dictDataService.listByType("brand")).thenReturn(List.of(new DictOption("品牌", "B1", 1)));
+        when(dictDataService.listByType("season")).thenReturn(List.of(new DictOption("秋", "AUTUMN", 1)));
+        when(dictDataService.listByType("style_source")).thenReturn(List.of(new DictOption("自主开发", "OWN", 1)));
+        when(colorService.byIds(List.of(5L, 6L))).thenReturn(Map.of(5L, color(5L), 6L, color(6L)));
+        SampleSaveReq req = req();
+
+        req.setColors(List.of(new SampleColorInput(5L, "色6"), new SampleColorInput(6L, null)));
+        assertThatThrownBy(() -> service.create(req)).isInstanceOf(BizException.class).hasMessageContaining("C5 和 C6 都叫「色6」");
+
+        when(colorService.byNames(List.of("色7"))).thenReturn(Map.of("色7", color(7L)));
+        req.setColors(List.of(new SampleColorInput(5L, "色7"), new SampleColorInput(6L, null)));
+        assertThatThrownBy(() -> service.create(req)).isInstanceOf(BizException.class).hasMessageContaining("「色7」是基础资料里的另一个颜色 C7");
+        verify(sampleMapper, never()).insert(any(Sample.class));
+
+        when(serialNoGenerator.next("YY2611", 4)).thenReturn("YY26110004");
+        doAnswer(inv -> {
+            ((Sample) inv.getArgument(0)).setId(42L);
+            return 1;
+        }).when(sampleMapper).insert(any(Sample.class));
+        req.setColors(List.of(new SampleColorInput(5L, "色5"), new SampleColorInput(6L, "曜石黑")));
+        service.create(req);
+        ArgumentCaptor<SampleColor> colors = ArgumentCaptor.forClass(SampleColor.class);
+        verify(colorMapper, times(2)).insert(colors.capture());
+        assertThat(colors.getAllValues()).containsExactly(new SampleColor(42L, 5L, 1, null), new SampleColor(42L, 6L, 2, "曜石黑"));
+    }
+
     /** 规则：淘汰要写原因；版本号对不上 1002 */
     @Test
     void eliminate_needsReasonAndCurrentVersion() {

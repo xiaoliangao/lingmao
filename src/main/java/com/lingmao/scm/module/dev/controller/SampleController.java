@@ -6,6 +6,7 @@ import com.lingmao.scm.common.result.R;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
+import com.lingmao.scm.module.dev.dto.SampleColorAlias;
 import com.lingmao.scm.module.dev.dto.SampleCreatedVO;
 import com.lingmao.scm.module.dev.dto.SampleDetailVO;
 import com.lingmao.scm.module.dev.dto.SampleQuery;
@@ -53,6 +54,13 @@ public class SampleController {
     @PreAuthorize("hasAuthority('dev:sample:list')")
     public R<List<String>> colorNames(@RequestParam long colorId) {
         return R.ok(sampleService.colorNames(colorId));
+    }
+
+    @Operation(summary = "所有样衣上给颜色起过的名字，选颜色时按名字搜用")
+    @GetMapping("/color-aliases")
+    @PreAuthorize("hasAuthority('dev:sample:list')")
+    public R<List<SampleColorAlias>> colorAliases() {
+        return R.ok(sampleService.colorAliases());
     }
 
     @Operation(summary = "样衣详情：颜色、图片、转出的款式、能做的动作、操作记录")
