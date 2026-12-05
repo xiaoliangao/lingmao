@@ -45,7 +45,7 @@ export interface BomDraftRow extends BomItemForm {
   unit: string
   supplierName: string | null
   /** 配料 SKU id → 显示用的码、颜色、规格、状态（页签上的表格要显示，不用再查） */
-  skuInfo: Record<string, { code: string; colorName: string | null; spec: string | null; status: number }>
+  skuInfo: Record<string, { code: string; colorId: string | null; colorName: string | null; colorHex: string | null; spec: string | null; status: number }>
 }
 
 const visible = defineModel<boolean>({ required: true })
@@ -488,7 +488,7 @@ function submit() {
     if (!hit) continue
     skus.push({ colorId: slot.colorId, sizeCode: slot.sizeCode, materialSkuId: hit.materialSkuId, refPrice: hit.refPrice })
     const sku = skuOf(hit.materialSkuId)
-    if (sku) skuInfo[sku.id] = { code: sku.code, colorName: sku.colorName, spec: sku.spec, status: sku.status }
+    if (sku) skuInfo[sku.id] = { code: sku.code, colorId: sku.colorId, colorName: sku.colorName, colorHex: sku.colorHex, spec: sku.spec, status: sku.status }
   }
   if (!skus.length) {
     ElMessage.warning('至少配一个 SKU')

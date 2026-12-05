@@ -46,9 +46,10 @@ import BomEditCell from './BomEditCell.vue'
 import BomImportDialog, { type BomImportApply } from './BomImportDialog.vue'
 import BomPartSelect from './BomPartSelect.vue'
 import BomQuickAdd from './BomQuickAdd.vue'
-import BomSkuCell from './BomSkuCell.vue'
+import BomColorCell from './BomColorCell.vue'
 import BomSpecCell from './BomSpecCell.vue'
 import BomRowDialog, { type BomDraftRow } from './BomRowDialog.vue'
+import { colorColumnSpan, isMergedColorRow } from './bomColorway'
 import { BOM_OWNERS, BOM_OWNER_TITLE, useBomOwner, type BomOwner } from './bomOwner'
 import {
   bomCostSummary,
@@ -283,6 +284,10 @@ async function gotoProblem(p: PublishProblem) {
   await flashRows([item.id], true)
 }
 const bomRowClass = ({ row }: { row: BomItem }) => `bom-row-${row.id}${flashBomIds.value.has(row.id) ? ' bom-flash' : ''}`
+/** 款色一列合并（RFC 031 §1）：固定 / 随尺码的行把各款色列合成一格，按 columnKey 判断不依赖列序号 */
+function bomSpanMethod({ row, column }: { row: BomItem; column: { columnKey?: string } }) {
+  return colorColumnSpan(row, column.columnKey, detail.value?.colors ?? [])
+}
 
 async function loadPack(packId: string) {
   const read = packRequest.begin()
@@ -693,7 +698,7 @@ const importer = ref<InstanceType<typeof BomImportDialog>>()
 /** 选料弹窗里标"已加"的物料（同一块料能用在几个部位，照样能再勾） */
 const bomMaterialIds = computed(() => [...new Set(draft.bomItems.map((b) => b.materialId))])
 
-/** 物料的启用 SKU，"物料颜色"和"规格"格子的下拉用；按物料缓存，选料时带回来的直接放进来 */
+/** 物料的启用 SKU，款色列和"规格"格子的弹层用；按物料缓存，选料时带回来的直接放进来 */
 const materialSkuCache = new Map<string, Promise<MaterialGroupPickSku[]>>()
 const materialSkuMap = reactive<Record<string, MaterialGroupPickSku[]>>({})
 function materialSkusOf(materialId: string): Promise<MaterialGroupPickSku[]> {
@@ -709,7 +714,7 @@ function materialSkusOf(materialId: string): Promise<MaterialGroupPickSku[]> {
   return hit
 }
 
-/** 在"物料颜色"格子里换了配料：换进行里，再问一次单价（和"改这一行"里换 SKU 一样，只覆盖单价那几项） */
+/** 在款色列或规格列换了配料：换进行里，再问一次单价（和"改这一行"里换 SKU 一样，只覆盖单价那几项） */
 async function onBomSkus(row: BomItem, skus: BomSku[]) {
   row.skus = skus
   const d = detail.value
@@ -727,10 +732,11 @@ async function onBomSkus(row: BomItem, skus: BomSku[]) {
   }
 }
 
-/** 规格列按码换规格（RFC 030 §2）：更新配料方式和配料列表，再按同一套逻辑重取单价 */
+/** 规格列 / 款色列换配料（RFC 030 §2、RFC 031 §1）：更新配料方式和配料列表，重取单价并闪一下该行 */
 function onBomSpecChange(row: BomItem, patch: { skuMode: BomSkuMode; skus: BomSku[] }) {
   row.skuMode = patch.skuMode
   void onBomSkus(row, patch.skus)
+  void flashRows([row.id])
 }
 /** 新加的行还没有 id：给一个负数当 row-key，保存时不发 id */
 let tempId = 0
@@ -778,6 +784,7 @@ function onSaveBomRow(saved: BomDraftRow) {
     skus: saved.skus.map((sk) => {
       const color = colorOf(sk.colorId)
       const info = saved.skuInfo[sk.materialSkuId]
+      const oldSku = old?.skus.find((s) => s.materialSkuId === sk.materialSkuId)
       return {
         colorId: sk.colorId,
         colorCode: color?.code ?? null,
@@ -785,12 +792,14 @@ function onSaveBomRow(saved: BomDraftRow) {
         colorHex: color?.hex ?? null,
         sizeCode: sk.sizeCode,
         materialSkuId: sk.materialSkuId,
-        skuCode: info?.code ?? `#${sk.materialSkuId}`,
-        skuColorName: info?.colorName ?? null,
-        skuSpec: info?.spec ?? null,
-        skuStatus: info?.status === 0 ? 0 : 1,
+        skuCode: info?.code ?? oldSku?.skuCode ?? `#${sk.materialSkuId}`,
+        skuColorId: info ? info.colorId : (oldSku?.skuColorId ?? null),
+        skuColorName: info ? info.colorName : (oldSku?.skuColorName ?? null),
+        skuColorHex: info ? info.colorHex : (oldSku?.skuColorHex ?? null),
+        skuSpec: info ? info.spec : (oldSku?.skuSpec ?? null),
+        skuStatus: info ? (info.status === 0 ? 0 : 1) : (oldSku?.skuStatus ?? 1),
         refPrice: sk.refPrice,
-        image: null,
+        image: oldSku?.image ? cloneData(oldSku.image) : null,
       }
     }),
     unitCost: null,
@@ -826,7 +835,9 @@ async function onPickMaterials(rows: PickedRows, partOverride?: string) {
         sizeCode: null,
         materialSkuId: k.id,
         skuCode: k.code,
+        skuColorId: k.colorId,
         skuColorName: k.colorName,
+        skuColorHex: k.colorHex,
         skuSpec: k.spec,
         skuStatus: 1,
         refPrice: null,
@@ -898,7 +909,7 @@ async function onPickMaterials(rows: PickedRows, partOverride?: string) {
     // 取不到默认值也留着这几行，单价、供应商可以自己填
   }
   const unmatched = added.filter((b) => !b.skus.length || (b.skuMode === 'BY_COLOR' && b.skus.length < d.colors.length)).length
-  ElMessage.success(`加了 ${added.length} 行，选好部位、填上用量${unmatched ? `；${unmatched} 行有没配上的颜色，在「物料颜色」里挑` : ''}`)
+  ElMessage.success(`加了 ${added.length} 行，选好部位、填上用量${unmatched ? `；${unmatched} 行有没配上的颜色，点表里「没配」挑` : ''}`)
 }
 
 function onQuickAddMaterial(row: MaterialGroupPickRow) {
@@ -946,7 +957,7 @@ async function onCopyFromPack(payload: { styleId: string; styleCode: string; sty
     if (!read.current()) return
     // 取不到当前款现价时保留来源版本的单价
   }
-  const suffix = copied.unmatchedColorRows ? `；${copied.unmatchedColorRows} 行有款色没对上，在「物料颜色」里挑` : ''
+  const suffix = copied.unmatchedColorRows ? `；${copied.unmatchedColorRows} 行有款色没对上，点表里「没配」挑` : ''
   ElMessage.success(`从 ${payload.styleCode} 带过来 ${copied.rows.length} 行${suffix}`)
 }
 
@@ -1014,20 +1025,14 @@ function rowDisplayPriceText(b: BomItem): string {
   return price == null ? '—' : formatPrice(price)
 }
 
-/** 配料摘要里要标红的：随款色少配了的颜色、停用的 SKU（生效时会被拦，先标出来） */
+/** 规格格底下要标红的提示（RFC 031 §1）：款色没配直接在款色格里写"没配"，这里只留物料停用、尺码没配料、分码没填用量、停用的 SKU */
 function bomProblems(b: BomItem): string[] {
   const d = detail.value
   if (!d) return []
   const out: string[] = []
   if (b.materialStatus === 0) out.push('物料已停用')
-  if (b.skuMode === 'FIXED' && !b.skus.length) out.push('没选物料颜色')
-  if (b.skuMode === 'BY_COLOR_SIZE') {
-    const missing = d.colors.flatMap((color) => d.sizes.filter((size) => !b.skus.some((sku) => sku.colorId === color.id && sku.sizeCode === size)).map((size) => `${color.name}/${size}`))
-    if (missing.length) out.push(`${missing.join('、')} 没配料`)
-  } else if (b.skuMode === 'BY_COLOR') {
-    const missing = d.colors.filter((c) => !b.skus.some((s) => s.colorId === c.id))
-    if (missing.length) out.push(`${missing.map((c) => c.name).join('、')} 没配料`)
-  } else if (b.skuMode === 'BY_SIZE') {
+  if (b.skuMode === 'FIXED' && !b.skus.length && !d.colors.length) out.push('没配料')
+  if (b.skuMode === 'BY_SIZE') {
     const missing = d.sizes.filter((sz) => !b.skus.some((s) => s.sizeCode === sz))
     if (missing.length) out.push(`${missing.join('、')} 没配料`)
   }
@@ -1238,7 +1243,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                 <span class="dim">小计</span> ¥{{ formatMoney(blk.subtotal) }}
               </span>
             </div>
-            <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" :row-class-name="bomRowClass" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
+            <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" :row-class-name="bomRowClass" :span-method="bomSpanMethod" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
               <!-- 勾选、展开、#、部位、物料钉在左边，操作钉在右边：列多了横着滚时总看得到是哪一行（RFC 031 §3） -->
               <el-table-column v-if="blk.editable" type="selection" width="36" fixed="left" />
               <el-table-column type="expand" width="32" fixed="left">
@@ -1304,12 +1309,35 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                     :load="materialSkusOf"
                     @change="(patch) => onBomSpecChange(row as BomItem, patch)"
                   />
+                  <div v-for="p in bomProblems(row as BomItem)" :key="p" class="danger small">{{ p }}</div>
                 </template>
               </el-table-column>
-              <el-table-column label="物料颜色" min-width="190" :show-overflow-tooltip="false">
+              <el-table-column
+                v-for="c in detail.colors"
+                :key="`color-${c.id}`"
+                :column-key="`color-${c.id}`"
+                min-width="104"
+                align="center"
+                :show-overflow-tooltip="false"
+              >
+                <template #header>
+                  <span class="color-col-head" :title="c.code ? `${c.code} ${c.name}` : c.name">
+                    <span v-if="c.hex" class="color-head-dot" :style="{ backgroundColor: c.hex }" />
+                    <span class="color-col-name">{{ c.name }}</span>
+                  </span>
+                </template>
                 <template #default="{ row }">
-                  <BomSkuCell :row="row as BomItem" :colors="detail.colors" :editable="blk.editable" :load="materialSkusOf" @change="(skus: BomSku[]) => onBomSkus(row as BomItem, skus)" />
-                  <div v-for="p in bomProblems(row as BomItem)" :key="p" class="danger small">{{ p }}</div>
+                  <BomColorCell
+                    :row="row as BomItem"
+                    :style-color="isMergedColorRow(row as BomItem) ? null : c"
+                    :style-colors="detail.colors"
+                    :sizes="detail.sizes"
+                    :editable="blk.editable"
+                    :part-label="bomParts.labelOf((row as BomItem).part)"
+                    :cached-skus="materialSkuMap[(row as BomItem).materialId]"
+                    :load="materialSkusOf"
+                    @change="(patch) => onBomSpecChange(row as BomItem, patch)"
+                  />
                 </template>
               </el-table-column>
               <el-table-column label="用量" width="108" class-name="num" align="right" :show-overflow-tooltip="false">
@@ -1689,6 +1717,9 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
 .bom-block-title .dim { margin-left: 6px; font-weight: 400; font-size: 12.5px; }
 .bom-block-subtotal { font-size: 13px; font-weight: 600; color: var(--lm-ink); }
 .bom-block-subtotal .dim { margin-right: 4px; font-weight: 400; font-size: 12px; }
+.color-col-head { display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; min-width: 0; color: var(--lm-ink-2); }
+.color-head-dot { flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1px solid var(--lm-line); border-radius: 50%; }
+.color-col-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .cell-dialog-btn { padding: 0; font: inherit; color: var(--lm-accent); cursor: pointer; background: none; border: 0; border-bottom: 1px dashed var(--lm-line-strong); }
 .cell-dialog-btn:hover { color: var(--lm-accent-2); }
 .bom-row-ops { display: flex; align-items: center; justify-content: flex-end; gap: 2px; opacity: 0; transition: opacity 0.12s var(--lm-ease); }
