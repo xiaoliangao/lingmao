@@ -109,6 +109,8 @@ const guard = useUnsavedChanges(() => ({ head, files: files.value, blocks: block
 const skuCells = (opt: OrderStyleOption) => opt.skus.map((s) => ({ id: s.id, colorId: s.colorId, sizeCode: s.sizeCode, status: s.status }))
 
 function valuesOf(b: StyleBlock, skuId: string): SkuValues {
+  // el-table 会拿一个空行（row.id 是 undefined）先渲染一次插槽：这时不能往表单里加一条，不然一打开编辑就算"有没保存的修改"
+  if (!skuId) return { price: null, lineDueDate: null, remark: null }
   return b.values[skuId] ??= { price: null, lineDueDate: null, remark: null }
 }
 function mixedValues(b: StyleBlock): boolean {
