@@ -19,6 +19,7 @@ import type { FileVO } from '@/types/system'
 import { confirmRemove } from '@/views/basic/common'
 import { routeId } from '@/utils/entityId'
 import { formatDate, formatDateTime } from '@/utils/format'
+import { nextNewPath } from '@/utils/newTab'
 import { ApiError } from '@/utils/request'
 
 /**
@@ -70,7 +71,7 @@ async function saveImages(files: FileVO[]) {
 }
 
 function convert() {
-  void router.push(`/styles/new?fromSample=${id}`)
+  void router.push(`${nextNewPath('/styles/new')}?fromSample=${id}`)
 }
 
 async function eliminate() {

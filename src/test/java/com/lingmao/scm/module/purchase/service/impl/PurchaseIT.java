@@ -12,7 +12,11 @@ import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.ReferenceService;
 import com.lingmao.scm.module.board.dto.PurchaseArrivalQuery;
 import com.lingmao.scm.module.board.service.ReportService;
+import com.lingmao.scm.module.inventory.dto.InvDocDetailVO;
 import com.lingmao.scm.module.inventory.dto.InvDocFromSourceReq;
+import com.lingmao.scm.module.inventory.dto.InvDocItemReq;
+import com.lingmao.scm.module.inventory.dto.InvDocItemVO;
+import com.lingmao.scm.module.inventory.dto.InvDocSaveReq;
 import com.lingmao.scm.module.inventory.entity.InvDocType;
 import com.lingmao.scm.module.inventory.service.InvDocService;
 import com.lingmao.scm.module.order.dto.OrderAuditReq;
@@ -53,6 +57,7 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CountDownLatch;
@@ -381,6 +386,144 @@ class PurchaseIT {
                 SELECT DISTINCT i.calc_id FROM mrp_calc_transit t JOIN mrp_calc_item i ON i.id=t.calc_item_id
                 JOIN mrp_calc c ON c.id=i.calc_id WHERE t.purchase_item_id=? AND c.status='CONFIRMED'""",
                 Long.class, purchase.getId())).containsExactlyInAnyOrder(firstCalc, secondCalc);
+    }
+
+    /** 同一采购行按缸号拆行：新建、增行保存、过账、退货、反审核、作废都保留独立明细，来源按合计回写。 */
+    @Test
+    void splitDyeLotsPersistThroughDraftPostingReturnAndReversal() {
+        Fixture f = fixture(null);
+        long po = approvedStockPo(f, "100", LocalDate.now().plusDays(3));
+        long sourceItem = purchaseOrderService.detail(po).getItems().getFirst().getId();
+        long receipt = invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_IN, "40", "30")).id();
+        InvDocDetailVO draft = invDocService.detail(receipt);
+        assertThat(draft.getStatus()).isEqualTo("DRAFT");
+        assertThat(draft.getItems()).extracting(InvDocItemVO::getDyeLot).containsExactly("LOT-1", "LOT-2");
+        assertThat(draft.getItems()).allSatisfy(i -> assertThat(i.getSourceItemId()).isEqualTo(sourceItem));
+        assertReceiptTotals(f, po, "0", "0", "0");
+
+        // 原行带自己的 id，新拆出的第三行不带 id；保存后不能覆盖或合并同一来源的行。
+        int version = invDocService.update(receipt, splitSaveReq(draft, "25", "35", "15"));
+        InvDocDetailVO saved = invDocService.detail(receipt);
+        assertThat(saved.getVersion()).isEqualTo(version);
+        assertThat(saved.getItems()).extracting(InvDocItemVO::getId).doesNotHaveDuplicates()
+                .containsAll(draft.getItems().stream().map(InvDocItemVO::getId).toList());
+        assertThat(saved.getItems()).extracting(InvDocItemVO::getDyeLot).containsExactly("LOT-1", "LOT-2", "LOT-3");
+        assertThat(saved.getItems()).extracting(InvDocItemVO::getRolls).containsExactly(1, 2, 3);
+        assertThat(saved.getItems()).allSatisfy(i -> assertThat(i.getSourceItemId()).isEqualTo(sourceItem));
+        TestIdentity.asAuditor(jdbcTemplate, () -> invDocService.act(receipt, "audit", new DocActionReq(version, null)));
+        assertReceiptTotals(f, po, "75", "0", "75");
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM inv_stock WHERE material_sku_id=?", Long.class, f.sku))
+                .as("库存按仓库和 SKU 合并，不按缸号分余额").isEqualTo(1);
+        assertThat(jdbcTemplate.queryForList("SELECT dye_lot FROM inv_stock_log WHERE inv_doc_id=? ORDER BY id",
+                String.class, receipt)).containsExactly("LOT-1", "LOT-2", "LOT-3");
+        assertThat(jdbcTemplate.queryForObject("SELECT SUM(amount) FROM inv_stock_log WHERE inv_doc_id=?",
+                BigDecimal.class, receipt)).isEqualByComparingTo("1500");
+
+        long returned = invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_RETURN, "10", "5")).id();
+        int returnVersion = invDocService.update(returned, splitSaveReq(invDocService.detail(returned), "6", "9"));
+        TestIdentity.asAuditor(jdbcTemplate,
+                () -> invDocService.act(returned, "audit", new DocActionReq(returnVersion, null)));
+        assertReceiptTotals(f, po, "75", "15", "60");
+        assertThat(stockLogCount(returned)).isEqualTo(2);
+
+        assertThatThrownBy(() -> invDocService.act(receipt, "unaudit",
+                new DocActionReq(invDocService.detail(receipt).getVersion(), null)))
+                .isInstanceOf(BizException.class).hasMessageContaining("先反审核退货单");
+        assertThat(invDocService.detail(receipt).getStatus()).isEqualTo("APPROVED");
+        assertThat(stockLogCount(receipt)).isEqualTo(3);
+        assertReceiptTotals(f, po, "75", "15", "60");
+
+        invDocService.act(returned, "unaudit", new DocActionReq(invDocService.detail(returned).getVersion(), null));
+        assertReceiptTotals(f, po, "75", "0", "75");
+        invDocService.act(returned, "void", new DocActionReq(invDocService.detail(returned).getVersion(), "拆缸退货作废"));
+        assertThat(invDocService.detail(returned).getStatus()).isEqualTo("VOIDED");
+        assertThat(stockLogCount(returned)).as("作废不重复冲销").isEqualTo(4);
+        assertReceiptTotals(f, po, "75", "0", "75");
+
+        invDocService.act(receipt, "unaudit", new DocActionReq(invDocService.detail(receipt).getVersion(), null));
+        assertReceiptTotals(f, po, "0", "0", "0");
+        assertThat(purchaseOrderService.detail(po).getStatus()).isEqualTo("APPROVED");
+        assertThatThrownBy(() -> invDocService.update(receipt, splitSaveReq(invDocService.detail(receipt), "75")))
+                .isInstanceOf(BizException.class).hasMessageContaining("过过账，不能删");
+        invDocService.act(receipt, "void", new DocActionReq(invDocService.detail(receipt).getVersion(), "拆缸入库作废"));
+        assertThat(invDocService.detail(receipt).getStatus()).isEqualTo("VOIDED");
+        assertThat(stockLogCount(receipt)).isEqualTo(6);
+        assertReceiptTotals(f, po, "0", "0", "0");
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM inv_stock_log r JOIN inv_stock_log original ON original.id=r.reversal_of_log_id
+                WHERE original.inv_doc_id IN (?, ?)""", Long.class, receipt, returned)).isEqualTo(5);
+        assertThat(jdbcTemplate.queryForObject("""
+                SELECT COUNT(*) FROM inv_stock_log r JOIN inv_stock_log original ON original.id=r.reversal_of_log_id
+                WHERE original.inv_doc_id IN (?, ?) AND
+                  (r.inv_doc_item_id IS DISTINCT FROM original.inv_doc_item_id
+                   OR r.dye_lot IS DISTINCT FROM original.dye_lot
+                   OR r.change_qty <> -original.change_qty OR r.amount <> -original.amount)
+                """, Long.class, receipt, returned)).as("每个缸号逐笔按原数量、金额冲销").isZero();
+    }
+
+    /** 每个拆行单看均未超限、合计超限时，新建和保存都必须整单回滚，入库与退货一致。 */
+    @Test
+    void splitDyeLotsEnforceAggregateLimitsOnDraftCreateAndUpdate() {
+        Fixture f = fixture(null);
+        long po = approvedStockPo(f, "100", LocalDate.now().plusDays(3));
+        assertThatThrownBy(() -> invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_IN, "54", "52")))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.OVER_LIMIT));
+        assertThat(jdbcTemplate.queryForObject("SELECT COUNT(*) FROM inv_doc WHERE source_type='PURCHASE_ORDER' AND source_id=?",
+                Long.class, po)).isZero();
+        long receipt = invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_IN, "40", "30")).id();
+        InvDocDetailVO draft = invDocService.detail(receipt);
+        assertThatThrownBy(() -> invDocService.update(receipt, splitSaveReq(draft, "54", "52")))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.OVER_LIMIT));
+        InvDocDetailVO unchanged = invDocService.detail(receipt);
+        assertThat(unchanged.getVersion()).isEqualTo(draft.getVersion());
+        assertThat(unchanged.getItems()).extracting(InvDocItemVO::getPurchaseQty)
+                .usingElementComparator(BigDecimal::compareTo).containsExactly(new BigDecimal("40"), new BigDecimal("30"));
+        assertReceiptTotals(f, po, "0", "0", "0");
+        TestIdentity.asAuditor(jdbcTemplate,
+                () -> invDocService.act(receipt, "audit", new DocActionReq(draft.getVersion(), null)));
+
+        assertThatThrownBy(() -> invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_RETURN, "40", "31")))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.OVER_LIMIT));
+        long returned = invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_RETURN, "20", "10")).id();
+        InvDocDetailVO returnDraft = invDocService.detail(returned);
+        assertThatThrownBy(() -> invDocService.update(returned, splitSaveReq(returnDraft, "36", "35")))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.OVER_LIMIT));
+        InvDocDetailVO unchangedReturn = invDocService.detail(returned);
+        assertThat(unchangedReturn.getVersion()).isEqualTo(returnDraft.getVersion());
+        assertThat(unchangedReturn.getItems()).extracting(InvDocItemVO::getPurchaseQty)
+                .usingElementComparator(BigDecimal::compareTo).containsExactly(new BigDecimal("20"), new BigDecimal("10"));
+        assertThat(stockLogCount(returned)).isZero();
+        assertReceiptTotals(f, po, "70", "0", "70");
+    }
+
+    /** 草稿不占采购额度：别的入库先过账后，审核仍按拆行合计重新查上限，失败不留状态、回写或库存日志。 */
+    @Test
+    void splitDyeLotAuditRechecksAggregateAfterOtherReceipts() {
+        Fixture f = fixture(null);
+        long po = approvedStockPo(f, "100", LocalDate.now().plusDays(3));
+        long receipt = invDocService.fromSource(BizType.PURCHASE_ORDER, po,
+                splitStockReq(f, po, InvDocType.PURCHASE_IN, "50", "40")).id();
+        receive(f, po, "20");
+        InvDocDetailVO draft = invDocService.detail(receipt);
+        assertThatThrownBy(() -> TestIdentity.asAuditor(jdbcTemplate,
+                () -> invDocService.act(receipt, "audit", new DocActionReq(draft.getVersion(), null))))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.OVER_LIMIT));
+        assertThat(invDocService.detail(receipt).getStatus()).isEqualTo("DRAFT");
+        assertThat(invDocService.detail(receipt).getVersion()).isEqualTo(draft.getVersion());
+        assertThat(stockLogCount(receipt)).isZero();
+        assertReceiptTotals(f, po, "20", "0", "20");
+
+        int version = invDocService.update(receipt, splitSaveReq(draft, "50", "35"));
+        TestIdentity.asAuditor(jdbcTemplate, () -> invDocService.act(receipt, "audit", new DocActionReq(version, null)));
+        assertReceiptTotals(f, po, "105", "0", "105");
+        assertThat(purchaseOrderService.detail(po).getStatus()).isEqualTo("DONE");
+        assertThat(stockLogCount(receipt)).isEqualTo(2);
     }
 
     @Test
@@ -1156,6 +1299,64 @@ class PurchaseIT {
         i.setQty(new BigDecimal(qty));
         req.setItems(List.of(i));
         return req;
+    }
+
+    private InvDocFromSourceReq splitStockReq(Fixture f, long poId, InvDocType type, String... quantities) {
+        InvDocFromSourceReq req = stockReq(f, poId, type, quantities[0]);
+        long sourceItem = req.getItems().getFirst().getSourceItemId();
+        List<InvDocFromSourceReq.Item> items = new ArrayList<>();
+        for (int n = 0; n < quantities.length; n++) {
+            InvDocFromSourceReq.Item item = new InvDocFromSourceReq.Item();
+            item.setSourceItemId(sourceItem);
+            item.setMaterialSkuId(f.sku);
+            item.setQty(new BigDecimal(quantities[n]));
+            item.setDyeLot("LOT-" + (n + 1));
+            item.setRolls(n + 1);
+            items.add(item);
+        }
+        req.setItems(items);
+        return req;
+    }
+
+    /** 按详情保存拆行；已有行保留 id，超出原行数的拆行是新行，数量按采购单位发 purchaseQty。 */
+    private static InvDocSaveReq splitSaveReq(InvDocDetailVO detail, String... quantities) {
+        InvDocSaveReq req = new InvDocSaveReq();
+        req.setCompanyId(detail.getCompanyId());
+        req.setVersion(detail.getVersion());
+        req.setDocDate(detail.getDocDate());
+        req.setFromWarehouseId(detail.getFromWarehouseId());
+        req.setToWarehouseId(detail.getToWarehouseId());
+        req.setReason(detail.getReason());
+        req.setSupplierDeliveryNo(detail.getSupplierDeliveryNo());
+        req.setLogisticsNo(detail.getLogisticsNo());
+        req.setRemark(detail.getRemark());
+        List<InvDocItemReq> items = new ArrayList<>();
+        for (int n = 0; n < quantities.length; n++) {
+            InvDocItemReq item = new InvDocItemReq();
+            if (n < detail.getItems().size()) {
+                item.setId(detail.getItems().get(n).getId());
+            }
+            item.setSourceItemId(detail.getItems().getFirst().getSourceItemId());
+            item.setMaterialSkuId(detail.getItems().getFirst().getMaterialSkuId());
+            item.setPurchaseQty(new BigDecimal(quantities[n]));
+            item.setDyeLot("LOT-" + (n + 1));
+            item.setRolls(n + 1);
+            items.add(item);
+        }
+        req.setItems(items);
+        return req;
+    }
+
+    private void assertReceiptTotals(Fixture f, long po, String received, String returned, String stock) {
+        PurchaseItemVO item = purchaseOrderService.detail(po).getItems().getFirst();
+        assertThat(item.getReceivedQty()).isEqualByComparingTo(received);
+        assertThat(item.getReturnedQty()).isEqualByComparingTo(returned);
+        assertThat(jdbcTemplate.queryForObject("SELECT COALESCE(SUM(qty), 0) FROM inv_stock WHERE warehouse_id=? AND material_sku_id=?",
+                BigDecimal.class, f.warehouse, f.sku)).isEqualByComparingTo(stock);
+    }
+
+    private long stockLogCount(long doc) {
+        return jdbcTemplate.queryForObject("SELECT COUNT(*) FROM inv_stock_log WHERE inv_doc_id=?", Long.class, doc);
     }
 
     private ReorderRowVO reorderRow(Fixture f) {

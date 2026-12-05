@@ -55,7 +55,7 @@
 
     <select id="selectRowPage" resultType="com.lingmao.scm.module.order.dto.OrderChangeRowVO">
         <bind name="withStatus" value="true"/>
-        SELECT c.id, c.no, c.status, CASE WHEN c.status = 'DRAFT' THEN c.reject_reason END AS reject_reason,
+        SELECT c.id, c.version, c.no, c.status, CASE WHEN c.status = 'DRAFT' THEN c.reject_reason END AS reject_reason,
                c.order_id, o.no AS order_no, c.change_types AS change_types_text, c.reason, c.responsible_party, c.fee_note,
                c.create_by, c.create_time, c.audit_by, c.audit_time
         FROM <include refid="changeSource"/> c

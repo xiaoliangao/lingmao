@@ -25,6 +25,7 @@ import { nextNewPath } from '@/utils/newTab'
 import { formatDateTime, formatPrice, formatQty } from '@/utils/format'
 import { confirmRemove, orNull, toggleStatus } from '../common'
 import SkuPicker from './SkuPicker.vue'
+import MaterialStylesTab from './MaterialStylesTab.vue'
 import { invalidSpecs, specsOf, type SpecCodeOverrides } from './sku'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 const { canSeeCost } = useFieldAccess()
@@ -47,12 +48,13 @@ const seasons = useDict('season')
 
 const detail = ref<MaterialDetail | null>(null)
 const notFound = ref(false)
-const tab = ref<'skus' | 'prices' | 'logs'>('skus')
+const tab = ref<'skus' | 'styles' | 'prices' | 'logs'>('skus')
 const logList = ref<InstanceType<typeof DocLogList>>()
 const loadLogs = () => materialApi.logs(id)
 const canEdit = computed(() => user.hasPerm('basic:material:edit'))
 const canRemove = computed(() => user.hasPerm('basic:material:remove'))
 const canManageSkus = computed(() => canEdit.value || canRemove.value)
+const canSeeStyles = computed(() => user.hasPerm('basic:material:list') && user.hasPerm('style:style:list'))
 
 const detailRequest = useLatestRequest()
 async function load() {
@@ -399,6 +401,9 @@ const LOG_ACTIONS = {
               unit="个"
               @done="refresh"
             />
+          </el-tab-pane>
+          <el-tab-pane v-if="canSeeStyles" label="用到的款式" name="styles" lazy>
+            <MaterialStylesTab :material-id="id" />
           </el-tab-pane>
           <el-tab-pane v-if="canSeeCost && user.hasPerm('price:price:list')" label="价格记录" name="prices" lazy>
             <PriceHistory :subject="{ kind: 'material', id, code: m.code, name: m.name }" />

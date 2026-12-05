@@ -570,6 +570,8 @@ export interface OrderChangeRow {
   id: string
   no: string
   status: ChangeStatus
+  /** 列表显示时的版本：批量提交、审核、驳回直接带回，过期回 1002（RFC 027） */
+  version: number
   /** 上次被驳回的原因；不是"驳回后还没重新提交"的是 null */
   rejectReason: string | null
   orderId: string

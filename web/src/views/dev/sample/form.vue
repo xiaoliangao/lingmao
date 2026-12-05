@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, shallowRef } from 'vue'
+import { computed, h, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { categoryApi, sizeGroupApi } from '@/api/basic'
@@ -138,7 +138,49 @@ function body(): SampleForm {
   }
 }
 
-async function save() {
+async function resetForNext() {
+  version = undefined
+  guard.discardUploads()
+  Object.assign(form, {
+    name: '', brand: '', categoryId: null, year: thisYear + 1, season: '', wave: null,
+    designerId: user.info?.id ?? null, patternMakerId: null, source: 'OWN', sizeGroupId: null, sampleFactoryId: null,
+    sampleDate: null, remark: '', colors: [], images: [],
+  })
+  Object.assign(names, {
+    code: '', designer: (user.info?.nickname ?? null) as string | null, patternMaker: null,
+    factory: null, category: null, sizeGroup: null,
+  })
+  await last.restore(form, {
+    brand: dictHas('brand'), season: dictHas('season'), wave: dictHas('wave'),
+    year: inList(() => [thisYear - 1, thisYear, thisYear + 1, thisYear + 2]),
+    categoryId: inTree(() => categories.value, true),
+    sizeGroupId: inList(() => sizeGroups.value.map((g) => g.id)),
+  })
+  formRef.value?.clearValidate()
+  guard.markSaved()
+}
+
+function notifySaved(code: string, sampleId: string) {
+  const msg = ElMessage.success({
+    duration: 5000,
+    message: h('span', [
+      `已保存样衣 ${code}`,
+      h(
+        'a',
+        {
+          style: 'color: var(--lm-on-accent); text-decoration: underline; margin-left: 8px; cursor: pointer',
+          onClick: () => {
+            msg.close()
+            void router.push(`/samples/${sampleId}`)
+          },
+        },
+        '查看详情',
+      ),
+    ]),
+  })
+}
+
+async function save(andNext = false) {
   if (!(await guard.waitForUploads())) return
   try {
     await formRef.value?.validate()
@@ -155,12 +197,21 @@ async function save() {
     } else {
       const r = await sampleApi.create(body())
       last.save(form, [...REMEMBERED])
-      ElMessage.success(`样衣 ${r.code} 建好了`)
-      await leave(`/samples/${r.id}`)
+      if (andNext) {
+        notifySaved(r.code, r.id)
+        await resetForNext()
+      } else {
+        ElMessage.success(`样衣 ${r.code} 建好了`)
+        await leave(`/samples/${r.id}`)
+      }
     }
   } finally {
     saving.value = false
   }
+}
+
+function onSaveCommand(cmd: string) {
+  if (cmd === 'next') void save(true)
 }
 
 /** 去别的页，关掉这个表单页签（取消是明确不要了，不再问） */
@@ -179,7 +230,15 @@ const backTo = editing ? `/samples/${id}` : '/samples'
     <PageHeader :title="editing ? `修改样衣 ${names.code}` : '新建样衣'" :back="{ label: editing ? names.code || '样衣' : '样衣', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ editing ? '保存' : '建好' }}</el-button>
+        <el-dropdown v-if="!editing" split-button type="primary" :disabled="!loaded || saving" @click="save(false)" @command="onSaveCommand">
+          建好
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="next" :disabled="!loaded || saving">保存并新建下一个</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button v-else type="primary" :loading="saving" :disabled="!loaded" @click="save(false)">保存</el-button>
       </template>
     </PageHeader>
 

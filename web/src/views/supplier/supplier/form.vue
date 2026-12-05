@@ -1,16 +1,18 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, h, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { categoryTreeApi, supplierApi } from '@/api/supplier'
 import type { CategoryNode, SupplierDetail, SupplierForm } from '@/types/supplier'
 import { useUserStore } from '@/stores/user'
+import { loadDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import BlankState from '@/components/BlankState.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import { useTabsStore } from '@/stores/tabs'
 import { routeId } from '@/utils/entityId'
+import { dictHas, inList, useLastChoices } from '@/utils/lastChoices'
 import { ApiError } from '@/utils/request'
 import UserSelect from '@/components/UserSelect.vue'
 import { useFieldAccess } from '@/composables/useFieldAccess'
@@ -51,6 +53,8 @@ function blank(): SupplierForm {
 
 const form = reactive<SupplierForm>(blank())
 const guard = useUnsavedChanges(form)
+const last = useLastChoices('supplier')
+const REMEMBERED = ['categories', 'productLines', 'level', 'settleMethod', 'invoiceType'] as const
 
 const rules: FormRules = {
   name: [{ required: true, message: '请填全称', trigger: 'blur' }],
@@ -130,7 +134,26 @@ async function open(detail?: SupplierDetail) {
       values.bankAccount = (await supplierApi.bank(detail.id)).bankAccount
     }
   }
-  if (!detail && lines.only.value) values.productLines = [lines.only.value]
+  if (!detail) {
+    await last.restore(values, {
+      categories: async (v) => {
+        if (!Array.isArray(v) || !v.length) return false
+        const opts = await loadDict('supplier_category')
+        return v.every((x) => typeof x === 'string' && opts.some((o) => o.value === x && o.status === 1))
+      },
+      productLines: (v) =>
+        multiLine.value &&
+        Array.isArray(v) &&
+        v.length > 0 &&
+        v.every((x) => typeof x === 'string' && lines.options.value.some((o) => o.value === x)),
+      level: inList(() => LEVELS),
+      settleMethod: dictHas('settle_method'),
+      invoiceType: dictHas('invoice_type'),
+    })
+    values.categories = [...values.categories]
+    values.productLines = [...values.productLines]
+    if (lines.only.value) values.productLines = [lines.only.value]
+  }
   Object.assign(form, values)
   void loadTree()
   if (detail) tabs.rename(path, `编辑供应商 ${detail.shortName}`)
@@ -172,14 +195,44 @@ function payload(): SupplierForm {
   return data
 }
 
-async function save() {
+function notifySaved(shortName: string, supplierId: string) {
+  const msg = ElMessage.success({
+    duration: 5000,
+    message: h('span', [
+      `已保存供应商 ${shortName}`,
+      h(
+        'a',
+        {
+          style: 'color: var(--lm-on-accent); text-decoration: underline; margin-left: 8px; cursor: pointer',
+          onClick: () => {
+            msg.close()
+            void router.push(`/suppliers/${supplierId}`)
+          },
+        },
+        '查看详情',
+      ),
+    ]),
+  })
+}
+
+async function save(andNext = false) {
   await formRef.value?.validate()
   saving.value = true
   try {
     const current = editing.value
+    const savedShortName = form.shortName.trim()
     const result = current ? await supplierApi.update(current.id, payload()) : await supplierApi.create(payload())
     if (!current) {
-      ElMessage.success(`${form.shortName.trim()} 已建好，待准入；资料补齐后点「申请准入」`)
+      last.save(form, [...REMEMBERED])
+      if (andNext) {
+        notifySaved(savedShortName, result.id)
+        guard.discardUploads()
+        await open(undefined)
+        formRef.value?.clearValidate()
+        guard.markSaved()
+        return
+      }
+      ElMessage.success(`${savedShortName} 已建好，待准入；资料补齐后点「申请准入」`)
     } else if (result.pending.length > 0) {
       ElMessage.warning(`已保存；${result.pending.map((item) => item.label).join('、')}要等审批，批准前还按原来的用`)
     } else {
@@ -191,6 +244,10 @@ async function save() {
   }
 }
 
+function onSaveCommand(cmd: string) {
+  if (cmd === 'next') void save(true)
+}
+
 </script>
 
 <template>
@@ -199,7 +256,15 @@ async function save() {
       :back="{ label: editing ? editing.shortName : '供应商', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ editing ? '保存' : '新建供应商' }}</el-button>
+        <el-dropdown v-if="!editId" split-button type="primary" :disabled="!loaded || saving" @click="save(false)" @command="onSaveCommand">
+          新建供应商
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="next" :disabled="!loaded || saving">保存并新建下一个</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button v-else type="primary" :loading="saving" :disabled="!loaded" @click="save(false)">保存</el-button>
       </template>
     </PageHeader>
 

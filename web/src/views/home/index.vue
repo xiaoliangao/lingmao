@@ -37,7 +37,7 @@ defineOptions({ name: 'HomePage' })
  * - 概况、待办、近期交期三块分开取：一块慢了、出错了不挡别的；失败明确显示并可重试，不冒充成功空态
  * - 待办：管理层（canSeeAll）多"全部 / 我的"和负责人筛选，选的值记在 localStorage（读写包 try/catch，取不到就用默认）
  * - "全部"里每组列前 4 条；选了一组列这组的全部，多出来的"还有 n 条"去 TODO_GROUP_MORE
- * - 概况的小数：0 灰色，不是 0 按文档上色；资料包草稿不能点（款式列表没有按资料包筛的条件）
+ * - 概况的小数：0 灰色，不是 0 按文档上色；资料包草稿点开款式列表按草稿筛选
  * - 原来的"我的功能"面板去掉了（侧边栏已经有全部菜单），换成快捷入口
  */
 const router = useRouter()
@@ -313,9 +313,9 @@ const backupLine = computed(() => {
             <strong class="kpi-num num">{{ formatQty(kpi.dev.styleCount) }}<small>款</small></strong>
           </button>
           <div class="kpi-subs">
-            <span class="sub-chip static">
+            <button type="button" class="sub-chip" @click="router.push('/styles?packDraft=true')">
               资料包草稿 <b class="num" :class="toneOf(kpi.dev.packDraftCount, 'warn')">{{ kpi.dev.packDraftCount }}</b>
-            </span>
+            </button>
           </div>
         </div>
 

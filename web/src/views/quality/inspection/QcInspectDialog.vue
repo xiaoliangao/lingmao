@@ -64,8 +64,9 @@ const kind = computed<QcKind | null>(() => props.record?.kind ?? source.value?.k
 const pickOrder = computed(() => !props.record && !!props.target && !props.target.sourceId)
 const accept = computed(() => (editing.value ? props.record?.acceptQty : source.value?.aqlAccept) ?? null)
 const locked = computed(() => !!props.record?.deductStatementNo)
-/** 改的时候：已经安排返修的结论不能改 */
+/** 改的时候：已经安排返修的结论不能改；扣款已进对账单（或无扣款权限但有扣款）不能改为合格 */
 const resultLocked = computed(() => !!props.record?.reworkTime)
+const passLocked = computed(() => locked.value || (!!props.record?.deductionId && !canDeduct.value))
 const title = computed(() => {
   if (props.record) return `改 ${props.record.no}`
   if (pickOrder.value) return '记产前样、中检'
@@ -75,7 +76,11 @@ const title = computed(() => {
 const resultOptions = computed(() => {
   const k = kind.value ?? 'FINAL'
   const values: QcResult[] = k === 'PRE_PRODUCTION' ? ['PASS', 'FAIL'] : ['PASS', 'FAIL', 'CONCESSION']
-  return values.map((value) => ({ value, label: qcResultLabel(k, value), disabled: resultLocked.value && value !== 'FAIL' }))
+  return values.map((value) => ({
+    value,
+    label: qcResultLabel(k, value),
+    disabled: (resultLocked.value && value !== 'FAIL') || (passLocked.value && value === 'PASS'),
+  }))
 })
 
 watch(visible, (open) => {
@@ -257,7 +262,8 @@ const info = computed(() => {
 
       <el-form v-if="info" class="form-grid" label-position="top" @submit.prevent>
         <el-form-item label="检验日期" required>
-          <el-date-picker v-model="form.inspectDate" value-format="YYYY-MM-DD" :disabled-date="afterToday" :clearable="false" style="width: 100%" />
+          <el-date-picker v-model="form.inspectDate" value-format="YYYY-MM-DD" :disabled="locked" :disabled-date="afterToday" :clearable="false" style="width: 100%" />
+          <span v-if="locked" class="dim small">扣款已进入对账单 {{ record?.deductStatementNo }}，检验日期不可修改</span>
         </el-form-item>
         <el-form-item label="结论" required>
           <el-segmented v-model="form.result" :options="resultOptions" @change="onResult" />
@@ -282,7 +288,7 @@ const info = computed(() => {
           <el-input-number v-model="form.deductAmount" :min="0.01" :max="999999999999" :precision="2" controls-position="right"
             :disabled="locked" placeholder="不扣钱就空着" style="width: 240px" />
           <span class="dim hint">
-            {{ locked ? `已经进了对账单 ${record?.deductStatementNo}，金额不能改` : '填了同时登记一笔扣款，按检验日期进那个月的对账单' }}
+            {{ locked ? `扣款已进入对账单 ${record?.deductStatementNo}，金额与检验日期不可修改，结论不可改为合格` : '填了同时登记一笔扣款，按检验日期进那个月的对账单' }}
           </span>
         </el-form-item>
       </el-form>

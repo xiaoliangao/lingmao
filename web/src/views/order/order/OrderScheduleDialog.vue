@@ -188,6 +188,36 @@ watch(visible, async (on) => {
 })
 
 const sameStyleCount = (b: BlockDraft) => blocks.value.filter((x) => x.style.styleId === b.style.styleId).length
+const hasMultiStyles = computed(() => new Set(blocks.value.map((b) => b.style.styleId)).size > 1)
+
+/** 把首块的加工厂、加工方式、生产跟单、条款套用到其余尚未选择加工厂的款式，并按各款档案重新取价 */
+async function applyToOtherStyles(src: BlockDraft) {
+  if (!src.factoryId) {
+    ElMessage.warning('请先为首款选择加工厂')
+    return
+  }
+  const targets = blocks.value.filter((b) => b.style.styleId !== src.style.styleId && !b.factoryId)
+  if (!targets.length) {
+    ElMessage.info('其余款式均已选择加工厂，未作修改')
+    return
+  }
+  const customSettle = src.settleMethod && src.settleMethod !== src.quote?.settleMethod ? src.settleMethod : null
+  for (const t of targets) {
+    t.factoryId = src.factoryId
+    t.factoryName = src.factoryName
+    if (src.processMode) t.processMode = src.processMode
+    t.merchId = src.merchId
+    t.merchName = src.merchName
+    t.terms = src.terms
+  }
+  await Promise.all(targets.map((t) => requote(t, true)))
+  if (customSettle) {
+    for (const t of targets) {
+      if (t.factoryId === src.factoryId) t.settleMethod = customSettle
+    }
+  }
+  ElMessage.success(`已套用到 ${targets.length} 个款式，单价已按各款档案重新获取`)
+}
 
 function addFactory(b: BlockDraft) {
   if (!prefill.value) return
@@ -327,6 +357,7 @@ async function submit() {
           <span class="dim">资料包 V{{ b.style.techPackVersion }}</span>
           <span class="dim">→ {{ b.processMode === PROCESS_MODE_FULL ? '成品采购单' : '外发加工单' }}</span>
           <span class="gap" />
+          <el-button v-if="idx === 0 && hasMultiStyles" size="small" :disabled="!b.factoryId" @click="applyToOtherStyles(b)">套用到其他款</el-button>
           <el-button size="small" icon="Plus" @click="addFactory(b)">再加一个工厂</el-button>
           <el-button v-if="sameStyleCount(b) > 1" link type="danger" size="small" @click="blocks.splice(idx, 1)">
             去掉这块

@@ -22,7 +22,7 @@ import { orderLink, sourceLink } from './qcLinks'
  *
  *   <QcRecordList ref="recordsRef" @edit="(row) => …" />
  */
-const emit = defineEmits<{ edit: [row: QcRow] }>()
+const emit = defineEmits<{ edit: [row: QcRow]; removed: [] }>()
 const user = useUserStore()
 const canEdit = computed(() => user.hasPerm('quality:inspection:edit'))
 const defectLabel = useDict('qc_defect_type').labelOf
@@ -97,6 +97,7 @@ async function remove(row: QcRow) {
   await qcApi.remove(row.id, row.companyId)
   ElMessage.success('删了')
   void load()
+  emit('removed')
 }
 
 defineExpose({ reload: load })

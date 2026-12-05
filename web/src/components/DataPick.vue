@@ -197,7 +197,10 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
               <ThumbImage v-if="row.image" class="dpk-thumb" :src="row.image.thumbUrl" alt="" />
               <span v-else class="dpk-thumb" />
               <span class="dpk-text">
-                <span>{{ row.materialName }}</span>
+                <span class="dpk-title">
+                  <span>{{ row.materialName }}</span>
+                  <span v-if="(row as MaterialPickRow).supplierMatch" class="dpk-match">本供应商</span>
+                </span>
                 <small class="code">{{ row.skuCode }}<template v-if="isHad(row as MaterialPickRow)"> · 已在单上</template></small>
               </span>
             </span>
@@ -377,6 +380,24 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
   display: flex;
   flex-direction: column;
   line-height: 1.35;
+}
+
+.dpk-title {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.dpk-match {
+  padding: 0 6px;
+  font-size: 11px;
+  font-weight: 500;
+  line-height: 18px;
+  color: var(--lm-accent-2);
+  background: var(--lm-accent-bg);
+  border: 1px solid var(--lm-accent-line);
+  border-radius: 999px;
 }
 
 .dpk-text small {

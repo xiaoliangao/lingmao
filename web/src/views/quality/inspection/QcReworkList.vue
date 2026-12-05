@@ -15,7 +15,7 @@ import { orderLink, sourceLink } from './qcLinks'
  * 质检页的"不合格、返修"页签：尾期验货不合格还没返修完的回货。
  * 「返修」写返修说明（回货拉回工厂）→ 返修中；「返修完成」→ 这批回货回到待检，再验一次（emit done，待检页签刷新）
  */
-const emit = defineEmits<{ done: [] }>()
+const emit = defineEmits<{ done: []; reworked: [] }>()
 const user = useUserStore()
 const canEdit = computed(() => user.hasPerm('quality:inspection:edit'))
 const rows = ref<QcRow[]>([])
@@ -73,6 +73,7 @@ async function rework(row: QcRow) {
     await qcApi.rework(row.id, { version: row.version, note: note.trim() }, row.companyId)
     ElMessage.success(`${row.sourceNo} 返修中，返修回来点「返修完成」`)
     void load()
+    emit('reworked')
   } catch (e) {
     if (reloadOnConflict(e, load)) return
     throw e

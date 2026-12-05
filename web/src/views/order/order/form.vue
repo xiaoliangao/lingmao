@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ThumbImage from '@/components/ThumbImage.vue'
 import { routeId } from '@/utils/entityId'
-import { computed, h, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { orderApi as orderApiBase } from '@/api/order'
@@ -15,6 +15,7 @@ import CompanySelect from '@/components/doc/CompanySelect.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import { addDaysStr, reloadOnConflict, showSilentError, todayStr } from '@/components/doc/docUtils'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { restoreDraftValue } from '@/utils/draft'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
 import { companyApi } from '@/api/basic'
@@ -106,7 +107,35 @@ const pickedStyleIds = computed(() => blocks.value.map((b) => b.opt.styleId))
 const orderLine = ref<string | null>(null)
 const pickParams = computed(() => (blocks.value.length && orderLine.value ? { productLine: orderLine.value } : undefined))
 
-const guard = useUnsavedChanges(() => ({ head, files: files.value, blocks: blocks.value }))
+// 款式信息（opt）不进快照：回到页签时重取能不能下（资料包刚生效），不算改了东西。草稿里也就只有 styleId，
+// 恢复草稿时按 styleId 重取款式信息再把件数、单价填回去（restoreDraft）
+const guard = useUnsavedChanges(
+  () => ({
+    head,
+    files: files.value,
+    blocks: blocks.value.map(({ opt, ...rest }) => ({ styleId: opt.styleId, ...rest })),
+  }),
+  undefined,
+  { restore: restoreDraft },
+)
+
+async function restoreDraft(data: unknown) {
+  const d = (data ?? {}) as { head?: unknown; files?: unknown; blocks?: unknown }
+  restoreDraftValue(head, d.head)
+  restoreDraftValue(files.value, d.files)
+  const saved = (Array.isArray(d.blocks) ? d.blocks : []) as Array<{ styleId?: unknown }>
+  const ids = saved.map((b) => b.styleId).filter((v): v is string => typeof v === 'string')
+  const opts = ids.length ? await orderApi.styleOptions(ids) : []
+  const byId = new Map(opts.map((o) => [o.styleId, o]))
+  blocks.value = saved.flatMap(({ styleId, ...rest }) => {
+    const opt = typeof styleId === 'string' ? byId.get(styleId) : undefined
+    if (!opt) return []
+    const block: StyleBlock = { opt, unitPrice: null, bySizePrice: false, sizePrices: {}, lineDueDate: null, remark: '', qtys: {}, values: {} }
+    restoreDraftValue(block, rest)
+    return [block]
+  })
+  if (blocks.value.length && !orderLine.value) orderLine.value = blocks.value[0].opt.productLine
+}
 
 const skuCells = (opt: OrderStyleOption) => opt.skus.map((s) => ({ id: s.id, colorId: s.colorId, sizeCode: s.sizeCode, status: s.status }))
 
@@ -133,7 +162,8 @@ function blockQty(b: StyleBlock): number {
 function blockAmount(b: StyleBlock): number {
   return b.opt.skus.reduce((sum, sk) => {
     const q = b.qtys[sk.id] ?? 0
-    const p = b.values[sk.id]?.price
+    const fallbackPrice = b.bySizePrice ? b.sizePrices[sk.sizeCode] : b.unitPrice
+    const p = b.values[sk.id]?.price ?? fallbackPrice
     return Number.isSafeInteger(q) && q > 0 && p != null && Number.isFinite(p) && p >= 0 && p <= MAX_UNIT_PRICE ? sum + Number(lineAmountCents(p, q)) / 100 : sum
   }, 0)
 }
@@ -161,7 +191,32 @@ async function appendStyles(styleIds: string[]) {
   if (!fresh.length) return
   const opts = await orderApi.styleOptions(fresh)
   for (const opt of opts) {
+    if (blocks.value.length && orderLine.value && opt.productLine && opt.productLine !== orderLine.value) {
+      ElMessage.warning(`${opt.code} 不在当前订单品类线，已跳过`)
+      continue
+    }
+    if (!orderLine.value && opt.productLine) orderLine.value = opt.productLine
     blocks.value.push({ opt, unitPrice: null, bySizePrice: false, sizePrices: {}, lineDueDate: null, remark: '', qtys: {}, values: {} })
+  }
+}
+
+function removeBlock(index: number) {
+  blocks.value.splice(index, 1)
+  if (!blocks.value.length) orderLine.value = null
+}
+
+async function refreshStyleOpts() {
+  const ids = blocks.value.map((b) => b.opt.styleId)
+  if (!ids.length) return
+  try {
+    const opts = await orderApi.styleOptions(ids)
+    const map = new Map(opts.map((o) => [o.styleId, o]))
+    for (const b of blocks.value) {
+      const latest = map.get(b.opt.styleId)
+      if (latest) b.opt = latest
+    }
+  } catch {
+    // 刷新失败时不打断编辑，提交时后端会做最终校验
   }
 }
 
@@ -316,6 +371,17 @@ async function init() {
 
 onMounted(init)
 
+let activated = false
+onActivated(() => {
+  if (!activated) {
+    activated = true
+    return
+  }
+  if (!notFound.value && blocks.value.some((b) => b.opt.problem)) {
+    void refreshStyleOpts()
+  }
+})
+
 // 新建页签留着、款式详情又点"下订单"带了别的款进来：加到后面
 watch(
   () => route.query.styleId,
@@ -398,6 +464,7 @@ function problemLink(opt: OrderStyleOption) {
 
 /** 提交前：有款不能下就先说，给"存草稿"（提交了也是被拦）。返回 null = 不存了 */
 async function checkBeforeSubmit(): Promise<boolean | null> {
+  if (blocks.value.some((b) => b.opt.problem)) await refreshStyleOpts()
   const bad = blocks.value.filter((b) => b.opt.problem)
   if (!bad.length) return true
   try {
@@ -536,7 +603,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
           </span>
           <span class="st-acts num">
             {{ formatQty(blockQty(b)) }} 件<template v-if="canSeeOrderPrice"> · {{ formatMoney(blockAmount(b)) }}</template>
-            <el-button link type="danger" @click="blocks.splice(bIdx, 1)">去掉这个款</el-button>
+            <el-button link type="danger" @click="removeBlock(bIdx)">去掉这个款</el-button>
           </span>
         </div>
         <div class="panel-body">

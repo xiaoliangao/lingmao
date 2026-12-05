@@ -62,6 +62,17 @@ function reloadAll() {
   void recordsRef.value?.reload()
   void statsRef.value?.reload()
 }
+
+function onReworkDone() {
+  void pendingRef.value?.reload()
+  void recordsRef.value?.reload()
+}
+
+function onRecordRemoved() {
+  void pendingRef.value?.reload()
+  void reworkRef.value?.reload()
+  void statsRef.value?.reload()
+}
 </script>
 
 <template>
@@ -80,8 +91,8 @@ function reloadAll() {
     </el-tabs>
 
     <QcPendingList v-show="tab === 'pending'" ref="pendingRef" @inspect="inspect" />
-    <QcReworkList v-show="tab === 'rework'" ref="reworkRef" @done="pendingRef?.reload()" />
-    <QcRecordList v-show="tab === 'records'" ref="recordsRef" @edit="edit" />
+    <QcReworkList v-show="tab === 'rework'" ref="reworkRef" @done="onReworkDone" @reworked="recordsRef?.reload()" />
+    <QcRecordList v-show="tab === 'records'" ref="recordsRef" @edit="edit" @removed="onRecordRemoved" />
     <QcSupplierStats v-if="tab === 'stats'" ref="statsRef" />
 
     <QcInspectDialog v-model="dialogOpen" :target="target" :record="record" @saved="reloadAll" />

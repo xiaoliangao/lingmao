@@ -9,6 +9,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import LineSelect from '@/components/LineSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { useDict } from '@/composables/useDict'
 import { useProductLines } from '@/composables/useProductLines'
 import { useTable } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
@@ -25,6 +26,7 @@ import { PERIOD_OPTIONS, periodRange, type Period } from '@/utils/reportPeriod'
  */
 const router = useRouter()
 const user = useUserStore()
+const brands = useDict('brand')
 const lines = useProductLines()
 const allowed = computed(() => user.hasPerm('order:price:query') && user.hasPerm('techpack:cost:query'))
 const totals = ref<Omit<OrderMarginPage, 'list' | 'total'> | null>(null)
@@ -107,7 +109,9 @@ const marginClass = (v: number | null) => (v != null && v < 0 ? 'neg' : '')
         <el-table-column label="下单日期" width="100">
           <template #default="{ row }">{{ formatDate((row as OrderMarginRow).orderDate) }}</template>
         </el-table-column>
-        <el-table-column label="品牌" prop="brand" min-width="100" />
+        <el-table-column label="品牌" min-width="100">
+          <template #default="{ row }">{{ (row as OrderMarginRow).brand ? brands.labelOf((row as OrderMarginRow).brand) : '—' }}</template>
+        </el-table-column>
         <el-table-column v-if="lines.multi.value" label="品类线" width="90">
           <template #default="{ row }">{{ lines.labelOf((row as OrderMarginRow).productLine) }}</template>
         </el-table-column>

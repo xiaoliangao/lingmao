@@ -256,8 +256,20 @@ class OrderIT {
         assertThat(cd.getItems()).extracting(i -> i.getText()).containsExactly(
                 f.styleCode + " 资料包：V1 → V2", f.styleCode + "-A-M：100 → 80", f.styleCode + "-C-M：新加 20 件");
 
-        changeService.act(ch.id(), "submit", new DocActionReq(0, null));
-        TestIdentity.asAuditor(jdbcTemplate, () -> changeService.act(ch.id(), "audit", new DocActionReq(1, null)));
+        OrderChangeQuery cq = new OrderChangeQuery();
+        cq.setOrderId(id);
+        var draftRow = changeService.page(cq).getList().getFirst();
+        assertThat(draftRow.getVersion()).isZero();
+        changeService.act(ch.id(), "submit", new DocActionReq(draftRow.getVersion(), null));
+        cq.setKeyword(ch.no());   // 关键字走 UNION 来源查询，也要保留 version
+        var pendingRow = changeService.page(cq).getList().getFirst();
+        assertThat(pendingRow.getVersion()).isEqualTo(1);
+        assertThatThrownBy(() -> TestIdentity.asAuditor(jdbcTemplate,
+                () -> changeService.act(ch.id(), "audit", new DocActionReq(draftRow.getVersion(), null))))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.STATE_CHANGED));
+        assertThat(changeService.detail(ch.id()).getStatus()).isEqualTo("PENDING");
+        TestIdentity.asAuditor(jdbcTemplate,
+                () -> changeService.act(ch.id(), "audit", new DocActionReq(pendingRow.getVersion(), null)));
 
         assertThat(jdbcTemplate.queryForList("SELECT style_sku_id, qty, tech_pack_id FROM ord_order_item WHERE order_id = ? ORDER BY seq", id))
                 .extracting(r -> r.get("style_sku_id"), r -> r.get("qty"), r -> r.get("tech_pack_id"))
@@ -266,10 +278,10 @@ class OrderIT {
         assertThat(d.getTotalQty()).isEqualTo(150);
         assertThat(d.getTotalAmount()).isEqualByComparingTo("13350");
         assertThat(d.getPendingChange()).isNull();
-        OrderChangeQuery cq = new OrderChangeQuery();
-        cq.setOrderId(id);
+        cq.setKeyword(null);
         assertThat(changeService.page(cq).getList()).singleElement().satisfies(r -> {
             assertThat(r.getStatus()).isEqualTo("APPROVED");
+            assertThat(r.getVersion()).isEqualTo(2);
             assertThat(r.getSummary()).contains("新加 20 件");
         });
         // 品类线筛选（走查 T-120e64）：订单的线筛得到，别的线筛不到

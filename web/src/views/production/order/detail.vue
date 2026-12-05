@@ -522,7 +522,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
                   </div>
                   <p v-if="n.remark" class="tl-rmk">{{ n.remark }}</p>
                   <div v-if="n.photos.length" class="pics">
-                    <a v-for="p in n.photos.slice(0, 4)" :key="p.id" :href="p.url" target="_blank" rel="noopener" @click.stop>
+                    <a v-for="p in n.photos" :key="p.id" :href="p.url" target="_blank" rel="noopener" @click.stop>
                       <ThumbImage :src="p.thumbUrl" alt="" />
                     </a>
                   </div>

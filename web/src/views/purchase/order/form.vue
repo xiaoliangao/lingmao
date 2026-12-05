@@ -2,9 +2,11 @@
 import { routeId } from '@/utils/entityId'
 import { computed, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox } from 'element-plus'
+import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { companyApi, warehouseApi } from '@/api/basic'
 import { purchaseApi as purchaseApiBase } from '@/api/purchase'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction } from '@/components/batchBar'
 import BlankState from '@/components/BlankState.vue'
 import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
@@ -118,9 +120,81 @@ const head = reactive({
 })
 
 const lines = ref<LineDraft[]>([])
+const lineTableRef = ref<TableInstance>()
+const selectedLines = ref<LineDraft[]>([])
+const batchRef = ref<{ run: (action: BatchAction<LineDraft>) => Promise<void> }>()
 const skuPicking = ref(false)
 const stylePicking = ref(false)
 const guard = useUnsavedChanges(() => ({ head, lines: lines.value }))
+
+type BatchField = 'lineDueDate' | 'expectDate' | 'priceChangeReason'
+const BATCH_FIELD_LABEL: Record<BatchField, string> = {
+  lineDueDate: '行交期',
+  expectDate: '预计到货',
+  priceChangeReason: '改价原因',
+}
+const batchDialog = reactive({
+  visible: false,
+  field: 'lineDueDate' as BatchField,
+  dateValue: null as string | null,
+  reasonValue: '',
+})
+const selectedChangedCount = computed(() => selectedLines.value.filter(priceChanged).length)
+
+function openBatchSet(field: BatchField) {
+  if (!selectedLines.value.length) return
+  if (field === 'priceChangeReason' && selectedChangedCount.value === 0) {
+    ElMessage.warning('所选行均未改价，无需填写改价原因')
+    return
+  }
+  batchDialog.field = field
+  batchDialog.dateValue = null
+  batchDialog.reasonValue = ''
+  batchDialog.visible = true
+}
+
+async function applyBatchSet() {
+  const field = batchDialog.field
+  const label = BATCH_FIELD_LABEL[field]
+  if (field === 'priceChangeReason') {
+    const reason = batchDialog.reasonValue.trim()
+    if (!reason) {
+      ElMessage.warning('请填写改价原因')
+      return
+    }
+    batchDialog.visible = false
+    let count = 0
+    await batchRef.value?.run({
+      label: `设置${label}`,
+      skipConfirm: true,
+      keepSelection: true,
+      silentSuccess: true,
+      can: priceChanged,
+      run: (row) => {
+        row.priceChangeReason = reason
+        count++
+        return Promise.resolve()
+      },
+    })
+    if (count > 0) ElMessage.success(`已设置 ${count} 行的${label}，保存后生效`)
+    return
+  }
+  const value = batchDialog.dateValue || null
+  batchDialog.visible = false
+  let count = 0
+  await batchRef.value?.run({
+    label: `设置${label}`,
+    skipConfirm: true,
+    keepSelection: true,
+    silentSuccess: true,
+    run: (row) => {
+      row[field] = value
+      count++
+      return Promise.resolve()
+    },
+  })
+  if (count > 0) ElMessage.success(value ? `已设置 ${count} 行的${label}，保存后生效` : `已清空 ${count} 行的${label}，保存后生效`)
+}
 
 const TYPE_OPTIONS = Object.entries(PURCHASE_TYPE_LABEL).map(([value, label]) => ({ value: value as PurchaseType, label }))
 /** 交货地点：启用的物料仓和工厂仓（options 只回启用的），工厂仓标"直发工厂" */
@@ -297,6 +371,7 @@ async function init() {
       sourceText: [...it.orderNos, ...it.styleCodes].join(' · '),
     }))
     tabs.rename(path, `编辑 ${d.no}`)
+    lineTableRef.value?.clearSelection()
     loaded.value = true
     guard.markSaved()
     return true
@@ -457,6 +532,8 @@ async function leave(to: string) {
 }
 
 function removeLine(index: number) {
+  const row = lines.value[index]
+  if (row) lineTableRef.value?.toggleRowSelection(row, false)
   lines.value.splice(index, 1)
 }
 
@@ -560,11 +637,19 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
         </div>
       </div>
 
-      <el-table :data="lines" row-key="materialSkuId" empty-text="还没有物料：点「从物料库选」">
-        <el-table-column label="#" width="52" class-name="num">
+      <el-table
+        ref="lineTableRef"
+        :data="lines"
+        row-key="materialSkuId"
+        scrollbar-always-on
+        empty-text="还没有物料：点「从物料库选」"
+        @selection-change="(rows: LineDraft[]) => (selectedLines = rows)"
+      >
+        <el-table-column type="selection" width="40" fixed="left" reserve-selection />
+        <el-table-column label="#" width="48" class-name="num" fixed="left">
           <template #default="{ $index }">{{ $index + 1 }}</template>
         </el-table-column>
-        <el-table-column label="物料" min-width="200">
+        <el-table-column label="物料" min-width="200" fixed="left">
           <template #default="{ row }">
             <span class="code">{{ row.skuCode }}</span>
             <div class="dim small">{{ row.materialName }} {{ row.colorSpec }}</div>
@@ -625,9 +710,60 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
           </template>
         </el-table-column>
       </el-table>
+
+      <BatchBar
+        ref="batchRef"
+        :rows="selectedLines"
+        :table="lineTableRef"
+        unit="行"
+        :row-name="(r: LineDraft) => r.skuCode"
+      >
+        <template #before="{ running }">
+          <el-button size="small" :disabled="running" @click="openBatchSet('lineDueDate')">设行交期</el-button>
+          <el-button size="small" :disabled="running" @click="openBatchSet('expectDate')">设预计到货</el-button>
+          <el-button v-if="canSeeCost" size="small" :disabled="running" @click="openBatchSet('priceChangeReason')">设改价原因</el-button>
+        </template>
+      </BatchBar>
     </div>
 
-    <DataPick v-model="skuPicking" kind="sku" :have="haveSkuIds" @pick="onPickedSkus" />
+    <el-dialog v-model="batchDialog.visible" :title="`批量设置${BATCH_FIELD_LABEL[batchDialog.field]}`" width="400px" append-to-body>
+      <p class="dim batch-tip">
+        <template v-if="batchDialog.field === 'priceChangeReason'">
+          将应用到已选中的 {{ selectedChangedCount }} 个已改价行<template v-if="selectedLines.length > selectedChangedCount">，其余 {{ selectedLines.length - selectedChangedCount }} 行未改价将跳过</template>。
+        </template>
+        <template v-else>
+          将应用到已选中的 {{ selectedLines.length }} 行，留空表示清空。
+        </template>
+      </p>
+      <el-input
+        v-if="batchDialog.field === 'priceChangeReason'"
+        v-model="batchDialog.reasonValue"
+        maxlength="100"
+        clearable
+        placeholder="填写改价原因"
+      />
+      <el-date-picker
+        v-else
+        v-model="batchDialog.dateValue"
+        type="date"
+        value-format="YYYY-MM-DD"
+        clearable
+        :placeholder="batchDialog.field === 'lineDueDate' ? '留空表示同单头' : '留空表示同交期'"
+        style="width: 100%"
+      />
+      <template #footer>
+        <el-button @click="batchDialog.visible = false">取消</el-button>
+        <el-button type="primary" @click="applyBatchSet">应用</el-button>
+      </template>
+    </el-dialog>
+
+    <DataPick
+      v-model="skuPicking"
+      kind="sku"
+      :have="haveSkuIds"
+      :params="head.supplierId ? { supplierId: head.supplierId } : undefined"
+      @pick="onPickedSkus"
+    />
     <DataPick
       v-model="stylePicking"
       kind="style"
@@ -681,6 +817,11 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
   align-items: center;
   gap: 14px;
   min-height: 32px;
+}
+
+.batch-tip {
+  margin: 0 0 12px;
+  font-size: 12.5px;
 }
 
 .plan-styles {

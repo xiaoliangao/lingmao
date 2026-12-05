@@ -60,6 +60,7 @@ const notFound = ref(false)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
 const lineFilter = ref<'ALL' | 'UNFILLED' | 'DIFF'>('ALL')
+const keyword = ref('')
 const skuPicking = ref(false)
 const importVisible = ref(false)
 const logRef = ref<InstanceType<typeof DocLogList>>()
@@ -144,13 +145,28 @@ const filterOptions = computed(() => [
   { label: `有差异 ${draftItems.value.filter(hasDiff).length}`, value: 'DIFF' },
 ])
 const filteredItems = computed(() => {
-  if (lineFilter.value === 'UNFILLED') return draftItems.value.filter((i) => i.countedQty === null)
-  if (lineFilter.value === 'DIFF') return draftItems.value.filter(hasDiff)
-  return draftItems.value
+  let base = draftItems.value
+  if (lineFilter.value === 'UNFILLED') base = base.filter((i) => i.countedQty === null)
+  else if (lineFilter.value === 'DIFF') base = base.filter(hasDiff)
+  const words = keyword.value.trim().toUpperCase().split(/[\s,，、]+/).filter(Boolean)
+  if (!words.length) return base
+  return base.filter((i) =>
+    words.every(
+      (w) =>
+        i.skuCode.toUpperCase().includes(w) ||
+        i.materialName.toUpperCase().includes(w) ||
+        (i.colorName ?? '').toUpperCase().includes(w),
+    ),
+  )
 })
-const emptyText = computed(() =>
-  lineFilter.value === 'ALL' ? '还没有物料：点「更多」里的「从物料库加物料」，或者导回实盘数' : lineFilter.value === 'UNFILLED' ? '实盘数都填了' : '没有差异',
-)
+const emptyText = computed(() => {
+  if (keyword.value.trim()) return '没有符合条件的物料，请调整搜索词或清空筛选'
+  return lineFilter.value === 'ALL'
+    ? '还没有物料：点「更多」里的「从物料库加物料」，或者导回实盘数'
+    : lineFilter.value === 'UNFILLED'
+      ? '实盘数都填了'
+      : '没有差异'
+})
 const showAdjusted = computed(() => detail.value?.status === 'APPROVED')
 const haveSkuIds = computed(() => draftItems.value.map((i) => i.materialSkuId))
 
@@ -243,7 +259,7 @@ async function doSubmit() {
     if (!ok) return
   }
   if (unfilledCount.value) {
-    ElMessage.warning(`还有 ${unfilledCount.value} 行没填实盘数：补上，或者点「更多」里的「没填的按账面数填」`)
+    ElMessage.warning(`还有 ${unfilledCount.value} 行未填实盘数，请补填或点击「没填的按账面数填」`)
     lineFilter.value = 'UNFILLED'
     return
   }
@@ -279,11 +295,10 @@ async function doRemove() {
   tabs.close(path, '/stock-takes')
 }
 
-type MoreCommand = 'add' | 'fill' | 'refreshBook' | 'withdraw' | 'unaudit' | 'remove' | 'void'
+type MoreCommand = 'add' | 'refreshBook' | 'withdraw' | 'unaudit' | 'remove' | 'void'
 const moreItems = computed(() => {
   const items: (MoreItem<MoreCommand> | false)[] = [
     editable.value && { command: 'add', label: '从物料库加物料' },
-    editable.value && { command: 'fill', label: '没填的按账面数填' },
     editable.value && can('refreshBook') && { command: 'refreshBook', label: '重新取账面数' },
     can('withdraw') && { command: 'withdraw', label: '撤回' },
     can('unaudit') && { command: 'unaudit', label: '反审核' },
@@ -295,7 +310,6 @@ const moreItems = computed(() => {
 
 function onMore(command: MoreCommand) {
   if (command === 'add') skuPicking.value = true
-  else if (command === 'fill') fillUnfilledWithBook()
   else if (command === 'refreshBook') void doRefreshBook()
   else if (command === 'remove') void doRemove()
   else void doAct(command)
@@ -303,6 +317,21 @@ function onMore(command: MoreCommand) {
 
 const canExport = computed(() => user.hasPerm('inventory:count:export'))
 const canImport = computed(() => editable.value && user.hasPerm('inventory:count:import'))
+
+async function openImport() {
+  if (guard.dirty.value) {
+    try {
+      await ElMessageBox.confirm(
+        '当前页面有未保存的实盘数或备注修改，导回实盘数将覆盖这些改动。是否继续？',
+        '导回实盘数',
+        { confirmButtonText: '继续导回', cancelButtonText: '取消', type: 'warning' },
+      )
+    } catch {
+      return
+    }
+  }
+  importVisible.value = true
+}
 
 function exportSheet() {
   if (detail.value) void countApi.sheet(id, detail.value.no)
@@ -325,7 +354,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
 
       <template v-if="detail" #actions>
         <el-button v-if="canExport" icon="Download" @click="exportSheet">导出盘点表</el-button>
-        <el-button v-if="canImport" icon="Upload" @click="importVisible = true">导回实盘数</el-button>
+        <el-button v-if="canImport" icon="Upload" @click="openImport">导回实盘数</el-button>
         <el-button v-if="editable" :loading="saving" @click="saveDraft(false)">保存</el-button>
         <el-button v-if="can('submit')" type="primary" :loading="saving" @click="doSubmit">提交</el-button>
         <el-button v-if="can('reject')" @click="doAct('reject')">驳回</el-button>
@@ -343,6 +372,17 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
       <div class="body">
         <div class="toolbar">
           <el-segmented v-model="lineFilter" :options="filterOptions" />
+          <el-input
+            v-model="keyword"
+            size="small"
+            clearable
+            prefix-icon="Search"
+            placeholder="SKU 码、名称、颜色"
+            class="kw"
+          />
+          <el-button v-if="editable && unfilledCount > 0" size="small" class="fill-btn" @click="fillUnfilledWithBook">
+            没填的按账面数填
+          </el-button>
         </div>
 
         <el-table :data="filteredItems" row-key="materialSkuId" :empty-text="emptyText">
@@ -502,6 +542,14 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
   align-items: center;
   gap: 8px;
   margin-bottom: 12px;
+}
+
+.kw {
+  width: 220px;
+}
+
+.fill-btn {
+  margin-left: auto;
 }
 
 .small {

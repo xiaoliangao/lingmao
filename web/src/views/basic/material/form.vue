@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
 import { colorApi, materialApi, materialCategoryApi, type MaterialForm } from '@/api/basic'
@@ -123,19 +123,25 @@ const categoryCode = computed(() => {
 // 编码预览：按编码规则（RFC 018，可能按物料类型分），选了分类和类型就问后端；只看不取，保存时才编
 const previewCode = ref('')
 let previewSeq = 0
+
+async function refreshPreview() {
+  const current = ++previewSeq
+  const categoryId = form.categoryId
+  const materialType = form.materialType
+  const code = categoryCode.value
+  previewCode.value = ''
+  if (detail.value || !categoryId || !code || !materialType) return
+  try {
+    const preview = await materialApi.codePreview(categoryId, materialType)
+    if (current === previewSeq) previewCode.value = preview
+  } catch (e) {
+    if (current === previewSeq) previewCode.value = e instanceof Error ? e.message : ''
+  }
+}
+
 watch(
   () => [form.categoryId, form.materialType, categoryCode.value] as const,
-  async ([categoryId, materialType, code]) => {
-    const current = ++previewSeq
-    previewCode.value = ''
-    if (detail.value || !categoryId || !code || !materialType) return
-    try {
-      const preview = await materialApi.codePreview(categoryId, materialType)
-      if (current === previewSeq) previewCode.value = preview
-    } catch (e) {
-      if (current === previewSeq) previewCode.value = e instanceof Error ? e.message : ''
-    }
-  },
+  () => { void refreshPreview() },
 )
 const codePreview = computed(() => {
   if (!categoryCode.value) return '选了分类才有'
@@ -272,7 +278,37 @@ async function confirmDuplicates(data: MaterialForm) {
 
 const saving = ref(false)
 
-async function save() {
+function notifySaved(name: string, materialId: string) {
+  const msg = ElMessage.success({
+    duration: 5000,
+    message: h('span', [
+      `已保存物料 ${name}`,
+      h(
+        'a',
+        {
+          style: 'color: var(--lm-on-accent); text-decoration: underline; margin-left: 8px; cursor: pointer',
+          onClick: () => {
+            msg.close()
+            void router.push(`/materials/${materialId}`)
+          },
+        },
+        '查看详情',
+      ),
+    ]),
+  })
+}
+
+async function resetForNext() {
+  guard.discardUploads()
+  Object.assign(copied, { code: null, supplierName: null })
+  tabs.rename(path, '新建物料')
+  await openCreate(null)
+  void refreshPreview()
+  formRef.value?.clearValidate()
+  guard.markSaved()
+}
+
+async function save(andNext = false) {
   await formRef.value?.validate()
   const bad = detail.value ? [] : invalidSpecs(form.specs, form.specCodes)
   if (bad.length) {
@@ -289,13 +325,22 @@ async function save() {
       await leave(`/materials/${detail.value.material.id}`)
     } else {
       const id = await materialApi.create({ ...data, colorIds: form.colorIds, specs: specsOf(form.specs, form.specCodes) })
-      if (!copyFrom) last.save(form, [...REMEMBERED])
-      ElMessage.success(`建好了物料 ${data.name}`)
-      await leave(`/materials/${id}`)
+      if (!copyFrom || andNext) last.save(form, [...REMEMBERED])
+      if (andNext) {
+        notifySaved(data.name, id)
+        await resetForNext()
+      } else {
+        ElMessage.success(`建好了物料 ${data.name}`)
+        await leave(`/materials/${id}`)
+      }
     }
   } finally {
     saving.value = false
   }
+}
+
+function onSaveCommand(cmd: string) {
+  if (cmd === 'next') void save(true)
 }
 
 /** 物料类型下拉里找不到就当场加（PRD §6.1.5 规则 6）：加的是字典"物料类型"的一项，加完直接选上 */
@@ -333,7 +378,15 @@ async function addType() {
       :back="{ label: detail ? detail.material.code : copied.code ?? '物料', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ detail ? '保存' : '新建物料' }}</el-button>
+        <el-dropdown v-if="!editId" split-button type="primary" :disabled="!loaded || saving" @click="save(false)" @command="onSaveCommand">
+          新建物料
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="next" :disabled="!loaded || saving">保存并新建下一个</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button v-else type="primary" :loading="saving" :disabled="!loaded" @click="save(false)">保存</el-button>
       </template>
     </PageHeader>
 

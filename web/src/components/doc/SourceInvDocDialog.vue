@@ -60,7 +60,11 @@ const emit = defineEmits<{
 const router = useRouter()
 const units = useDict('unit')
 
+let rowUid = 0
+const nextRowUid = () => `r-${++rowUid}`
+
 interface DraftRow extends InvDocDraftItem {
+  uid: string
   thisQty: number
   dyeLotInput: string
   rollsInput: number | null
@@ -99,14 +103,29 @@ const guard = useUnsavedChanges(
   { ready: () => !loading.value && !!draft.value, restore(value) {
     if (!value || typeof value !== 'object' || !('rows' in value) || !Array.isArray(value.rows)) return
     if ('head' in value) restoreDraftValue(head, value.head)
+    const templates = new Map<string, DraftRow>()
+    for (const row of rows.value) {
+      const key = `${row.sourceItemId ?? ''}:${row.materialSkuId}`
+      if (!templates.has(key)) templates.set(key, row)
+    }
+    const rebuilt: DraftRow[] = []
+    const usedKeys = new Set<string>()
     for (const saved of value.rows) {
       if (!saved || typeof saved !== 'object') continue
-      const row = rows.value.find((item) => item.materialSkuId === saved.materialSkuId && item.sourceItemId === saved.sourceItemId)
-      if (!row) continue
+      const key = `${saved.sourceItemId ?? ''}:${saved.materialSkuId}`
+      const tpl = templates.get(key)
+      if (!tpl) continue
+      const row: DraftRow = usedKeys.has(key) ? { ...tpl, uid: nextRowUid() } : tpl
+      usedKeys.add(key)
       if (typeof saved.thisQty === 'number') row.thisQty = saved.thisQty
       if (saved.rollsInput === null || typeof saved.rollsInput === 'number') row.rollsInput = saved.rollsInput
-      for (const key of ['dyeLotInput', 'overReasonInput', 'remarkInput'] as const) if (typeof saved[key] === 'string') row[key] = saved[key]
+      for (const field of ['dyeLotInput', 'overReasonInput', 'remarkInput'] as const) if (typeof saved[field] === 'string') row[field] = saved[field]
+      rebuilt.push(row)
     }
+    for (const [key, tpl] of templates) {
+      if (!usedKeys.has(key)) rebuilt.push(tpl)
+    }
+    if (rebuilt.length) rows.value = rebuilt
   } },
 )
 
@@ -136,6 +155,8 @@ const verb = computed(() => meta.value.label.slice(-2))
 
 /** 可入 / 可退 / 还差这一列 */
 const LIMIT_LABEL: Record<typeof props.docType, string> = { PURCHASE_IN: '可入', PURCHASE_RETURN: '可退', ISSUE_OUT: '还差', RETURN_IN: '可退', CONSUME_OUT: '应耗' }
+const FILL_LABEL: Record<typeof props.docType, string> = { PURCHASE_IN: '按待收填', PURCHASE_RETURN: '按可退填', ISSUE_OUT: '按还差填', RETURN_IN: '按可退填', CONSUME_OUT: '按应耗填' }
+const canSplitLot = computed(() => props.docType === 'PURCHASE_IN')
 /** 领料、耗料核销：超过建议数（还差、应耗）要写原因 */
 const needsOverReason = computed(() => props.docType === 'ISSUE_OUT' || props.docType === 'CONSUME_OUT')
 const consume = computed(() => props.docType === 'CONSUME_OUT')
@@ -173,6 +194,7 @@ function prefill(sourceId: string, fromWarehouseId?: string): Promise<InvDocDraf
 function toRows(d: InvDocDraft): DraftRow[] {
   return d.items.map((item) => ({
     ...item,
+    uid: nextRowUid(),
     thisQty: item.suggestQty,
     dyeLotInput: item.dyeLot ?? '',
     rollsInput: null,
@@ -180,6 +202,50 @@ function toRows(d: InvDocDraft): DraftRow[] {
     remarkInput: '',
     stockQty: null,
   }))
+}
+
+const sourceKey = (r: Pick<DraftRow, 'sourceItemId' | 'materialSkuId'>) => r.sourceItemId ?? r.materialSkuId
+const groupCount = (row: DraftRow) => rows.value.filter((r) => sourceKey(r) === sourceKey(row)).length
+function groupTotalQty(row: DraftRow): number {
+  const key = sourceKey(row)
+  return rows.value.reduce((sum, r) => (sourceKey(r) === key ? sum + (r.thisQty || 0) : sum), 0)
+}
+
+function splitLot(row: DraftRow) {
+  const idx = rows.value.indexOf(row)
+  if (idx < 0) return
+  rows.value.splice(idx + 1, 0, {
+    ...row,
+    uid: nextRowUid(),
+    thisQty: 0,
+    dyeLotInput: '',
+    rollsInput: null,
+    overReasonInput: '',
+    remarkInput: '',
+  })
+}
+
+function removeSplitRow(row: DraftRow) {
+  if (groupCount(row) <= 1) return
+  const idx = rows.value.indexOf(row)
+  if (idx >= 0) rows.value.splice(idx, 1)
+}
+
+function clearAllQty() {
+  for (const row of rows.value) row.thisQty = 0
+}
+
+function fillSuggestQty() {
+  const seen = new Set<string>()
+  for (const row of rows.value) {
+    const key = sourceKey(row)
+    if (seen.has(key)) {
+      row.thisQty = 0
+    } else {
+      seen.add(key)
+      row.thisQty = limitOf(row) ?? 0
+    }
+  }
 }
 
 let initSeq = 0
@@ -214,14 +280,29 @@ async function init() {
     if (original) {
       Object.assign(head, { docDate: original.docDate ?? head.docDate, fromWarehouseId: original.fromWarehouseId, toWarehouseId: original.toWarehouseId,
         supplierDeliveryNo: original.supplierDeliveryNo ?? '', logisticsNo: original.logisticsNo ?? '', reason: original.reason ?? '', remark: original.remark ?? '' })
+      const restored: DraftRow[] = []
       for (const row of rows.value) {
-        const item = original.items?.find((i) => i.sourceItemId === row.sourceItemId && i.materialSkuId === row.materialSkuId)
-        row.thisQty = item?.qty ?? 0
-        row.dyeLotInput = item?.dyeLot ?? ''
-        row.rollsInput = item?.rolls ?? null
-        row.overReasonInput = item?.overReason ?? ''
-        row.remarkInput = item?.remark ?? ''
+        const matched = (original.items ?? []).filter((i) => i.sourceItemId === row.sourceItemId && i.materialSkuId === row.materialSkuId)
+        if (!matched.length) {
+          row.thisQty = 0
+          row.dyeLotInput = ''
+          row.rollsInput = null
+          row.overReasonInput = ''
+          row.remarkInput = ''
+          restored.push(row)
+        } else {
+          matched.forEach((item, i) => {
+            const target = i === 0 ? row : { ...row, uid: nextRowUid() }
+            target.thisQty = item.qty
+            target.dyeLotInput = item.dyeLot ?? ''
+            target.rollsInput = item.rolls ?? null
+            target.overReasonInput = item.overReason ?? ''
+            target.remarkInput = item.remark ?? ''
+            restored.push(target)
+          })
+        }
       }
+      rows.value = restored
     }
     await refreshFromStock()
     if (!read.current()) return
@@ -277,7 +358,7 @@ function stockQtyOf(row: DraftRow): number {
 const EPS = 1e-6
 
 function isOverMax(row: DraftRow): boolean {
-  return row.maxQty != null && row.thisQty > row.maxQty + EPS
+  return row.maxQty != null && groupTotalQty(row) > row.maxQty + EPS
 }
 
 function isNeedOverReason(row: DraftRow): boolean {
@@ -285,18 +366,20 @@ function isNeedOverReason(row: DraftRow): boolean {
 }
 
 /**
- * 采购入库超过采购数、没超上限的部分（溢收）。按这一行自己的净入库比：靠别的单冲来到齐的行（RFC 014），
+ * 采购入库超过采购数、没超上限的部分（溢收）。按同一来源行合并后的净入库比：靠别的单冲来到齐的行（RFC 014），
  * 未入库（可入）是 0，供应商照原单补送的那部分不算超收，入了会把冲来的还回去
  */
 function overReceive(row: DraftRow): number {
   if (props.docType !== 'PURCHASE_IN' || isOverMax(row)) return 0
   const ownLeft = (row.orderedQty ?? 0) - (row.receivedQty ?? 0) + (row.returnedQty ?? 0)
-  return Math.max(0, row.thisQty - Math.max(row.suggestQty, ownLeft))
+  return Math.max(0, groupTotalQty(row) - Math.max(row.suggestQty, ownLeft))
 }
 
 /** 出仓库存不够：标红，不拦（库存可能审核前就到了） */
 function isShort(row: DraftRow): boolean {
-  return row.stockQty != null && stockQtyOf(row) > row.stockQty + EPS
+  if (row.stockQty == null) return false
+  const totalNeed = rows.value.reduce((sum, r) => (r.materialSkuId === row.materialSkuId ? sum + stockQtyOf(r) : sum), 0)
+  return totalNeed > row.stockQty + EPS
 }
 
 function disableFutureDate(d: Date) {
@@ -311,7 +394,7 @@ const blockedTip = computed(() => {
     if (!head.reason.trim()) return '一种料都不扣的话，在原因里写为什么'
   }
   const over = rows.value.find(isOverMax)
-  return over ? `${over.skuCode} 超过上限 ${formatQty(over.maxQty)}` : ''
+  return over ? `${over.skuCode} 合计 ${formatQty(groupTotalQty(over))} 超过上限 ${formatQty(over.maxQty)}` : ''
 })
 
 /** 草稿建好的提示带个链接，点了去单据详情 */
@@ -458,7 +541,7 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
       </el-form>
 
       <!-- 列加起来比对话框宽时横着滚，滚动条一直在（走查 T-33e438：原来右边的备注被切掉） -->
-      <el-table :data="rows" row-key="materialSkuId" scrollbar-always-on :empty-text="`这张单上没有要${verb}的物料`">
+      <el-table :data="rows" row-key="uid" scrollbar-always-on :empty-text="`这张单上没有要${verb}的物料`">
         <el-table-column label="物料" min-width="190" fixed="left">
           <template #default="{ row }">
             <div class="sku-cell">
@@ -495,14 +578,27 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
           <template #default="{ row }">{{ row.price == null ? '—' : formatPrice(row.price) }}</template>
         </el-table-column>
 
-        <el-table-column label="本次" width="160" align="right">
+        <el-table-column width="186" align="right" :show-overflow-tooltip="false">
+          <template #header>
+            <div class="qty-head">
+              <span>本次</span>
+              <span v-if="rows.length" class="qty-acts">
+                <button type="button" class="hdr-btn" @click="clearAllQty">全部清空</button>
+                <button type="button" class="hdr-btn primary" @click="fillSuggestQty">{{ FILL_LABEL[docType] }}</button>
+              </span>
+            </div>
+          </template>
           <template #default="{ row }">
             <div class="qty-box" :class="{ over: isOverMax(row as DraftRow), warn: overReceive(row as DraftRow) > 0 || isNeedOverReason(row as DraftRow) }">
               <el-input-number v-model="row.thisQty" size="small" :min="0" :precision="3" :controls="false" />
               <span class="unit dim">{{ unitText(row as DraftRow) }}</span>
             </div>
-            <div v-if="isOverMax(row as DraftRow)" class="cell-tip danger">最多 {{ formatQty(row.maxQty) }}</div>
-            <div v-else-if="overReceive(row as DraftRow) > 0" class="cell-tip warn-txt">超收 {{ formatQty(overReceive(row as DraftRow)) }}</div>
+            <div v-if="isOverMax(row as DraftRow)" class="cell-tip danger">
+              {{ groupCount(row as DraftRow) > 1 ? `合计超上限，最多 ${formatQty(row.maxQty)}` : `最多 ${formatQty(row.maxQty)}` }}
+            </div>
+            <div v-else-if="overReceive(row as DraftRow) > 0" class="cell-tip warn-txt">
+              {{ groupCount(row as DraftRow) > 1 ? `合计超收 ${formatQty(overReceive(row as DraftRow))}` : `超收 ${formatQty(overReceive(row as DraftRow))}` }}
+            </div>
           </template>
         </el-table-column>
 
@@ -520,6 +616,13 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
             <el-input v-if="isNeedOverReason(row as DraftRow)" v-model="row.overReasonInput" size="small" maxlength="100"
               :placeholder="consume ? '超耗原因（必填）' : '超领原因（必填）'" class="over-input" />
             <el-input v-else v-model="row.remarkInput" size="small" maxlength="100" placeholder="选填" />
+          </template>
+        </el-table-column>
+
+        <el-table-column v-if="canSplitLot" label="操作" width="124" align="right" fixed="right" class-name="nowrap-cell" :show-overflow-tooltip="false">
+          <template #default="{ row }">
+            <el-button link type="primary" size="small" @click="splitLot(row as DraftRow)">拆缸号</el-button>
+            <el-button v-if="groupCount(row as DraftRow) > 1" link type="danger" size="small" @click="removeSplitRow(row as DraftRow)">删</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -565,6 +668,43 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+:deep(.nowrap-cell .cell) {
+  white-space: nowrap;
+}
+
+.qty-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.qty-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.hdr-btn {
+  padding: 0;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--lm-muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.hdr-btn:hover {
+  color: var(--lm-ink);
+  text-decoration: underline;
+}
+
+.hdr-btn.primary {
+  color: var(--lm-accent);
 }
 
 .qty-box :deep(.el-input-number) {

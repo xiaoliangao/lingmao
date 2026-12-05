@@ -3,7 +3,7 @@ import { nextNewPath } from '@/utils/newTab'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { businessToday } from '@/utils/businessDate'
 import { computed, onActivated, onMounted, ref, shallowRef, watch } from 'vue'
-import { useRouter } from 'vue-router'
+import { useRoute, useRouter } from 'vue-router'
 import type { TableColumnCtx, TableInstance } from 'element-plus'
 import { categoryApi } from '@/api/basic'
 import { styleApi, type StyleQuery } from '@/api/style'
@@ -28,6 +28,7 @@ import LineSelect from '@/components/LineSelect.vue'
  * 开发 › 款式（RFC 005 §9，原型 5a-home-style.js 的 /styles）：图卡、表格两种视图，记住上次选的；
  * 点一款进详情。表格视图勾选以后批量启用、停用、导出选中；导出按现在的筛选条件导
  */
+const route = useRoute()
 const router = useRouter()
 const seasons = useDict('season')
 const waves = useDict('wave')
@@ -42,9 +43,11 @@ const STATUS_OPTIONS = [
   ...(['ENABLED', 'DRAFT', 'DISABLED'] as StyleStatus[]).map((value) => ({ label: STYLE_STATUS[value].label, value })),
 ]
 
+const pickPackDraft = (value: unknown): boolean | undefined => (value === 'true' || value === '1' ? true : undefined)
+
 const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
-  normalize: ({ status, techPackStatus, designerId, ...rest }) =>
-    ({ ...rest, status: status || undefined, techPackStatus: techPackStatus || undefined, designerId: designerId ?? undefined }),
+  normalize: ({ status, techPackStatus, designerId, packDraft, ...rest }) =>
+    ({ ...rest, status: status || undefined, techPackStatus: techPackStatus || undefined, designerId: designerId ?? undefined, packDraft: packDraft ? true : undefined }),
   fetch: styleApi.page,
   query: {
     keyword: '',
@@ -58,10 +61,22 @@ const { query, page, size, pageSizes, list, total, loading, load, search, export
     wave: '',
     designerId: undefined as string | null | undefined,
     techPackStatus: '' as TechPackStatus | '',
+    packDraft: pickPackDraft(route.query.packDraft),
   },
   exportUrl: '/api/styles/export',
   exportName: '款式.xlsx',
 })
+
+watch(
+  () => route.query.packDraft,
+  (value) => {
+    if (route.path !== '/styles') return
+    const next = pickPackDraft(value)
+    if (next === query.packDraft) return
+    query.packDraft = next
+    search()
+  },
+)
 
 // ---------- 视图：图卡 / 表格，记在这台电脑的浏览器里 ----------
 type View = 'grid' | 'list'
@@ -132,7 +147,7 @@ onActivated(() => {
 const filtered = computed(
   () =>
     !!(query.keyword.trim() || query.categoryId !== undefined || query.styleClass || query.productLine || query.brand || query.year || query.season ||
-      query.wave || query.designerId || query.techPackStatus),
+      query.wave || query.designerId || query.techPackStatus || query.packDraft),
 )
 const emptyText = computed(() => {
   if (filtered.value) return '没有符合条件的款式，换个筛选条件试试'
@@ -246,6 +261,9 @@ async function exportSkuPrices() {
         <el-select v-model="query.techPackStatus" filterable clearable placeholder="全部">
           <el-option v-for="(v, k) in TECH_PACK_STATUS" :key="k" :label="k === 'NONE' ? '还没有资料包' : v.label" :value="k" />
         </el-select>
+      </FilterItem>
+      <FilterItem label="资料包草稿" :text="query.packDraft ? '有资料包草稿' : ''" @clear="query.packDraft = undefined">
+        <el-checkbox :model-value="!!query.packDraft" @change="query.packDraft = $event ? true : undefined">只看有资料包草稿的款式</el-checkbox>
       </FilterItem>
       <template #right>
         <el-segmented v-model="view" :options="VIEW_OPTIONS" aria-label="视图" />

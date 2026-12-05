@@ -7,6 +7,7 @@ import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import BomPartSelect from './BomPartSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { useDict } from '@/composables/useDict'
+import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { MATERIAL_SOURCE_LABEL, type ColorOption, type MaterialGroupPickRow, type MaterialSku, type MaterialSource } from '@/types/basic'
 import {
@@ -128,20 +129,26 @@ const skuOptions = computed(() => {
 })
 const skuOf = (id: string | undefined) => materialSkus.value.find((s) => s.id === id)
 
+const skuRequest = useLatestRequest()
 async function loadMaterialSkus(materialId: string) {
+  const read = skuRequest.begin()
   if (!materialId) {
     materialSkus.value = []
     return
   }
   try {
-    materialSkus.value = (await materialApi.get(materialId)).skus
+    const detail = await read.run(() => materialApi.get(materialId))
+    if (!read.current()) return
+    materialSkus.value = detail.skus
   } catch {
-    materialSkus.value = []
+    if (read.current()) materialSkus.value = []
   }
 }
 
 function resetFromProps() {
   Object.keys(skuMap).forEach((k) => delete skuMap[k])
+  materialSkus.value = []
+  skuRequest.cancel()
   lastDefault.value = null
   const r = props.editingRow
   if (r) {
@@ -190,7 +197,6 @@ function resetFromProps() {
       priceFreightIncluded: true,
       remark: '',
     })
-    materialSkus.value = []
   }
   guard.markSaved()
 }
@@ -233,18 +239,14 @@ function autoMatch() {
   }
 }
 
-watch(
-  () => form.skuMode,
-  () => {
-    if (!visible.value) return
-    // 换了方式，不属于新方式的格子去掉
-    const keep = new Set(slots.value.map((s) => s.key))
-    Object.keys(skuMap).forEach((k) => {
-      if (!keep.has(k)) delete skuMap[k]
-    })
-    autoMatch()
-  },
-)
+function onSkuModeChange() {
+  // 换了方式，不属于新方式的格子去掉，再按当前物料 SKU 自动匹配
+  const keep = new Set(slots.value.map((s) => s.key))
+  Object.keys(skuMap).forEach((k) => {
+    if (!keep.has(k)) delete skuMap[k]
+  })
+  autoMatch()
+}
 
 /** 从物料库换一种物料：配料清空，按选的 SKU 先配上，再整套取默认值 */
 async function onPickMaterial(rows: PickedRows) {
@@ -373,7 +375,7 @@ function submit() {
       </el-form-item>
 
       <el-form-item label="配料方式">
-        <el-select v-model="form.skuMode" filterable>
+        <el-select v-model="form.skuMode" filterable @change="onSkuModeChange">
           <el-option v-for="(lbl, k) in BOM_SKU_MODE" :key="k" :label="lbl" :value="k" />
         </el-select>
       </el-form-item>

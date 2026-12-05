@@ -98,9 +98,30 @@ const defectError = (id: string, defect: number) => (defect > (form.qtys[id] ?? 
 const sum = (m: Record<string, number>) => Object.values(m).reduce((s, q) => s + (q > 0 ? q : 0), 0)
 const totalQty = computed(() => sum(form.qtys))
 const totalDefect = computed(() => sum(form.defects))
+const hasDefect = ref(false)
+
+watch(totalDefect, (n) => {
+  if (n > 0) hasDefect.value = true
+})
+
+function onHasDefectChange(checked: boolean | string | number) {
+  if (!checked) form.defects = {}
+}
+
+function clearReceiveQtys() {
+  form.qtys = Object.fromEntries(props.doc.items.map((it) => [it.id, 0]))
+}
+
+function fillRemainQtys() {
+  form.qtys = Object.fromEntries(props.doc.items.map((it) => [it.id, it.remainQty]))
+}
 
 watch(createVisible, async (on) => {
-  if (!on || pendingAction.value) return
+  if (!on) return
+  if (pendingAction.value) {
+    hasDefect.value = Object.values(form.defects).some((q) => q > 0)
+    return
+  }
   form.receiptDate = todayStr()
   form.logisticsNo = ''
   form.remark = ''
@@ -109,6 +130,7 @@ watch(createVisible, async (on) => {
   form.defects = {}
   form.remarks = {}
   form.warehouseId = null
+  hasDefect.value = false
   guard.markSaved()
   try {
     warehouses.value = await warehouseApi.options('PRODUCT')
@@ -239,13 +261,22 @@ async function voidCurrentReceipt() {
     </el-form>
 
     <div class="sec-title num">
-      <strong>回货数（含次品）</strong>
-      <span class="dim">这次 {{ formatQty(totalQty) }} 件，其中次品 {{ formatQty(totalDefect) }}</span>
+      <div class="sec-left">
+        <strong>回货数（含次品）</strong>
+        <span class="dim">这次 {{ formatQty(totalQty) }} 件<template v-if="totalDefect > 0">，其中次品 {{ formatQty(totalDefect) }}</template></span>
+      </div>
+      <div class="sec-acts">
+        <button type="button" class="hdr-btn" @click="clearReceiveQtys">全部清空</button>
+        <button type="button" class="hdr-btn primary" @click="fillRemainQtys">按待收填</button>
+      </div>
     </div>
     <SkuMatrix v-model="form.qtys" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="overOf" :sub="qtySub" />
 
-    <div class="sec-title mt-12"><strong>其中次品</strong></div>
-    <SkuMatrix v-model="form.defects" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="defectError" />
+    <div class="sec-title mt-12">
+      <el-checkbox v-model="hasDefect" @change="onHasDefectChange">有次品</el-checkbox>
+      <span v-if="hasDefect && totalDefect > 0" class="dim num">次品合计 {{ formatQty(totalDefect) }} 件</span>
+    </div>
+    <SkuMatrix v-if="hasDefect" v-model="form.defects" :sizes="doc.sizes" :colors="matrixColors" :skus="matrixCells" :error="defectError" />
 
     <el-collapse class="mt-12">
       <el-collapse-item title="分色分码备注" name="remarks">
@@ -345,8 +376,35 @@ async function voidCurrentReceipt() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 6px;
   font-size: 12.5px;
+}
+
+.sec-left,
+.sec-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.hdr-btn {
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lm-muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.hdr-btn:hover {
+  color: var(--lm-ink);
+  text-decoration: underline;
+}
+
+.hdr-btn.primary {
+  color: var(--lm-accent);
 }
 
 .mt-12 {

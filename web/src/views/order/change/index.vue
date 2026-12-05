@@ -152,20 +152,14 @@ const batchActions: BatchAction<OrderChangeRow>[] = [
     perm: 'order:change:submit',
     can: (r) => r.actions.includes('submit'),
     confirm: '提交后进入待审核状态，等待审批人审核。',
-    run: async (r, o) => {
-      const detail = await orderChangeApi.get(r.id, o)
-      await orderChangeApi.act(r.id, 'submit', { version: detail.version }, o)
-    },
+    run: (r, o) => orderChangeApi.act(r.id, 'submit', { version: r.version }, o),
   },
   {
     label: '审核',
     perm: 'order:change:audit',
     can: (r) => r.actions.includes('audit'),
     confirm: '审核后将立即改写对应需求订单，下游生产单、采购单和算料单将收到变更提醒。',
-    run: async (r, o) => {
-      const detail = await orderChangeApi.get(r.id, o)
-      await orderChangeApi.act(r.id, 'audit', { version: detail.version }, o)
-    },
+    run: (r, o) => orderChangeApi.act(r.id, 'audit', { version: r.version }, o),
   },
 ]
 
@@ -200,10 +194,7 @@ function confirmReject(reason: string) {
     label: '驳回',
     can: canReject,
     skipConfirm: true,
-    run: async (r, o) => {
-      const detail = await orderChangeApi.get(r.id, o)
-      await orderChangeApi.act(r.id, 'reject', { version: detail.version, reason }, o)
-    },
+    run: (r, o) => orderChangeApi.act(r.id, 'reject', { version: r.version, reason }, o),
   })
 }
 </script>

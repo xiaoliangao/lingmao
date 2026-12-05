@@ -13,6 +13,8 @@ import java.util.List;
 @Data
 public class OrderChangeRowVO {
     private Long id;
+    /** 列表显示时的版本，批量提交、审核、驳回直接带回，用于乐观锁 */
+    private Integer version;
     private String no;
     private String status;
     private String rejectReason;

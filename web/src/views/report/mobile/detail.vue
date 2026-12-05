@@ -9,14 +9,15 @@ import ApprovalPanel from '@/components/doc/ApprovalPanel.vue'
 import { nextApprover, runDocAction, showSilentError } from '@/components/doc/docUtils'
 import StatusTag from '@/components/StatusTag.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
+import { useDict } from '@/composables/useDict'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import type { ApprovalView, Attachment, BizType, DocAction, DocActionReq, StatusTone } from '@/types/biz'
 import { CHANGE_STATUS, CHANGE_TYPE, ORDER_STATUS } from '@/types/order'
-import { PRODUCTION_KIND, PRODUCTION_STATUS } from '@/types/production'
+import { PRODUCTION_KIND, productionStatusOf } from '@/types/production'
 import { PURCHASE_STATUS, PURCHASE_TYPE_LABEL } from '@/types/purchase'
 import { docRoute } from '@/utils/docRoute'
 import { ApiError, type RequestOptions } from '@/utils/request'
-import { formatDate, formatMoney, formatQty } from '@/utils/format'
+import { formatDate, formatMoney, formatPrice, formatQty } from '@/utils/format'
 
 /**
  * 手机待办的单据页（/mobile-todo/:id?type=ORDER，RFC 019 §4）：看要点、直接审核或驳回。
@@ -48,6 +49,7 @@ interface View {
 
 const route = useRoute()
 const router = useRouter()
+const units = useDict('unit')
 const id = String(route.params.id)
 const type = String(route.query.type ?? '') as BizType
 const phone = PHONE_TYPES.includes(type as PhoneType)
@@ -127,7 +129,7 @@ async function fetchView(): Promise<View> {
         lines: d.items.map((i) => ({
           main: [i.materialName, i.colorName].filter(Boolean).join(' · '),
           sub: i.spec ?? undefined,
-          right: `${formatQty(i.qty)} ${i.purchaseUnit}${i.amount == null ? '' : ` · ¥${formatMoney(i.amount)}`}`,
+          right: `${formatQty(i.qty)} ${units.labelOf(i.purchaseUnit)}${i.amount == null ? '' : ` · ¥${formatMoney(i.amount)}`}`,
         })),
       }
     }
@@ -136,12 +138,12 @@ async function fetchView(): Promise<View> {
       const byColor = new Map<string, number>()
       for (const i of d.items) byColor.set(i.colorName, (byColor.get(i.colorName) ?? 0) + Number(i.qty))
       return {
-        typeLabel: PRODUCTION_KIND[d.kind].label, no: d.no, status: d.status, ...tone(PRODUCTION_STATUS[d.status]), version: d.version,
+        typeLabel: PRODUCTION_KIND[d.kind].label, no: d.no, status: d.status, ...tone(productionStatusOf(d)), version: d.version,
         actions: d.actions, approval: d.approval, image: d.image,
         fields: [
           ['款式', `${d.styleCode} ${d.styleName}`], ['工厂', d.factoryName], ['订单', d.orderNo], ['交期', formatDate(d.dueDate)],
           ['件数', `${formatQty(d.totalQty)} 件`],
-          ...(d.unitPrice == null ? [] : [[PRODUCTION_KIND[d.kind].priceLabel, `¥${formatMoney(d.unitPrice)}`] as [string, string]]),
+          ...(d.unitPrice == null ? [] : [[PRODUCTION_KIND[d.kind].priceLabel, `¥${formatPrice(d.unitPrice)}`] as [string, string]]),
           ...money('金额', d.totalAmount, 'CNY'),
           ...(d.priceChangeReason ? [['改价原因', d.priceChangeReason] as [string, string]] : []),
           ['跟单', d.merchName ?? '—'],

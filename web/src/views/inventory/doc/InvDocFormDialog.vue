@@ -51,7 +51,11 @@ const emit = defineEmits<{
 
 const units = useDict('unit')
 
+let lineUid = 0
+const nextLineUid = () => `l-${++lineUid}`
+
 interface LineRow {
+  uid: string
   /** 改草稿时原来的行：保存时带回，后端按它认行 */
   id: string | null
   /** 过过账的行（反审核回来的草稿）不能删 */
@@ -62,6 +66,7 @@ interface LineRow {
   materialName: string
   stockUnit: string
   purchaseUnit: string | null
+  conversionFactor: number
   qty: number | null
   purchaseQty: number | null
   price?: number | null
@@ -103,9 +108,39 @@ const isPurchaseDoc = computed(() => activeType.value === 'PURCHASE_IN' || activ
 /** 退料入库新建时能挂源生产单（选了就走生成接口） */
 const canPickSource = computed(() => !props.editingDoc && meta.value.source === 'PRODUCTION_ORDER' && !meta.value.sourceRequired)
 const showOverReason = computed(() => activeType.value === 'ISSUE_OUT' || activeType.value === 'CONSUME_OUT')
+const canSplitLot = computed(() => activeType.value === 'PURCHASE_IN')
 /** 和后端存的一样到分（utils/money），浮点直接乘会差一分 */
 const lineAmount = (l: LineRow) => amountOf(l.qty, l.price)
-const short = (l: LineRow) => l.fromStockQty !== null && (l.qty ?? 0) > l.fromStockQty
+const lineStockQty = (l: LineRow) => (isPurchaseDoc.value ? (l.purchaseQty ?? 0) * l.conversionFactor : (l.qty ?? 0))
+const short = (l: LineRow) => {
+  if (l.fromStockQty === null) return false
+  const totalNeed = lines.value.reduce((sum, row) => (row.materialSkuId === l.materialSkuId ? sum + lineStockQty(row) : sum), 0)
+  return totalNeed > l.fromStockQty + 1e-6
+}
+
+function clearAllQty() {
+  for (const row of lines.value) {
+    if (isPurchaseDoc.value) row.purchaseQty = null
+    else row.qty = null
+  }
+}
+
+function splitLot(row: LineRow) {
+  const idx = lines.value.indexOf(row)
+  if (idx < 0) return
+  lines.value.splice(idx + 1, 0, {
+    ...row,
+    uid: nextLineUid(),
+    id: null,
+    posted: false,
+    qty: null,
+    purchaseQty: null,
+    dyeLot: '',
+    rolls: null,
+    overReason: '',
+    remark: '',
+  })
+}
 
 const fromOptions = computed(() => {
   const allowed = meta.value.from
@@ -172,6 +207,7 @@ async function init() {
       remark: d.remark ?? '',
     })
     lines.value = d.items.map((it) => ({
+      uid: nextLineUid(),
       id: it.id,
       posted: it.posted,
       sourceItemId: it.sourceItemId,
@@ -180,6 +216,7 @@ async function init() {
       materialName: [it.materialName, it.colorName, it.spec].filter(Boolean).join(' '),
       stockUnit: it.stockUnit,
       purchaseUnit: it.purchaseUnit,
+      conversionFactor: it.conversionFactor ?? 1,
       qty: it.qty,
       purchaseQty: it.purchaseQty,
       price: it.price,
@@ -226,7 +263,7 @@ watch(
       const hit = warehouses.value.find((w) => w.id === whId)
       if (hit?.factoryId) head.partnerId = hit.factoryId
     }
-    if (activeType.value === 'TRANSFER' && head.toWarehouseId === whId) {
+    if (activeType.value === 'TRANSFER' && head.toWarehouseId && !toOptions.value.some((w) => w.id === head.toWarehouseId)) {
       head.toWarehouseId = null
     }
     void refreshStocks()
@@ -236,6 +273,7 @@ watch(
 async function onPickedSkus(rows: PickedRows) {
   for (const r of rows as MaterialPickRow[]) {
     lines.value.push({
+      uid: nextLineUid(),
       id: null,
       posted: false,
       sourceItemId: null,
@@ -244,6 +282,7 @@ async function onPickedSkus(rows: PickedRows) {
       materialName: [r.materialName, r.colorName, r.spec].filter(Boolean).join(' '),
       stockUnit: r.stockUnit,
       purchaseUnit: r.purchaseUnit,
+      conversionFactor: r.conversionFactor || 1,
       // 数量不替人填
       qty: null,
       purchaseQty: null,
@@ -383,7 +422,7 @@ async function save() {
       <el-button v-if="!isSourceDoc" size="small" icon="Plus" @click="skuPicking = true">从物料库选</el-button>
     </div>
 
-    <el-table :data="lines" empty-text="还没有物料：点「从物料库选」">
+    <el-table :data="lines" row-key="uid" empty-text="还没有物料：点「从物料库选」">
       <el-table-column label="物料" min-width="200">
         <template #default="{ row }">
           <div class="sku-cell">
@@ -400,7 +439,13 @@ async function save() {
         </template>
       </el-table-column>
 
-      <el-table-column label="数量" width="150" class-name="num" align="right">
+      <el-table-column width="160" class-name="num" align="right" :show-overflow-tooltip="false">
+        <template #header>
+          <div class="qty-head">
+            <span>数量</span>
+            <button v-if="lines.length" type="button" class="hdr-btn" @click="clearAllQty">全部清空</button>
+          </div>
+        </template>
         <template #default="{ row }">
           <div class="qty-box">
             <el-input-number
@@ -447,8 +492,9 @@ async function save() {
         </template>
       </el-table-column>
 
-      <el-table-column label="操作" width="60" align="right">
+      <el-table-column label="操作" :width="canSplitLot ? 108 : 64" align="right" :show-overflow-tooltip="false">
         <template #default="{ row, $index }">
+          <el-button v-if="canSplitLot" link type="primary" size="small" @click="splitLot(row as LineRow)">拆缸号</el-button>
           <el-tooltip v-if="(row as LineRow).posted" content="这一行过过账，不能删，数量能改" placement="top">
             <span class="dim small">不能删</span>
           </el-tooltip>
@@ -501,6 +547,29 @@ async function save() {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+}
+
+.qty-head {
+  display: inline-flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 6px;
+  white-space: nowrap;
+}
+
+.hdr-btn {
+  padding: 0;
+  font: inherit;
+  font-size: 11.5px;
+  color: var(--lm-muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.hdr-btn:hover {
+  color: var(--lm-ink);
+  text-decoration: underline;
 }
 
 .qty-box :deep(.el-input-number--small) {

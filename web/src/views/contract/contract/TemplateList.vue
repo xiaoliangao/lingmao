@@ -1,6 +1,6 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type UploadFile } from 'element-plus'
+import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type UploadFile, type UploadInstance, type UploadRawFile } from 'element-plus'
 import { contractTemplateApi } from '@/api/contract'
 import ExcelPreviewDialog from '@/components/ExcelPreviewDialog.vue'
 import StatusTag from '@/components/StatusTag.vue'
@@ -70,6 +70,7 @@ async function openVersions(row: TemplateRow) {
 const visible = ref(false)
 const updating = ref<TemplateRow | null>(null)
 const formRef = ref<FormInstance>()
+const uploadRef = ref<UploadInstance>()
 const form = reactive({ kind: 'PURCHASE' as ContractKind, name: '', remark: '', file: null as File | null })
 const guard = useUnsavedChanges(form, visible)
 const saving = ref(false)
@@ -78,21 +79,35 @@ const rules: FormRules = {
   file: [{ required: true, message: '请选 .xlsx 文件', trigger: 'change' }],
 }
 
+watch(visible, (on) => {
+  if (!on) uploadRef.value?.clearFiles()
+})
+
 function openImport() {
   updating.value = null
   Object.assign(form, { kind: 'PURCHASE', name: '', remark: '', file: null })
+  uploadRef.value?.clearFiles()
+  formRef.value?.clearValidate()
   visible.value = true
 }
 
 function openUpdate(row: TemplateRow) {
   updating.value = row
   Object.assign(form, { kind: row.kind, name: row.name, remark: '', file: null })
+  uploadRef.value?.clearFiles()
+  formRef.value?.clearValidate()
   visible.value = true
 }
 
 function onFile(file: UploadFile) {
   form.file = file.raw ?? null
   void formRef.value?.validateField('file')
+}
+
+function onExceed(files: File[]) {
+  uploadRef.value?.clearFiles()
+  const raw = files[0] as UploadRawFile | undefined
+  if (raw) uploadRef.value?.handleStart(raw)
 }
 
 async function save() {
@@ -199,7 +214,7 @@ defineExpose({ openImport, reload: load })
           <el-input v-model="form.name" :disabled="!!updating" maxlength="100" placeholder="如：物料采购合同" />
         </el-form-item>
         <el-form-item label="Excel 文件（.xlsx）" prop="file" class="full">
-          <el-upload drag :auto-upload="false" :limit="1" accept=".xlsx" :show-file-list="true" :on-change="onFile" :on-remove="() => (form.file = null)">
+          <el-upload ref="uploadRef" drag :auto-upload="false" :limit="1" accept=".xlsx" :show-file-list="true" :on-change="onFile" :on-exceed="onExceed" :on-remove="() => (form.file = null)">
             <div class="dim">把写好占位符的 Excel 拖到这里，或点一下选文件</div>
           </el-upload>
         </el-form-item>

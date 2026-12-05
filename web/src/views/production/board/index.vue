@@ -65,13 +65,14 @@ const factoryName = ref<string | null>(null)
 const merchName = ref<string | null>(null)
 
 const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
-  fetch: ({ kindTab, page, size, ...rest }) => {
-    const filter: BoardQuery = { ...rest, kind: kindTab || undefined }
+  fetch: ({ kindTab, keyword, page, size, ...rest }) => {
+    const filter: BoardQuery = { ...rest, kind: kindTab || undefined, keyword: keyword?.trim() || undefined }
     void loadCards(filter)
     if (viewMode.value === 'factories') void loadFactories(filter)
     return boardApi.page({ ...filter, page, size, card: activeCard.value })
   },
   query: {
+    keyword: '',
     kindTab: '' as '' | ProductionKind,
     productLine: '',
     factoryId: undefined as string | null | undefined,
@@ -84,8 +85,8 @@ const { query, page, size, pageSizes, list, total, loading, load, search } = use
 })
 
 function currentFilter(): BoardQuery {
-  const { kindTab, ...rest } = query
-  return { ...rest, kind: kindTab || undefined }
+  const { kindTab, keyword, ...rest } = query
+  return { ...rest, kind: kindTab || undefined, keyword: keyword.trim() || undefined }
 }
 
 /** 卡片：失败不提示，不显示那一排 */
@@ -174,7 +175,7 @@ function onDateChange(val: [string, string] | null | undefined) {
 const maxWipQty = computed(() => Math.max(1, ...factories.value.map((f) => f.wipQty)))
 const barWidth = (f: BoardFactoryRow) => `${Math.round((f.wipQty / maxWipQty.value) * 100)}%`
 
-const filtered = computed(() => !!(query.kindTab || query.productLine || query.factoryId || query.merchId || query.brand || query.dueDateFrom || activeCard.value))
+const filtered = computed(() => !!(query.keyword.trim() || query.kindTab || query.productLine || query.factoryId || query.merchId || query.brand || query.dueDateFrom || activeCard.value))
 const emptyText = computed(() => {
   if (filtered.value) return '没有符合条件的在制单：换张卡片，或者清空筛选'
   if (query.mine) return '你跟的单里没有在做的，切到「全部」看所有人的'
@@ -186,7 +187,7 @@ const emptyText = computed(() => {
   <div>
     <PageHeader title="看板" />
 
-    <FilterBar :columns="viewMode === 'orders' ? cols : undefined" @search="search">
+    <FilterBar v-model:keyword="query.keyword" placeholder="生产单号、订单号、款号、款名、加工厂" :columns="viewMode === 'orders' ? cols : undefined" @search="search">
       <template #left>
         <el-segmented v-model="query.kindTab" :options="KIND_OPTIONS" @change="search" />
       </template>
@@ -266,7 +267,7 @@ const emptyText = computed(() => {
       :data="factories"
       row-key="factoryId"
       row-class-name="clickable"
-      empty-text="还没有合作中的成衣厂、加工厂"
+      :empty-text="filtered ? '没有符合条件的加工厂' : '还没有合作中的成衣厂、加工厂'"
       @row-click="pickFactory"
     >
       <el-table-column label="加工厂" prop="factoryShortName" min-width="140" />

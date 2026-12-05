@@ -5,7 +5,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { productionApi as productionApiBase } from '@/api/production'
 import ImageUpload from '@/components/ImageUpload.vue'
 import SkuMatrix from '@/components/SkuMatrix.vue'
-import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
+import { addDaysStr, reloadOnConflict, todayStr } from '@/components/doc/docUtils'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import type { NodeReportAction, ProductionItem, ProductionNode } from '@/types/production'
 import type { FileVO } from '@/types/system'
@@ -147,9 +147,14 @@ const planRows = ref<PlanRow[]>([])
 const savingPlan = ref(false)
 const editingPlanRevision = ref(0)
 const planGuard = useUnsavedChanges(planRows, planVisible)
+const shiftDir = ref<1 | -1>(1)
+const shiftDays = ref<number | null>(null)
+const unfinishedPlanCount = computed(() => planRows.value.filter((r) => !r.actualFinish).length)
 
 watch(planVisible, (on) => {
   if (!on) return
+  shiftDir.value = 1
+  shiftDays.value = null
   editingPlanRevision.value = props.planRevision
   planRows.value = props.nodes.map((n) => ({
     nodeId: n.id,
@@ -160,6 +165,24 @@ watch(planVisible, (on) => {
   }))
   planGuard.markSaved()
 })
+
+function applyPlanShift() {
+  const days = shiftDays.value
+  if (!days || days < 1) return
+  const delta = shiftDir.value * days
+  let count = 0
+  for (const row of planRows.value) {
+    if (row.actualFinish) continue
+    row.planStart = addDaysStr(row.planStart, delta)
+    row.planFinish = addDaysStr(row.planFinish, delta)
+    count++
+  }
+  if (!count) {
+    ElMessage.info('没有未完成的节点可调整')
+    return
+  }
+  ElMessage.success(`已将 ${count} 个未完成节点${shiftDir.value > 0 ? '推迟' : '提前'} ${days} 天，保存后生效`)
+}
 
 async function savePlan() {
   const bad = planRows.value.find((r) => !r.planStart || !r.planFinish || r.planFinish < r.planStart)
@@ -263,6 +286,13 @@ async function savePlan() {
     :close-on-click-modal="false"
     :before-close="planGuard.beforeClose"
   >
+    <div v-if="unfinishedPlanCount > 0" class="plan-shift">
+      <span class="dim">未完成节点整体</span>
+      <el-segmented v-model="shiftDir" size="small" :options="[{ label: '推迟', value: 1 }, { label: '提前', value: -1 }]" />
+      <el-input-number v-model="shiftDays" size="small" :min="1" :max="365" :precision="0" :controls="false" placeholder="天数" class="shift-days" />
+      <span class="dim">天</span>
+      <el-button size="small" :disabled="!shiftDays || shiftDays < 1" @click="applyPlanShift">应用</el-button>
+    </div>
     <el-table :data="planRows" row-key="nodeId" size="small" class="node-plan-table">
       <el-table-column label="节点" prop="nodeName" width="100" />
       <el-table-column label="计划开始">
@@ -334,6 +364,19 @@ async function savePlan() {
 .node-plan-table :deep(.el-date-editor) {
   width: 100%;
   min-width: 0;
+}
+
+.plan-shift {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 12.5px;
+}
+
+.shift-days {
+  width: 72px;
 }
 
 .span-all {

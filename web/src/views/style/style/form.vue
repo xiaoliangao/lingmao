@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { routeId } from '@/utils/entityId'
 import { businessToday } from '@/utils/businessDate'
-import { computed, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, h, onMounted, reactive, ref, shallowRef, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
 import { categoryApi, sizeGroupApi } from '@/api/basic'
@@ -43,6 +43,7 @@ const id = route.params.id ? routeId(route.params.id) : null
 const editing = id !== null
 /** 复制成新款（RFC 012 §5.4）：从这个款带资料、颜色、图片过来，尺码组能换、款号重新发；保存时连生效的资料包一起复制 */
 const copyFrom = !editing && typeof route.query.copyFrom === 'string' && /^[1-9]\d*$/.test(route.query.copyFrom) ? route.query.copyFrom : null
+const activeCopyFrom = ref<string | null>(copyFrom)
 /** 样衣转成款式（RFC 021 §4）：样衣的信息预填好，保存走样衣的转款接口（款式记下样衣编号，样衣变已转款） */
 const fromSample = !editing && !copyFrom && typeof route.query.fromSample === 'string' && /^[1-9]\d*$/.test(route.query.fromSample)
   ? route.query.fromSample : null
@@ -319,7 +320,84 @@ function body(): StyleCreateForm {
   }
 }
 
-async function save() {
+function notifySaved(code: string, styleId: string, skuTotal: number) {
+  const suffix = skuTotal ? `（生成 ${skuTotal} 个 SKU）` : ''
+  const msg = ElMessage.success({
+    duration: 5000,
+    message: h('span', [
+      `已保存款式 ${code}${suffix}`,
+      h(
+        'a',
+        {
+          style: 'color: var(--lm-on-accent); text-decoration: underline; margin-left: 8px; cursor: pointer',
+          onClick: () => {
+            msg.close()
+            void router.push(`/styles/${styleId}`)
+          },
+        },
+        '查看详情',
+      ),
+    ]),
+  })
+}
+
+async function resetForNext() {
+  guard.discardUploads()
+  activeCopyFrom.value = null
+  colorHints.value = {}
+  Object.assign(form, {
+    codeMode: 'AUTO',
+    code: '',
+    name: '',
+    aliasName: '',
+    styleClass: '',
+    brand: '',
+    categoryId: null,
+    year: thisYear + 1,
+    season: '',
+    wave: null,
+    styleTag: null,
+    series: null,
+    gender: null,
+    designerId: user.info?.id ?? null,
+    patternMakerId: null,
+    source: 'OWN',
+    sizeGroupId: null,
+    composition: '',
+    execStandard: null,
+    safetyCategory: null,
+    defaultFactoryId: null,
+    launchDate: null,
+    remark: '',
+    colors: [],
+    prices: emptyPrices(),
+    images: [],
+  })
+  Object.assign(names, {
+    code: '',
+    designer: (user.info?.nickname ?? null) as string | null,
+    patternMaker: null,
+    factory: null,
+    categoryName: null,
+    copyCode: null,
+    sampleCode: null,
+  })
+  await last.restore(form, {
+    styleClass: dictHas('style_class'), brand: dictHas('brand'), season: dictHas('season'), wave: dictHas('wave'),
+    year: inList(() => [thisYear - 1, thisYear, thisYear + 1, thisYear + 2]),
+    categoryId: inTree(() => categories.value, true),
+    sizeGroupId: inList(() => sizeGroups.value.map((g) => g.id)),
+  })
+  const firstClass = classes.enabled.value[0]?.value
+  if (firstClass && !form.styleClass) form.styleClass = firstClass
+  form.sizeGroupId ??= sizeGroups.value[0]?.id ?? null
+  tabs.rename(path, '新建款式')
+  formRef.value?.clearValidate()
+  guard.markSaved()
+  if (form.codeMode === 'AUTO') void refreshPreview()
+}
+
+async function save(andNext = false) {
   if (!(await guard.waitForUploads())) return
   try {
     await formRef.value?.validate()
@@ -341,18 +419,28 @@ async function save() {
       ElMessage.success(`${names.code} 已保存`)
       await leave(`/styles/${id}`)
     } else {
+      const copyId = activeCopyFrom.value
       const result = fromSample ? await sampleApi.convert(fromSample, body())
-        : copyFrom ? await styleApi.copy(copyFrom, body()) : await styleApi.create(body())
-      if (!fromSample && !copyFrom) last.save(form, [...REMEMBERED])
-      guard.markSaved()
-      const made = fromSample ? `样衣 ${names.sampleCode} 转成了 ${result.code}`
-        : copyFrom ? `从 ${names.copyCode} 复制出 ${result.code}，生效的资料包带成了草稿` : `${result.code} 已建好`
-      ElMessage.success(result.skuCount ? `${made}，生成了 ${result.skuCount} 个 SKU` : made)
-      await leave(`/styles/${result.id}`)
+        : copyId ? await styleApi.copy(copyId, body()) : await styleApi.create(body())
+      if (!fromSample && (!copyId || andNext)) last.save(form, [...REMEMBERED])
+      if (andNext) {
+        notifySaved(result.code, result.id, result.skuCount)
+        await resetForNext()
+      } else {
+        guard.markSaved()
+        const made = fromSample ? `样衣 ${names.sampleCode} 转成了 ${result.code}`
+          : copyId ? `从 ${names.copyCode} 复制出 ${result.code}，生效的资料包带成了草稿` : `${result.code} 已建好`
+        ElMessage.success(result.skuCount ? `${made}，生成了 ${result.skuCount} 个 SKU` : made)
+        await leave(`/styles/${result.id}`)
+      }
     }
   } finally {
     saving.value = false
   }
+}
+
+function onSaveCommand(cmd: string) {
+  if (cmd === 'next') void save(true)
 }
 
 /** 去别的页，关掉这个表单页签（取消是明确不要了，不再问） */
@@ -364,7 +452,7 @@ async function leave(to: string) {
 }
 
 const backTo = editing ? `/styles/${id}` : copyFrom ? `/styles/${copyFrom}` : fromSample ? `/samples/${fromSample}` : '/styles'
-const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom ? `复制成新款（从 ${names.copyCode ?? ''}）`
+const title = computed(() => (editing ? `编辑款式 ${names.code}` : activeCopyFrom.value ? `复制成新款（从 ${names.copyCode ?? ''}）`
   : fromSample ? `转成款式（样衣 ${names.sampleCode ?? ''}）` : '新建款式'))
 </script>
 
@@ -373,7 +461,15 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
     <PageHeader :title="title" :back="{ label: editing ? names.code || '款式' : fromSample ? '样衣' : '款式', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
-        <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ editing ? '保存' : '建款式' }}</el-button>
+        <el-dropdown v-if="!editing && !fromSample" split-button type="primary" :disabled="!loaded || saving" @click="save(false)" @command="onSaveCommand">
+          建款式
+          <template #dropdown>
+            <el-dropdown-menu>
+              <el-dropdown-item command="next" :disabled="!loaded || saving">保存并新建下一个</el-dropdown-item>
+            </el-dropdown-menu>
+          </template>
+        </el-dropdown>
+        <el-button v-else type="primary" :loading="saving" :disabled="!loaded" @click="save(false)">{{ editing ? '保存' : '建款式' }}</el-button>
       </template>
     </PageHeader>
 
@@ -468,7 +564,7 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
               <el-option v-for="g in sizeGroupOptions" :key="g.id" :label="sizeGroupLabel(g)" :value="g.id" />
             </el-select>
             <p v-if="editing && skuCount > 0" class="hint">已经生成 {{ skuCount }} 个 SKU，不能换尺码组</p>
-            <p v-else-if="copyFrom" class="hint">可以换。资料包草稿里新尺码的用量要补，老款有、新款没有的尺码不带</p>
+            <p v-else-if="activeCopyFrom" class="hint">可以换。资料包草稿里新尺码的用量要补，老款有、新款没有的尺码不带</p>
           </el-form-item>
           <el-form-item label="默认加工厂">
             <SupplierSelect v-model="form.defaultFactoryId" :category="FACTORY_CATEGORIES" :label="names.factory" clearable />
