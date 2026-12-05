@@ -10,6 +10,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import RecognizeDialog from '@/components/RecognizeDialog.vue'
 import { promptReason, showSilentError, todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
+import { useFileDrop } from '@/composables/useFileDrop'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
@@ -225,6 +226,7 @@ async function saveDeduction() {
 }
 
 // ---------- 比对 ----------
+const EXCEL_ACCEPT = '.xls,.xlsx'
 const fileInput = ref<HTMLInputElement>()
 const comparing = ref(false)
 const onlyDiff = ref(true)
@@ -239,8 +241,11 @@ async function onFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
+  if (file) await compareFile(file)
+}
+async function compareFile(file: File) {
   const d = detail.value
-  if (!file || !d) return
+  if (!d || comparing.value) return
   comparing.value = true
   try {
     const r = await guarded(() => statementApi.compare(id, d.version, file, SILENT))
@@ -253,6 +258,14 @@ async function onFile(event: Event) {
     comparing.value = false
   }
 }
+const compareDrop = useFileDrop({
+  accept: EXCEL_ACCEPT,
+  disabled: () => !can('compare') || comparing.value,
+  onFiles: (files) => {
+    if (files.length > 1) ElMessage.warning(`一次比对一份对账单，只取 ${files[0]!.name}，其余的没用`)
+    void compareFile(files[0]!)
+  },
+})
 
 // ---------- 识别照片、PDF（RFC 022 §4） ----------
 const recognizeVisible = ref(false)
@@ -346,7 +359,7 @@ const loadLogs = () => statementApiBase.logs(id)
         <el-button v-if="can('compare')" icon="Upload" :loading="comparing" @click="pickFile">上传对方对账单</el-button>
         <el-button v-if="can('send')" type="primary" @click="act('send')">发送</el-button>
         <el-button v-if="can('confirm')" type="primary" @click="act('confirm')">确认</el-button>
-        <input ref="fileInput" type="file" accept=".xls,.xlsx" hidden @change="onFile" />
+        <input ref="fileInput" type="file" :accept="EXCEL_ACCEPT" hidden @change="onFile" />
       </template>
     </PageHeader>
 
@@ -355,7 +368,7 @@ const loadLogs = () => statementApiBase.logs(id)
     </BlankState>
 
     <div v-else-if="detail" class="page detail">
-      <div class="body">
+      <div class="body" :class="{ dragging: compareDrop.dragging.value }" v-on="compareDrop.listeners">
         <div class="totals">
           <div><span class="dim">货款</span><b class="num">{{ formatMoney(detail.totalAmount) }}</b></div>
           <div><span class="dim">扣款</span><b class="num">{{ formatMoney(detail.deductAmount) }}</b></div>
@@ -480,9 +493,10 @@ const loadLogs = () => statementApiBase.logs(id)
           </el-table>
         </section>
         <p v-else-if="can('compare')" class="dim small hint">
-          对方发来 Excel 的对账单，点「上传对方对账单」自动比对（按单号、送货单号对，对不上的按日期和数量、金额找）。
+          对方发来 Excel 的对账单，点「上传对方对账单」或直接拖进来，自动比对（按单号、送货单号对，对不上的按日期和数量、金额找）。
           {{ detail.recognizable ? '照片、PDF 点「识别照片、PDF」，认成表格、核对后一样比对。' : '照片、PDF 要管理员在 管理后台 › AI 功能 打开开关、填好识别用的模型才能识别。' }}
         </p>
+        <div v-if="compareDrop.dragging.value" class="drop-mask"><span class="drop-label">松开就比对对方的对账单</span></div>
       </div>
 
       <div class="panels">
@@ -577,7 +591,14 @@ const loadLogs = () => statementApiBase.logs(id)
 }
 
 .body {
+  position: relative;
   min-width: 0;
+}
+
+.drop-label {
+  position: sticky;
+  top: 80px;
+  bottom: 24px;
 }
 
 .totals {

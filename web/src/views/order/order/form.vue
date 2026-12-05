@@ -14,6 +14,7 @@ import UserSelect from '@/components/UserSelect.vue'
 import CompanySelect from '@/components/doc/CompanySelect.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import { addDaysStr, reloadOnConflict, showSilentError, todayStr } from '@/components/doc/docUtils'
+import { useFileDrop } from '@/composables/useFileDrop'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { restoreDraftValue } from '@/utils/draft'
 import { useTabsStore } from '@/stores/tabs'
@@ -233,7 +234,20 @@ async function onExcelFile(event: Event) {
   const input = event.target as HTMLInputElement
   const file = input.files?.[0]
   input.value = ''
-  if (!file) return
+  if (file) await fillFromExcel(file)
+}
+
+/** 拖到款式区 = 点「Excel › 从 Excel 填」；不传 accept，让 .xls 之类进来由 fillFromExcel 提示另存为 .xlsx */
+const excelDrop = useFileDrop({
+  disabled: () => excelBusy.value || !loaded.value,
+  onFiles: (files) => {
+    if (files.length > 1) ElMessage.warning(`一次只能从一个 Excel 填，只取 ${files[0]!.name}，其余的没用`)
+    void fillFromExcel(files[0]!)
+  },
+})
+
+async function fillFromExcel(file: File) {
+  if (excelBusy.value) return
   if (!/\.xlsx$/i.test(file.name)) {
     ElMessage.warning(`${file.name} 不是 .xlsx 文件，请先在 Excel 里另存为 .xlsx`)
     return
@@ -714,89 +728,92 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
         </el-form-item>
       </el-form>
 
-      <div class="sec-bar">
-        <h3 class="sec">款式</h3>
-        <span class="summary num">合计 <strong>{{ formatQty(totalQty) }}</strong> 件<template v-if="canSeeOrderPrice"> · {{ head.currency }} <strong>{{ formatMoney(totalAmount) }}</strong></template></span>
-        <el-dropdown trigger="click" @command="onExcelCommand">
-          <el-button :loading="excelBusy">Excel<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
-          <template #dropdown>
-            <el-dropdown-menu>
-              <el-dropdown-item command="template" :disabled="!blocks.length || excelBusy" :title="blocks.length ? undefined : '先加款式，再导出模板'">
-                导出模板
-              </el-dropdown-item>
-              <el-dropdown-item command="fill" :disabled="excelBusy">从 Excel 填</el-dropdown-item>
-            </el-dropdown-menu>
-          </template>
-        </el-dropdown>
-        <el-button icon="Plus" @click="stylePicking = true">加款式</el-button>
-        <input ref="excelInputRef" type="file" accept=".xlsx" class="sr-only" @change="onExcelFile" />
-      </div>
-
-      <p v-if="!blocks.length" class="empty dim">还没加款式：点「加款式」从款式库挑，一个款一张矩阵</p>
-
-      <section v-for="(b, bIdx) in blocks" :key="b.opt.styleId" class="panel style-block">
-        <div class="panel-head block-head">
-          <span class="st-info">
-            <ThumbImage v-if="b.opt.image" :src="b.opt.image.thumbUrl" alt="" class="thumb" />
-            <span class="code">{{ b.opt.code }}</span>
-            <strong>{{ b.opt.name }}</strong>
-            <span v-if="b.opt.problem" class="problem">{{ b.opt.problem }}<router-link v-if="problemLink(b.opt)" :to="problemLink(b.opt)!.to" class="problem-link">{{ problemLink(b.opt)!.label }}</router-link></span>
-            <span v-else-if="b.opt.currentPackVersion != null" class="dim">资料包 V{{ b.opt.currentPackVersion }}</span>
-          </span>
-          <span class="st-acts num">
-            {{ formatQty(blockQty(b)) }} 件<template v-if="canSeeOrderPrice"> · {{ formatMoney(blockAmount(b)) }}</template>
-            <el-button link type="danger" @click="removeBlock(bIdx)">去掉这个款</el-button>
-          </span>
-        </div>
-        <div class="panel-body">
-          <div class="line-controls">
-            <label v-if="canSeeOrderPrice" class="ctrl">
-              <span class="dim">单价</span>
-              <el-input-number
-                v-model="b.unitPrice"
-                data-testid="order-batch-price"
-                :max="MAX_UNIT_PRICE"
-                size="small"
-                :min="0"
-                :precision="4"
-                :controls="false"
-                :disabled="b.bySizePrice"
-                :placeholder="pricePlaceholder(b.opt)"
-              />
-            </label>
-            <el-button v-if="canSeeOrderPrice" data-testid="order-apply-price" size="small" :disabled="b.bySizePrice" @click="applyPrice(b)">应用整款单价</el-button>
-            <el-checkbox v-if="canSeeOrderPrice" v-model="b.bySizePrice" @change="onBySizeChange(b, Boolean($event))">按尺码填单价</el-checkbox>
-            <label class="ctrl">
-              <span class="dim">行交期</span>
-              <el-date-picker v-model="b.lineDueDate" size="small" type="date" value-format="YYYY-MM-DD" placeholder="同要求交期" />
-            </label>
-            <label class="ctrl grow">
-              <span class="dim">行备注</span>
-              <el-input v-model="b.remark" size="small" maxlength="120" />
-            </label>
-            <el-button size="small" @click="applyDetails(b)">应用整款交期 / 备注</el-button>
-          </div>
-          <p v-if="mixedValues(b)" class="dim">多个值：各 SKU 的明细分别保留；批量输入后点「应用」才覆盖。</p>
-          <SkuMatrix v-model="b.qtys" :sizes="b.opt.sizes" :colors="b.opt.colors" :skus="skuCells(b.opt)" size-extra-label="单价">
-            <template v-if="canSeeOrderPrice && b.bySizePrice" #size-extra="{ size: sz }">
-              <div class="size-price">
-                <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt, sz)" />
-                <el-button :data-testid="`order-apply-size-price-${sz}`" size="small" link @click="applyPrice(b, sz)">应用本尺码</el-button>
-              </div>
+      <div class="styles-zone" :class="{ dragging: excelDrop.dragging.value }" v-on="excelDrop.listeners">
+        <div class="sec-bar">
+          <h3 class="sec">款式</h3>
+          <span class="summary num">合计 <strong>{{ formatQty(totalQty) }}</strong> 件<template v-if="canSeeOrderPrice"> · {{ head.currency }} <strong>{{ formatMoney(totalAmount) }}</strong></template></span>
+          <el-dropdown trigger="click" @command="onExcelCommand">
+            <el-button :loading="excelBusy">Excel<el-icon class="el-icon--right"><ArrowDown /></el-icon></el-button>
+            <template #dropdown>
+              <el-dropdown-menu>
+                <el-dropdown-item command="template" :disabled="!blocks.length || excelBusy" :title="blocks.length ? undefined : '先加款式，再导出模板'">
+                  导出模板
+                </el-dropdown-item>
+                <el-dropdown-item command="fill" :disabled="excelBusy">从 Excel 填</el-dropdown-item>
+              </el-dropdown-menu>
             </template>
-          </SkuMatrix>
-          <el-collapse class="sku-values">
-            <el-collapse-item :title="canSeeOrderPrice ? '逐 SKU 单价 / 行交期 / 备注' : '逐 SKU 行交期 / 备注'" name="sku-values">
-              <el-table :data="b.opt.skus.filter((sk) => (b.qtys[sk.id] ?? 0) > 0)" size="small" max-height="360">
-                <el-table-column label="SKU" min-width="170"><template #default="{ row }">{{ row.code }} · {{ row.sizeCode }}</template></el-table-column>
-                <el-table-column v-if="canSeeOrderPrice" label="单价" width="150"><template #default="{ row }"><el-input-number v-model="valuesOf(b, row.id).price" :min="0" :max="MAX_UNIT_PRICE" :precision="4" :controls="false" size="small" /></template></el-table-column>
-                <el-table-column label="行交期" width="175"><template #default="{ row }"><el-date-picker v-model="valuesOf(b, row.id).lineDueDate" type="date" value-format="YYYY-MM-DD" placeholder="同要求交期" size="small" /></template></el-table-column>
-                <el-table-column label="备注" min-width="180"><template #default="{ row }"><el-input v-model="valuesOf(b, row.id).remark" maxlength="120" size="small" /></template></el-table-column>
-              </el-table>
-            </el-collapse-item>
-          </el-collapse>
+          </el-dropdown>
+          <el-button icon="Plus" @click="stylePicking = true">加款式</el-button>
+          <input ref="excelInputRef" type="file" accept=".xlsx" class="sr-only" @change="onExcelFile" />
         </div>
-      </section>
+
+        <p v-if="!blocks.length" class="empty dim">还没加款式：点「加款式」从款式库挑，一个款一张矩阵</p>
+
+        <section v-for="(b, bIdx) in blocks" :key="b.opt.styleId" class="panel style-block">
+          <div class="panel-head block-head">
+            <span class="st-info">
+              <ThumbImage v-if="b.opt.image" :src="b.opt.image.thumbUrl" alt="" class="thumb" />
+              <span class="code">{{ b.opt.code }}</span>
+              <strong>{{ b.opt.name }}</strong>
+              <span v-if="b.opt.problem" class="problem">{{ b.opt.problem }}<router-link v-if="problemLink(b.opt)" :to="problemLink(b.opt)!.to" class="problem-link">{{ problemLink(b.opt)!.label }}</router-link></span>
+              <span v-else-if="b.opt.currentPackVersion != null" class="dim">资料包 V{{ b.opt.currentPackVersion }}</span>
+            </span>
+            <span class="st-acts num">
+              {{ formatQty(blockQty(b)) }} 件<template v-if="canSeeOrderPrice"> · {{ formatMoney(blockAmount(b)) }}</template>
+              <el-button link type="danger" @click="removeBlock(bIdx)">去掉这个款</el-button>
+            </span>
+          </div>
+          <div class="panel-body">
+            <div class="line-controls">
+              <label v-if="canSeeOrderPrice" class="ctrl">
+                <span class="dim">单价</span>
+                <el-input-number
+                  v-model="b.unitPrice"
+                  data-testid="order-batch-price"
+                  :max="MAX_UNIT_PRICE"
+                  size="small"
+                  :min="0"
+                  :precision="4"
+                  :controls="false"
+                  :disabled="b.bySizePrice"
+                  :placeholder="pricePlaceholder(b.opt)"
+                />
+              </label>
+              <el-button v-if="canSeeOrderPrice" data-testid="order-apply-price" size="small" :disabled="b.bySizePrice" @click="applyPrice(b)">应用整款单价</el-button>
+              <el-checkbox v-if="canSeeOrderPrice" v-model="b.bySizePrice" @change="onBySizeChange(b, Boolean($event))">按尺码填单价</el-checkbox>
+              <label class="ctrl">
+                <span class="dim">行交期</span>
+                <el-date-picker v-model="b.lineDueDate" size="small" type="date" value-format="YYYY-MM-DD" placeholder="同要求交期" />
+              </label>
+              <label class="ctrl grow">
+                <span class="dim">行备注</span>
+                <el-input v-model="b.remark" size="small" maxlength="120" />
+              </label>
+              <el-button size="small" @click="applyDetails(b)">应用整款交期 / 备注</el-button>
+            </div>
+            <p v-if="mixedValues(b)" class="dim">多个值：各 SKU 的明细分别保留；批量输入后点「应用」才覆盖。</p>
+            <SkuMatrix v-model="b.qtys" :sizes="b.opt.sizes" :colors="b.opt.colors" :skus="skuCells(b.opt)" size-extra-label="单价">
+              <template v-if="canSeeOrderPrice && b.bySizePrice" #size-extra="{ size: sz }">
+                <div class="size-price">
+                  <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt, sz)" />
+                  <el-button :data-testid="`order-apply-size-price-${sz}`" size="small" link @click="applyPrice(b, sz)">应用本尺码</el-button>
+                </div>
+              </template>
+            </SkuMatrix>
+            <el-collapse class="sku-values">
+              <el-collapse-item :title="canSeeOrderPrice ? '逐 SKU 单价 / 行交期 / 备注' : '逐 SKU 行交期 / 备注'" name="sku-values">
+                <el-table :data="b.opt.skus.filter((sk) => (b.qtys[sk.id] ?? 0) > 0)" size="small" max-height="360">
+                  <el-table-column label="SKU" min-width="170"><template #default="{ row }">{{ row.code }} · {{ row.sizeCode }}</template></el-table-column>
+                  <el-table-column v-if="canSeeOrderPrice" label="单价" width="150"><template #default="{ row }"><el-input-number v-model="valuesOf(b, row.id).price" :min="0" :max="MAX_UNIT_PRICE" :precision="4" :controls="false" size="small" /></template></el-table-column>
+                  <el-table-column label="行交期" width="175"><template #default="{ row }"><el-date-picker v-model="valuesOf(b, row.id).lineDueDate" type="date" value-format="YYYY-MM-DD" placeholder="同要求交期" size="small" /></template></el-table-column>
+                  <el-table-column label="备注" min-width="180"><template #default="{ row }"><el-input v-model="valuesOf(b, row.id).remark" maxlength="120" size="small" /></template></el-table-column>
+                </el-table>
+              </el-collapse-item>
+            </el-collapse>
+          </div>
+        </section>
+        <div v-if="excelDrop.dragging.value" class="drop-mask"><span class="drop-label">松开就从 Excel 填数</span></div>
+      </div>
 
       <template v-if="!editing">
         <h3 class="sec files-h">附件</h3>
@@ -827,6 +844,16 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
 .order-head :deep(.el-select),
 .order-head :deep(.el-date-editor) {
   width: 100%;
+}
+
+.styles-zone {
+  position: relative;
+}
+
+.drop-label {
+  position: sticky;
+  top: 80px;
+  bottom: 24px;
 }
 
 .sec-bar {

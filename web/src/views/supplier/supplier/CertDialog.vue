@@ -7,6 +7,7 @@ import type { CertForm, SupplierCert } from '@/types/supplier'
 import { MAX_UPLOAD_SIZE } from '@/utils/request'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { provideUploadScope } from '@/composables/usePendingUploads'
+import { useFileDrop } from '@/composables/useFileDrop'
 import DictSelect from '@/components/DictSelect.vue'
 
 /**
@@ -20,6 +21,7 @@ import DictSelect from '@/components/DictSelect.vue'
 const emit = defineEmits<{ saved: [] }>()
 
 const MAX_MB = MAX_UPLOAD_SIZE / 1024 / 1024
+const ACCEPT = 'image/*,.pdf'
 
 const visible = ref(false)
 const saving = ref(false)
@@ -53,12 +55,17 @@ function beforeUpload(file: File) {
   return true
 }
 
-async function upload(options: UploadRequestOptions) {
+function upload(options: UploadRequestOptions) {
+  return uploadFile(options.file)
+}
+
+async function uploadFile(file: File) {
+  if (uploading.value) return
   const task = uploads.begin()
   let ok = false
   uploading.value = true
   try {
-    const uploaded = await fileApi.upload(options.file)
+    const uploaded = await fileApi.upload(file)
     if (!task.current() || !visible.value) return
     form.fileUrl = uploaded.url
     form.fileName = uploaded.name
@@ -69,6 +76,16 @@ async function upload(options: UploadRequestOptions) {
     uploading.value = false
   }
 }
+
+const drop = useFileDrop({
+  accept: ACCEPT,
+  disabled: () => uploading.value,
+  onFiles: (files) => {
+    if (files.length > 1) ElMessage.warning(`一份证照只放一个文件，只取 ${files[0]!.name}，其余的没用`)
+    const file = files[0]!
+    if (beforeUpload(file)) void uploadFile(file)
+  },
+})
 
 async function save() {
   if (!(await guard.waitForUploads())) return
@@ -114,17 +131,19 @@ defineExpose({ open })
         />
       </el-form-item>
       <el-form-item label="照片或扫描件" prop="fileUrl" class="full">
-        <div class="file">
+        <div class="file" :class="{ dragging: drop.dragging.value }" v-on="drop.listeners">
           <el-upload
             :show-file-list="false"
             :http-request="upload"
             :before-upload="beforeUpload"
-            accept="image/*,.pdf"
+            :accept="ACCEPT"
+            :disabled="uploading"
           >
             <el-button :loading="uploading" icon="Upload">{{ form.fileUrl ? '换一个文件' : '选文件' }}</el-button>
           </el-upload>
           <a v-if="form.fileUrl" :href="form.fileUrl" target="_blank" rel="noopener" class="name">{{ form.fileName }}</a>
-          <span v-else class="muted">照片、扫描件、PDF 都行，最大 {{ MAX_MB }}MB</span>
+          <span v-else class="muted">照片、扫描件、PDF 都行，最大 {{ MAX_MB }}MB，也能直接拖进来</span>
+          <div v-if="drop.dragging.value" class="drop-mask">{{ form.fileUrl ? '松开就换成这个文件' : '松开就用这个文件' }}</div>
         </div>
       </el-form-item>
       <el-form-item label="备注" class="full">
@@ -144,10 +163,12 @@ defineExpose({ open })
 }
 
 .file {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: center;
   gap: 12px;
+  width: 100%;
   min-width: 0;
 }
 

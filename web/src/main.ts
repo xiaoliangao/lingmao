@@ -1,6 +1,6 @@
 import { createApp } from 'vue'
 import { createPinia } from 'pinia'
-import ElementPlus from 'element-plus'
+import ElementPlus, { ElMessage } from 'element-plus'
 import zhCn from 'element-plus/es/locale/lang/zh-cn'
 // 日期面板的星期从周一开始：Element Plus 按 dayjs 的语言包排星期，要把中文语言包加载进来
 import 'dayjs/locale/zh-cn'
@@ -19,11 +19,13 @@ import { installChunkRecovery } from './utils/chunkRecovery'
 import { accountChanged, hasUnsavedForms, updateAvailable } from './utils/uiHealth'
 import { onSessionChanged, startSessionSync } from './utils/token'
 import { installImeGuard } from './utils/ime'
+import { installFileDropGuard } from './utils/fileDropGuard'
 
 startSessionSync()
 enableCookieSessionRefresh()
 onSessionChanged(() => { accountChanged.value = true })
 installImeGuard(document)
+installFileDropGuard(window, (message) => ElMessage.info({ message, grouping: true }))
 installChunkRecovery({ onUpdate: () => { updateAvailable.value = true }, hasUnsavedChanges: hasUnsavedForms, onRouterError: (handler) => router.onError(handler) })
 
 const app = createApp(App)

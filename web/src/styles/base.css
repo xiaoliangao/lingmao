@@ -212,7 +212,8 @@ kbd {
 .drop-mask {
   position: absolute;
   inset: -4px;
-  z-index: 2;
+  /* 高于 SkuMatrix 钉住的表头/角格（4）和 el-table 固定列/滚动条（3），低于 BatchBar（6）、v-loading（7）、PageHeader（8） */
+  z-index: 5;
   display: grid;
   place-items: center;
   padding: 4px;

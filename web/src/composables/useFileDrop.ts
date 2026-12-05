@@ -13,7 +13,8 @@ import { ElMessage } from 'element-plus'
  *     <div v-if="drop.dragging.value" class="drop-mask">{{ full ? '放不下了' : '松开就上传' }}</div>
  *   </div>
  *
- * 那一块的根元素要 position: relative（遮罩照它铺满）。里面别再放 el-upload 的 drag 区，不然一次松手传两遍
+ * 那一块的根元素要 position: relative（遮罩照它铺满）。里面别再放 el-upload 的 drag 区，不然一次松手传两遍。
+ * 没落进任何拖放区的文件松手时，由全局兜底（utils/fileDropGuard.ts，在 main.ts 装在 window 上）拦下并提示，避免浏览器把整页换成那个文件
  */
 export interface FileDropOptions {
   /** 和文件选择框的 accept 一样写："image/*" 按大类、"image/png" 按类型、".pdf" 按扩展名，逗号隔开；不传 = 都交给 onFiles 自己查 */
