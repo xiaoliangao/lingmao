@@ -42,6 +42,13 @@ export const BOM_SKU_MODE: Record<BomSkuMode, string> = {
   BY_COLOR_SIZE: '随款色和尺码',
 }
 
+export const BOM_SKU_MODE_HINT: Record<BomSkuMode, string> = {
+  FIXED: '所有颜色、尺码用同一个 SKU',
+  BY_COLOR: '每个款色配一个 SKU',
+  BY_SIZE: '每个尺码配一个 SKU，大码换规格用这个',
+  BY_COLOR_SIZE: '每个款色的每个尺码配一个 SKU',
+}
+
 /** 用量方式（tp_bom_item.usage_mode）：统一 = 所有尺码一个用量；分码 = 每个尺码一个 */
 export type BomUsageMode = 'UNIFORM' | 'BY_SIZE'
 

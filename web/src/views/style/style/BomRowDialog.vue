@@ -12,6 +12,7 @@ import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { MATERIAL_SOURCE_LABEL, type ColorOption, type MaterialGroupPickRow, type MaterialSku, type MaterialSource } from '@/types/basic'
 import {
   BOM_SKU_MODE,
+  BOM_SKU_MODE_HINT,
   BOM_USAGE_MODE,
   type BomDefault,
   type BomItem,
@@ -24,6 +25,7 @@ import { formatPrice } from '@/utils/format'
 import { orNull } from '@/views/basic/common'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useBomOwner } from './bomOwner'
+import { applyRangeSelection, distinctEnabledSpecs, formatSpecSwapSummary, planSpecSwap } from './bomSizeSku'
 const { canSeeCost } = useFieldAccess()
 
 /**
@@ -124,27 +126,79 @@ const slots = computed(() => {
 const skuLabel = (s: MaterialSku) => [s.code, s.colorName, s.spec].filter(Boolean).join(' ')
 /** 用量"分码" + 配料"随尺码"：配料和各码用量合成一张按尺码的表（RFC 028 #12） */
 const mergedSizeMode = computed(() => form.usageMode === 'BY_SIZE' && form.skuMode === 'BY_SIZE')
+/** 配料"随款色和尺码"：一码一行、一色一列的表；用量分码时合并用量列（RFC 028 #14） */
+const colorSizeMode = computed(() => form.skuMode === 'BY_COLOR_SIZE')
+/** 固定或随款色、已选物料且款式有尺码时，配料区下方给"各码配不同规格"入口（RFC 028 #14） */
+const canSplitBySize = computed(
+  () => Boolean(form.materialId) && props.sizes.length > 0 && (form.skuMode === 'FIXED' || form.skuMode === 'BY_COLOR'),
+)
 const sizeSlots = computed(() => props.sizes.map((sz) => ({ key: keyOf(null, sz), sizeCode: sz })))
 const showSizeSkuPrice = computed(() => canSeeCost.value && sizeSlots.value.some((s) => skuMap[s.key]?.refPrice != null))
-/** 随尺码、随款色和尺码时支持勾选多格一次配成同一个 SKU（RFC 028 #4） */
-const batchAssignable = computed(() => form.skuMode === 'BY_SIZE' || form.skuMode === 'BY_COLOR_SIZE')
-const slotKeys = computed(() => slots.value.map((s) => s.key))
-const checkedSlotKeys = ref<string[]>([])
+const showColorSizeCheck = computed(() => Boolean(form.materialId) && props.sizes.length > 0 && props.colors.length > 0)
+/** 按尺码行的勾选（随尺码、随款色和尺码共用，支持按住 Shift 连选，RFC 028 #4、#14） */
+const checkedSizes = ref<string[]>([])
+const lastCheckedSize = ref<string | null>(null)
 const batchSkuId = ref<string | null>(null)
-const allSlotsChecked = computed(() => slotKeys.value.length > 0 && slotKeys.value.every((k) => checkedSlotKeys.value.includes(k)))
-const someSlotsChecked = computed(() => checkedSlotKeys.value.length > 0 && !allSlotsChecked.value)
-watch(slotKeys, (keys) => {
-  const allowed = new Set(keys)
-  const kept = checkedSlotKeys.value.filter((k) => allowed.has(k))
-  if (kept.length !== checkedSlotKeys.value.length) checkedSlotKeys.value = kept
-})
-function toggleAllSlots(checked: boolean | string | number) {
-  checkedSlotKeys.value = checked ? [...slotKeys.value] : []
+const batchSpec = ref<string | null>(null)
+const allSizesChecked = computed(() => props.sizes.length > 0 && props.sizes.every((sz) => checkedSizes.value.includes(sz)))
+const someSizesChecked = computed(() => checkedSizes.value.length > 0 && !allSizesChecked.value)
+watch(
+  () => props.sizes,
+  (sizes) => {
+    const allowed = new Set(sizes)
+    const kept = checkedSizes.value.filter((sz) => allowed.has(sz))
+    if (kept.length !== checkedSizes.value.length) checkedSizes.value = kept
+    if (lastCheckedSize.value != null && !allowed.has(lastCheckedSize.value)) lastCheckedSize.value = null
+  },
+)
+
+let pendingShift = false
+let sawShiftTrigger = false
+function captureShift(event: MouseEvent | KeyboardEvent) {
+  if (event.type === 'keydown' && (event as KeyboardEvent).key !== ' ') return
+  if (event.type === 'mousedown' || event.type === 'keydown') {
+    pendingShift = event.shiftKey
+    sawShiftTrigger = true
+  } else if (event.type === 'click') {
+    // 点 <label> 时浏览器会再合成一次落到 <input> 的 click，其 shiftKey 常是 false；不让它冲掉刚才记下的值
+    if (event.shiftKey) {
+      pendingShift = true
+      sawShiftTrigger = true
+    } else if (!sawShiftTrigger) {
+      pendingShift = false
+    }
+  }
 }
-function toggleSlot(key: string, checked: boolean | string | number) {
-  checkedSlotKeys.value = checked
-    ? [...new Set([...checkedSlotKeys.value, key])]
-    : checkedSlotKeys.value.filter((k) => k !== key)
+function consumeShiftKey(): boolean {
+  const shift = pendingShift
+  pendingShift = false
+  sawShiftTrigger = false
+  return shift
+}
+function clearSelectionState() {
+  checkedSizes.value = []
+  lastCheckedSize.value = null
+  batchSkuId.value = null
+  batchSpec.value = null
+  pendingShift = false
+  sawShiftTrigger = false
+}
+function toggleAllSizes(checked: boolean | string | number) {
+  checkedSizes.value = checked ? [...props.sizes] : []
+  lastCheckedSize.value = null
+}
+function toggleSize(sizeCode: string, checked: boolean | string | number) {
+  const shift = consumeShiftKey()
+  const next = applyRangeSelection(
+    props.sizes,
+    checkedSizes.value,
+    sizeCode,
+    Boolean(checked),
+    lastCheckedSize.value,
+    shift,
+  )
+  checkedSizes.value = next.selected
+  lastCheckedSize.value = next.anchor
 }
 /** 下拉的选项：启用的 SKU，加上已经配了的停用 SKU（照样显示、标红） */
 const skuOptions = computed(() => {
@@ -152,6 +206,8 @@ const skuOptions = computed(() => {
   return materialSkus.value.filter((s) => s.status === 1 || used.has(s.id))
 })
 const enabledSkuOptions = computed(() => materialSkus.value.filter((s) => s.status === 1))
+const specOptions = computed(() => distinctEnabledSpecs(materialSkus.value))
+const canBatchSwapSpec = computed(() => specOptions.value.length >= 2)
 const skuOf = (id: string | undefined) => materialSkus.value.find((s) => s.id === id)
 
 const skuRequest = useLatestRequest()
@@ -172,8 +228,7 @@ async function loadMaterialSkus(materialId: string) {
 
 function resetFromProps() {
   Object.keys(skuMap).forEach((k) => delete skuMap[k])
-  checkedSlotKeys.value = []
-  batchSkuId.value = null
+  clearSelectionState()
   materialSkus.value = []
   skuRequest.cancel()
   lastDefault.value = null
@@ -266,18 +321,21 @@ function autoMatch() {
   }
 }
 
-function onSkuModeChange() {
-  // 换了方式，不属于新方式的格子去掉，再按当前物料 SKU 自动匹配
-  checkedSlotKeys.value = []
-  batchSkuId.value = null
+function pruneSkuMap() {
   const keep = new Set(slots.value.map((s) => s.key))
   Object.keys(skuMap).forEach((k) => {
     if (!keep.has(k)) delete skuMap[k]
   })
+}
+
+function onSkuModeChange() {
+  // 换了方式，不属于新方式的格子去掉，再按当前物料 SKU 自动匹配
+  clearSelectionState()
+  pruneSkuMap()
   autoMatch()
 }
 
-/** 分码用量 + 固定配料时，点"各码配不同规格"切到随尺码，并把原来固定的 SKU 带到每个码（RFC 028 #12） */
+/** 固定配料时点"各码配不同规格"切到随尺码，并把原来固定的 SKU 带到每个码（RFC 028 #12、#14） */
 function splitSkuBySize() {
   const fixed = skuMap.FIXED ? { ...skuMap.FIXED } : null
   form.skuMode = 'BY_SIZE'
@@ -289,11 +347,36 @@ function splitSkuBySize() {
   }
 }
 
+/** 随款色时点"各码配不同规格"切到随款色和尺码，把每个颜色已配的 SKU 带到该色每个码，没配的颜色留空（RFC 028 #14） */
+function splitColorSkuBySize() {
+  const byColor = new Map<string, { materialSkuId: string; refPrice?: number | null }>()
+  for (const color of props.colors) {
+    const entry = skuMap[keyOf(color.id, null)]
+    if (entry) byColor.set(color.id, { ...entry })
+  }
+  form.skuMode = 'BY_COLOR_SIZE'
+  clearSelectionState()
+  pruneSkuMap()
+  for (const color of props.colors) {
+    const entry = byColor.get(color.id)
+    if (!entry) continue
+    for (const sz of props.sizes) {
+      skuMap[keyOf(color.id, sz)] = { materialSkuId: entry.materialSkuId, refPrice: entry.refPrice ?? null }
+    }
+  }
+}
+
+function splitBySize() {
+  if (form.skuMode === 'BY_COLOR') splitColorSkuBySize()
+  else if (form.skuMode === 'FIXED') splitSkuBySize()
+}
+
 /** 从物料库换一种物料：配料清空，按选的 SKU 先配上，再整套取默认值 */
 async function onPickMaterial(rows: PickedRows) {
   const picked = (rows as MaterialGroupPickRow[])[0]
   if (!picked) return
   Object.keys(skuMap).forEach((k) => delete skuMap[k])
+  clearSelectionState()
   Object.assign(form, {
     materialId: picked.materialId,
     materialCode: picked.code,
@@ -323,13 +406,47 @@ async function onSkuChange(key: string, skuId: string | null) {
 
 async function applyBatchSku(skuId: string | null) {
   if (!skuId) return
-  const allowed = new Set(slotKeys.value)
-  const targets = checkedSlotKeys.value.filter((k) => allowed.has(k))
-  if (!targets.length) return
-  for (const key of targets) skuMap[key] = { materialSkuId: skuId, refPrice: null }
-  batchSkuId.value = null
-  checkedSlotKeys.value = []
+  const checkedSet = new Set(checkedSizes.value)
+  const targetSizes = props.sizes.filter((sz) => checkedSet.has(sz))
+  if (!targetSizes.length) return
+  if (form.skuMode === 'BY_COLOR_SIZE') {
+    for (const sz of targetSizes) {
+      for (const color of props.colors) {
+        skuMap[keyOf(color.id, sz)] = { materialSkuId: skuId, refPrice: null }
+      }
+    }
+  } else {
+    for (const sz of targetSizes) {
+      skuMap[keyOf(null, sz)] = { materialSkuId: skuId, refPrice: null }
+    }
+  }
+  clearSelectionState()
   await applyDefaults(false)
+}
+
+async function applyBatchSpec(spec: string | null) {
+  if (!spec) return
+  const checkedSet = new Set(checkedSizes.value)
+  const targetSizes = props.sizes.filter((sz) => checkedSet.has(sz))
+  if (!targetSizes.length) return
+  const currentSkuIds: Record<string, string | undefined> = {}
+  for (const [k, v] of Object.entries(skuMap)) currentSkuIds[k] = v.materialSkuId
+  const plan = planSpecSwap({
+    sizes: targetSizes,
+    colors: props.colors,
+    skus: materialSkus.value,
+    currentSkuIds,
+    targetSpec: spec,
+  })
+  const updatedEntries = Object.entries(plan.updates)
+  for (const [key, skuId] of updatedEntries) {
+    skuMap[key] = { materialSkuId: skuId, refPrice: null }
+  }
+  const summary = formatSpecSwapSummary(plan, spec)
+  if (summary.ok) ElMessage.success(summary.text)
+  else ElMessage({ type: 'warning', message: summary.text, duration: 8000, showClose: true })
+  clearSelectionState()
+  if (updatedEntries.length) await applyDefaults(false)
 }
 
 async function onSupplierChange(id: string | null | undefined) {
@@ -410,7 +527,7 @@ function submit() {
   <el-dialog
     v-model="visible"
     :title="editingRow ? `改物料行 · ${editingRow.materialName}` : '加一行物料'"
-    width="min(720px, 94vw)"
+    :width="colorSizeMode ? 'min(880px, 94vw)' : 'min(720px, 94vw)'"
     :close-on-click-modal="false"
     :before-close="guard.beforeClose"
   >
@@ -428,7 +545,12 @@ function submit() {
 
       <el-form-item label="配料方式">
         <el-select v-model="form.skuMode" filterable @change="onSkuModeChange">
-          <el-option v-for="(lbl, k) in BOM_SKU_MODE" :key="k" :label="lbl" :value="k" />
+          <el-option v-for="(lbl, k) in BOM_SKU_MODE" :key="k" :label="lbl" :value="k">
+            <span class="sku-mode-opt">
+              <span>{{ lbl }}</span>
+              <span class="dim small">{{ BOM_SKU_MODE_HINT[k] }}</span>
+            </span>
+          </el-option>
         </el-select>
       </el-form-item>
       <el-form-item label="用量方式">
@@ -440,14 +562,14 @@ function submit() {
           <div class="size-sku-box">
             <div v-if="form.materialId && sizeSlots.length" class="slot-batch">
               <el-checkbox
-                :model-value="allSlotsChecked"
-                :indeterminate="someSlotsChecked"
-                @update:model-value="toggleAllSlots"
+                :model-value="allSizesChecked"
+                :indeterminate="someSizesChecked"
+                @update:model-value="toggleAllSizes"
               >
                 全选
               </el-checkbox>
-              <template v-if="checkedSlotKeys.length">
-                <span class="dim small">已勾 {{ checkedSlotKeys.length }} 格</span>
+              <template v-if="checkedSizes.length">
+                <span class="dim small">已勾 {{ checkedSizes.length }} 个码</span>
                 <span class="small">配成</span>
                 <el-select
                   :model-value="batchSkuId"
@@ -475,11 +597,18 @@ function submit() {
                 <tbody>
                   <tr v-for="row in sizeSlots" :key="row.key" :class="{ base: row.sizeCode === baseSize }">
                     <td v-if="form.materialId" class="col-check">
-                      <el-checkbox
-                        :model-value="checkedSlotKeys.includes(row.key)"
-                        :aria-label="`勾选 ${row.sizeCode}`"
-                        @update:model-value="(v) => toggleSlot(row.key, v)"
-                      />
+                      <span
+                        class="check-wrap"
+                        @mousedown.capture="captureShift"
+                        @keydown.capture="captureShift"
+                        @click.capture="captureShift"
+                      >
+                        <el-checkbox
+                          :model-value="checkedSizes.includes(row.sizeCode)"
+                          :aria-label="`勾选 ${row.sizeCode}`"
+                          @update:model-value="(v) => toggleSize(row.sizeCode, v)"
+                        />
+                      </span>
                     </td>
                     <td class="col-size">
                       <span class="sz">{{ row.sizeCode }}<small v-if="row.sizeCode === baseSize">基码</small></span>
@@ -521,20 +650,136 @@ function submit() {
         </el-form-item>
       </template>
 
+      <template v-else-if="colorSizeMode">
+        <el-form-item :label="form.usageMode === 'BY_SIZE' ? '配料与各码用量' : '配料'" class="full">
+          <div v-if="!sizes.length" class="dim">款式还没有尺码</div>
+          <div v-else-if="form.usageMode === 'UNIFORM' && !form.materialId" class="dim">先选物料</div>
+          <div v-else-if="form.usageMode === 'UNIFORM' && !colors.length" class="dim">款式还没有颜色</div>
+          <template v-else>
+            <div class="size-sku-box">
+              <div v-if="showColorSizeCheck" class="slot-batch">
+                <el-checkbox
+                  :model-value="allSizesChecked"
+                  :indeterminate="someSizesChecked"
+                  @update:model-value="toggleAllSizes"
+                >
+                  全选
+                </el-checkbox>
+                <template v-if="checkedSizes.length">
+                  <span class="dim small">已勾 {{ checkedSizes.length }} 个码</span>
+                  <template v-if="canBatchSwapSpec">
+                    <span class="small">规格换成</span>
+                    <el-select
+                      :model-value="batchSpec"
+                      size="small"
+                      filterable
+                      placeholder="选规格"
+                      class="batch-sel"
+                      @update:model-value="(v: string | null) => applyBatchSpec(v)"
+                    >
+                      <el-option v-for="sp in specOptions" :key="sp" :label="sp" :value="sp" />
+                    </el-select>
+                  </template>
+                  <template v-else>
+                    <span class="small">配成</span>
+                    <el-select
+                      :model-value="batchSkuId"
+                      size="small"
+                      filterable
+                      placeholder="选 SKU"
+                      class="batch-sel"
+                      @update:model-value="(v: string | null) => applyBatchSku(v)"
+                    >
+                      <el-option v-for="s in enabledSkuOptions" :key="s.id" :label="skuLabel(s)" :value="s.id" />
+                    </el-select>
+                  </template>
+                </template>
+              </div>
+              <div class="size-sku-scroll">
+                <table class="size-sku-table color-size-table" :class="{ 'has-check': showColorSizeCheck }">
+                  <thead>
+                    <tr>
+                      <th v-if="showColorSizeCheck" class="col-check" aria-label="勾选" />
+                      <th class="col-size">尺码</th>
+                      <th v-for="color in colors" :key="color.id" class="col-color-sku">{{ color.name }}</th>
+                      <th v-if="form.usageMode === 'BY_SIZE'" class="col-usage">
+                        用量<span v-if="form.unit" class="dim">（{{ units.labelOf(form.unit) }}）</span>
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr v-for="sz in sizes" :key="sz" :class="{ base: sz === baseSize }">
+                      <td v-if="showColorSizeCheck" class="col-check">
+                        <span
+                          class="check-wrap"
+                          @mousedown.capture="captureShift"
+                          @keydown.capture="captureShift"
+                          @click.capture="captureShift"
+                        >
+                          <el-checkbox
+                            :model-value="checkedSizes.includes(sz)"
+                            :aria-label="`勾选 ${sz}`"
+                            @update:model-value="(v) => toggleSize(sz, v)"
+                          />
+                        </span>
+                      </td>
+                      <td class="col-size">
+                        <span class="sz">{{ sz }}<small v-if="sz === baseSize">基码</small></span>
+                      </td>
+                      <td v-for="color in colors" :key="color.id" class="col-color-sku">
+                        <span v-if="!form.materialId" class="dim small">先选物料</span>
+                        <template v-else>
+                          <el-select
+                            :model-value="skuMap[keyOf(color.id, sz)]?.materialSkuId"
+                            size="small"
+                            filterable
+                            clearable
+                            placeholder="选 SKU"
+                            class="slot-sel"
+                            :class="{ stopped: skuOf(skuMap[keyOf(color.id, sz)]?.materialSkuId)?.status === 0 }"
+                            @update:model-value="(v: string | null) => onSkuChange(keyOf(color.id, sz), v ?? null)"
+                          >
+                            <el-option v-for="s in skuOptions" :key="s.id" :label="skuLabel(s)" :value="s.id" :disabled="s.status !== 1">
+                              <span :class="{ danger: s.status !== 1 }">{{ skuLabel(s) }}<template v-if="s.status !== 1">（已停用）</template></span>
+                            </el-option>
+                          </el-select>
+                          <div v-if="skuOf(skuMap[keyOf(color.id, sz)]?.materialSkuId)?.status === 0" class="danger small stopped-hint">已停用，生效时会被拦</div>
+                          <div v-if="canSeeCost && skuMap[keyOf(color.id, sz)]?.refPrice != null" class="dim num small cell-price">单价 {{ formatPrice(skuMap[keyOf(color.id, sz)]?.refPrice) }}</div>
+                        </template>
+                      </td>
+                      <td v-if="form.usageMode === 'BY_SIZE'" class="col-usage">
+                        <el-input-number v-model="form.sizeUsages[sz]" size="small" :min="0" :precision="4" :controls="false" />
+                      </td>
+                    </tr>
+                  </tbody>
+                </table>
+              </div>
+            </div>
+            <div v-if="form.usageMode === 'BY_SIZE'" class="size-actions">
+              <el-button link type="primary" @click="sameForAllSizes">各码都填成基码的用量</el-button>
+            </div>
+          </template>
+        </el-form-item>
+
+        <el-form-item v-if="form.usageMode === 'UNIFORM'" :label="`用量（${units.labelOf(form.unit) || '库存单位'} / 件）`">
+          <el-input-number v-model="form.usageQty" :min="0" :precision="4" :controls="false" />
+        </el-form-item>
+      </template>
+
       <template v-else>
         <el-form-item label="配料" class="full">
           <div v-if="!form.materialId" class="dim">先选物料</div>
           <div v-else class="slot-list">
-            <div v-if="batchAssignable && slots.length" class="slot-batch">
+            <div v-if="form.skuMode === 'BY_SIZE' && sizes.length" class="slot-batch">
               <el-checkbox
-                :model-value="allSlotsChecked"
-                :indeterminate="someSlotsChecked"
-                @update:model-value="toggleAllSlots"
+                :model-value="allSizesChecked"
+                :indeterminate="someSizesChecked"
+                @update:model-value="toggleAllSizes"
               >
                 全选
               </el-checkbox>
-              <template v-if="checkedSlotKeys.length">
-                <span class="dim small">已勾 {{ checkedSlotKeys.length }} 格</span>
+              <template v-if="checkedSizes.length">
+                <span class="dim small">已勾 {{ checkedSizes.length }} 个码</span>
                 <span class="small">配成</span>
                 <el-select
                   :model-value="batchSkuId"
@@ -549,11 +794,19 @@ function submit() {
               </template>
             </div>
             <div v-for="slot in slots" :key="slot.key" class="slot-row">
-              <el-checkbox
-                v-if="batchAssignable"
-                :model-value="checkedSlotKeys.includes(slot.key)"
-                @update:model-value="(v) => toggleSlot(slot.key, v)"
-              />
+              <span
+                v-if="form.skuMode === 'BY_SIZE' && slot.sizeCode"
+                class="check-wrap"
+                @mousedown.capture="captureShift"
+                @keydown.capture="captureShift"
+                @click.capture="captureShift"
+              >
+                <el-checkbox
+                  :model-value="checkedSizes.includes(slot.sizeCode)"
+                  :aria-label="`勾选 ${slot.sizeCode}`"
+                  @update:model-value="(v) => toggleSize(slot.sizeCode!, v)"
+                />
+              </span>
               <span class="slot-lbl">{{ slot.label }}</span>
               <el-select
                 :model-value="skuMap[slot.key]?.materialSkuId"
@@ -573,6 +826,9 @@ function submit() {
               <span v-if="canSeeCost && skuMap[slot.key]?.refPrice != null" class="dim num small">单价 {{ formatPrice(skuMap[slot.key]?.refPrice) }}</span>
             </div>
           </div>
+          <div v-if="canSplitBySize" class="size-actions">
+            <el-button link type="primary" @click="splitBySize">各码配不同规格</el-button>
+          </div>
         </el-form-item>
 
         <el-form-item v-if="form.usageMode === 'UNIFORM'" :label="`用量（${units.labelOf(form.unit) || '库存单位'} / 件）`">
@@ -587,7 +843,6 @@ function submit() {
           </div>
           <div class="size-actions">
             <el-button link type="primary" @click="sameForAllSizes">各码都填成基码的用量</el-button>
-            <el-button v-if="form.skuMode === 'FIXED'" link type="primary" @click="splitSkuBySize">各码配不同规格</el-button>
           </div>
         </el-form-item>
       </template>
@@ -769,9 +1024,81 @@ function submit() {
   white-space: nowrap;
 }
 
-.size-sku-table .stopped-hint {
+.size-sku-table .stopped-hint,
+.size-sku-table .cell-price {
   margin-top: 2px;
   line-height: 1.3;
+}
+
+.color-size-table {
+  --check-col-w: 0px;
+
+  min-width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+}
+
+.color-size-table.has-check {
+  --check-col-w: 36px;
+}
+
+.color-size-table th {
+  z-index: 2;
+}
+
+.color-size-table .col-check {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 36px;
+  min-width: 36px;
+  max-width: 36px;
+  padding: 6px 4px;
+  background: var(--lm-paper);
+}
+
+.color-size-table .col-size {
+  position: sticky;
+  left: var(--check-col-w);
+  z-index: 1;
+  padding-right: 12px;
+  background: var(--lm-paper);
+  border-right: 1px solid var(--lm-line-soft);
+}
+
+.color-size-table thead .col-check,
+.color-size-table thead .col-size {
+  z-index: 3;
+  background: var(--lm-subtle);
+}
+
+.color-size-table tbody tr.base .col-check,
+.color-size-table tbody tr.base .col-size {
+  background: var(--lm-accent-bg);
+}
+
+.color-size-table .col-color-sku {
+  min-width: 196px;
+}
+
+.color-size-table .col-usage {
+  min-width: 116px;
+}
+
+.check-wrap {
+  display: inline-flex;
+  align-items: center;
+  user-select: none;
+}
+
+.sku-mode-opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.sku-mode-opt .dim {
+  font-weight: 400;
 }
 
 .sz {
