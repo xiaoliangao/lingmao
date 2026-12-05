@@ -13,7 +13,7 @@ import java.util.List;
 
 /**
  * 报进度（电脑、手机共用，前端 NodeReportForm）。START：actualStart 必填、actualFinish 不发；
- * FINISH：actualFinish 不发 = 今天，actualStart 不发 = 节点原来的（没有就等于完成日期）
+ * FINISH：actualFinish 不发 = 节点原来的（没有就用今天），actualStart 不发 = 节点原来的（没有就等于完成日期）
  */
 @Data
 public class NodeReportReq {

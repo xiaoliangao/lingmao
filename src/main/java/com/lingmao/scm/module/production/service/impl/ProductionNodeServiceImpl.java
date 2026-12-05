@@ -137,7 +137,8 @@ public class ProductionNodeServiceImpl implements ProductionNodeService {
             start = req.getActualStart();
             finish = null;
         } else {
-            finish = req.getActualFinish() != null ? req.getActualFinish() : today;
+            finish = req.getActualFinish() != null ? req.getActualFinish()
+                    : n.getActualFinish() != null ? n.getActualFinish() : today;
             start = req.getActualStart() != null ? req.getActualStart() : n.getActualStart() != null ? n.getActualStart() : finish;
         }
         if (finish != null && finish.isBefore(start)) {
