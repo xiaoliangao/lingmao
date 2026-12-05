@@ -155,6 +155,43 @@ class MaterialServiceImplIT {
                 leaf.code() + "0003-" + colorCode + "-150", leaf.code() + "0003-" + colorCode + "-180");
     }
 
+    @Test
+    void importAutomaticallyCreatedColorRecordsCurrentUser() throws IOException {
+        Leaf leaf = leafCategory();
+        String legacyCode = "IMPORT" + System.nanoTime();
+        String colorCode = jdbcTemplate.queryForObject("""
+                SELECT code FROM (
+                    SELECT 'Z' || lpad(n::text, 2, '0') AS code FROM generate_series(0,99) n
+                ) candidates WHERE NOT EXISTS (SELECT 1 FROM bas_color c WHERE c.code=candidates.code)
+                ORDER BY code LIMIT 1
+                """, String.class);
+        String colorName = "导入颜色" + System.nanoTime();
+        try (var book = new XSSFWorkbook(); var out = new ByteArrayOutputStream()) {
+            Object[][] materials = {{"物料类型", "物料分类", "物料编码", "物料名称", "单位"},
+                    {"面料", leaf.parentName() + ">" + leaf.name(), legacyCode, "自动建色物料", "米"}};
+            Object[][] skus = {{"物料编码", "物料SKU编码", "颜色编码", "颜色名称", "规格名称"},
+                    {legacyCode, legacyCode + "-" + colorCode, colorCode, colorName, "150cm"}};
+            for (var entry : java.util.Map.of("物料信息", materials, "物料信息SKU", skus).entrySet()) {
+                Sheet sheet = book.createSheet(entry.getKey());
+                Object[][] rows = entry.getValue();
+                for (int i = 0; i < rows.length; i++) {
+                    Row row = sheet.createRow(i);
+                    for (int j = 0; j < rows[i].length; j++) row.createCell(j).setCellValue(rows[i][j].toString());
+                }
+            }
+            book.write(out);
+            assertThat(materialService.importExcel(new MockMultipartFile("file", "自动建色.xlsx", Excel.CONTENT_TYPE, out.toByteArray())).total())
+                    .isEqualTo(1);
+        }
+        assertThat(jdbcTemplate.queryForObject("SELECT create_by FROM bas_color WHERE code=?", Long.class, colorCode)).isEqualTo(900501L);
+        assertThat(jdbcTemplate.queryForObject("SELECT create_time FROM bas_color WHERE code=?", java.time.OffsetDateTime.class, colorCode))
+                .isNotNull();
+        var query = new com.lingmao.scm.module.basic.dto.ColorQuery();
+        query.setKeyword(colorName);
+        assertThat(colorService.page(query).getList()).singleElement().satisfies(color ->
+                assertThat(color.getCreateByName()).isEqualTo("IT identity 900501"));
+    }
+
     /** 规则（PRD §6.1.5 验收 2）：同分类同名（不分大小写）、同默认供应商同货号的列出来；排除自己；都不填不查 */
     @Test
     void duplicates_byNameOrSupplierItemNo() {

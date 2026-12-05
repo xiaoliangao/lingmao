@@ -27,4 +27,8 @@ public class Color extends AuditEntity {
 
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private Integer status;
+
+    /** 列表中的添加人昵称；无添加人为 null（系统），停用、删除的用户也返回昵称。 */
+    @TableField(exist = false)
+    private String createByName;
 }

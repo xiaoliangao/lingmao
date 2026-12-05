@@ -2,12 +2,15 @@ package com.lingmao.scm.module.basic.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.basic.dto.ColorSaveReq;
+import com.lingmao.scm.module.basic.dto.ColorQuery;
 import com.lingmao.scm.module.basic.entity.Color;
 import com.lingmao.scm.module.basic.mapper.ColorMapper;
 import com.lingmao.scm.module.system.dto.DictOption;
 import com.lingmao.scm.module.system.service.DictDataService;
+import com.lingmao.scm.module.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
@@ -17,7 +20,9 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
+import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -35,18 +40,19 @@ class ColorServiceImplTest {
     @Mock
     private DictDataService dictDataService;
 
+    @Mock
+    private UserService userService;
+
     private ColorServiceImpl colorService;
 
     @Test
     void recentClampsLimitToThirty() {
-        colorService = new ColorServiceImpl(colorMapper, new DictChecks(dictDataService));
         colorService.recent(200);
         verify(colorMapper).selectRecent(30);
     }
 
     @Test
     void recentClampsNonPositiveLimitToOne() {
-        colorService = new ColorServiceImpl(colorMapper, new DictChecks(dictDataService));
         colorService.recent(0);
         verify(colorMapper).selectRecent(1);
     }
@@ -58,7 +64,43 @@ class ColorServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        colorService = new ColorServiceImpl(colorMapper, new DictChecks(dictDataService));
+        colorService = new ColorServiceImpl(colorMapper, new DictChecks(dictDataService), userService);
+    }
+
+    @Test
+    void pageAddsCreatorNamesInOneBatchAndKeepsSystemCreatorNull() {
+        OffsetDateTime time = OffsetDateTime.parse("2026-12-05T20:00:00+08:00");
+        Color userColor = new Color();
+        userColor.setCreateBy(7L);
+        userColor.setCreateTime(time);
+        Color sameUserColor = new Color();
+        sameUserColor.setCreateBy(7L);
+        Color otherUserColor = new Color();
+        otherUserColor.setCreateBy(9L);
+        Color systemColor = new Color();
+        Page<Color> page = new Page<>(1, 20, 8);
+        page.setRecords(List.of(userColor, sameUserColor, otherUserColor, systemColor));
+        when(colorMapper.selectPage(any(), any())).thenAnswer(invocation -> page);
+        when(userService.nicknames(List.of(7L, 9L))).thenReturn(Map.of(7L, "小林", 9L, "小陈"));
+
+        var result = colorService.page(new ColorQuery());
+
+        assertThat(result.getTotal()).isEqualTo(8);
+        assertThat(result.getList()).extracting(Color::getCreateByName).containsExactly("小林", "小林", "小陈", null);
+        assertThat(result.getList().getFirst().getCreateTime()).isEqualTo(time);
+        verify(userService).nicknames(List.of(7L, 9L));
+    }
+
+    @Test
+    void pageWithoutCreatorsReturnsNullNames() {
+        Page<Color> page = new Page<>(1, 20, 1);
+        page.setRecords(List.of(new Color()));
+        when(colorMapper.selectPage(any(), any())).thenAnswer(invocation -> page);
+        when(userService.nicknames(List.of())).thenReturn(Map.of());
+
+        assertThat(colorService.page(new ColorQuery()).getList()).singleElement()
+                .satisfies(color -> assertThat(color.getCreateByName()).isNull());
+        verify(userService).nicknames(List.of());
     }
 
     /** 规则：编码存大写；色系要是字典里启用的 */

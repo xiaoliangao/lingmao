@@ -6,6 +6,8 @@ import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import tools.jackson.databind.JsonNode;
 
+import java.time.OffsetDateTime;
+import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
@@ -40,6 +42,48 @@ class BomPartsHttpIT extends Rfc024HttpTestSupport {
         assertThat(reply.code()).isZero();
         for (var item : reply.data()) if (value.equals(item.path("value").stringValue())) return item;
         throw new AssertionError("部位未返回: " + value);
+    }
+
+    @Test void bothCreationPathsRecordCreatorAndListKeepsHistoricalNicknames() throws Exception {
+        var creator = account(true);
+        String nickname = "部位添加人" + tag();
+        jdbc.update("UPDATE sys_user SET nickname=? WHERE id=?", nickname, creator.id());
+        String access = login(creator, false).access();
+        String readerAccess = login(account(true), false).access();
+        String managed = create(access, "资料页新增" + tag(), null);
+        var inline = call("POST", "/api/tech-packs/bom-parts", Map.of("label", "下拉新增" + tag()), access, null);
+        assertThat(inline.code()).isZero();
+        String inlineValue = inline.data().path("value").stringValue();
+        cleanupValue(inlineValue);
+        var all = get("/api/bom-parts", readerAccess);
+        for (String value : List.of(managed, inlineValue)) {
+            assertThat(jdbc.queryForObject("SELECT create_by FROM sys_dict_data WHERE type_code='bom_part' AND value=?", Long.class, value))
+                    .isEqualTo(creator.id());
+            JsonNode row = item(all, value);
+            assertThat(row.path("createByName").stringValue()).isEqualTo(nickname);
+            OffsetDateTime stored = jdbc.queryForObject("SELECT create_time FROM sys_dict_data WHERE type_code='bom_part' AND value=?",
+                    OffsetDateTime.class, value);
+            assertThat(OffsetDateTime.parse(row.path("createTime").stringValue()).toInstant())
+                    .isEqualTo(stored.toInstant().truncatedTo(ChronoUnit.SECONDS));
+        }
+        jdbc.update("UPDATE sys_user SET status=0 WHERE id=?", creator.id());
+        assertThat(item(get("/api/bom-parts", readerAccess), managed).path("createByName").stringValue()).isEqualTo(nickname);
+        jdbc.update("UPDATE sys_user SET deleted=true WHERE id=?", creator.id());
+        assertThat(item(get("/api/bom-parts", readerAccess), inlineValue).path("createByName").stringValue()).isEqualTo(nickname);
+    }
+
+    @Test void presetAndBuiltinPartsHaveNullCreatorAndReturnCreationTime() throws Exception {
+        String access = login(account(true), false).access();
+        for (boolean builtin : List.of(false, true)) {
+            String value = "SYSTEM_" + tag();
+            jdbc.update("INSERT INTO sys_dict_data(type_code,value,label,builtin) VALUES ('bom_part',?,?,?)",
+                    value, "系统部位" + tag(), builtin);
+            cleanupValue(value);
+            JsonNode row = item(get("/api/bom-parts", access), value);
+            assertThat(row.has("createByName")).isTrue();
+            assertThat(row.path("createByName").isNull()).isTrue();
+            assertThat(row.path("createTime").stringValue()).isNotBlank();
+        }
     }
 
     @Test void crudSortDuplicateNamesAndImmediateDictionaryCacheInvalidation() throws Exception {

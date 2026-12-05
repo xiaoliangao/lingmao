@@ -10,6 +10,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import { useTable } from '@/composables/useTable'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { formatDate } from '@/utils/format'
 import { STATUS_OPTIONS, confirmRemove, orNull, statusParam, toggleStatus, type StatusFilter } from '../common'
 
 /** 基础 › 颜色（RFC 003 §5.2）：编码 2-3 位，进 SKU 码，建好不改；名称、色系、色块能改 */
@@ -20,6 +21,18 @@ const { query, page, size, pageSizes, list, total, loading, load, search } = use
 })
 
 const filtered = () => !!(query.keyword || query.status !== '' || query.family)
+
+/** 来源：添加人昵称，没有（迁移、预置）写"系统"；非系统悬停看添加日期（RFC 028 #11） */
+function sourceName(row: Color): string | null {
+  return row.createByName?.trim() || null
+}
+
+function sourceTip(row: Color): string {
+  const name = sourceName(row)
+  if (!name) return ''
+  const date = formatDate(row.createTime)
+  return date ? `${name} · ${date} 添加` : ''
+}
 
 // ---------- 新增、修改 ----------
 const visible = ref(false)
@@ -101,6 +114,15 @@ async function remove(row: Color) {
     <el-table-column label="色块" width="110" class-name="code">
       <template #default="{ row }">{{ row.hex ?? '—' }}</template>
     </el-table-column>
+    <el-table-column label="来源" width="120" :show-overflow-tooltip="false">
+      <template #default="{ row }">
+        <el-tooltip v-if="sourceTip(row as Color)" :content="sourceTip(row as Color)" placement="top" :show-after="200">
+          <span class="source-name">{{ sourceName(row as Color) }}</span>
+        </el-tooltip>
+        <span v-else-if="sourceName(row as Color)" class="source-name" :title="sourceName(row as Color) ?? undefined">{{ sourceName(row as Color) }}</span>
+        <span v-else class="dim">系统</span>
+      </template>
+    </el-table-column>
     <el-table-column label="状态" width="90">
       <template #default="{ row }">
         <StatusTag :tone="row.status === 1 ? 'active' : 'off'">{{ row.status === 1 ? '启用' : '停用' }}</StatusTag>
@@ -167,5 +189,15 @@ async function remove(row: Color) {
   display: flex;
   align-items: center;
   gap: 10px;
+}
+
+.source-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 </style>

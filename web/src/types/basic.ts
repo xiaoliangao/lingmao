@@ -35,6 +35,9 @@ export interface Color {
   /** #RRGGBB */
   hex: string | null
   status: EnableStatus
+  /** 添加人昵称，null = 系统（RFC 028 #11） */
+  createByName?: string | null
+  createTime?: string | null
 }
 
 export interface ColorOption {
@@ -301,6 +304,9 @@ export interface BomPart {
   status: EnableStatus
   /** 内置的（程序要用到的）：能改名，不能停用 */
   builtin: boolean
+  /** 添加人昵称，null = 系统（RFC 028 #11） */
+  createByName?: string | null
+  createTime?: string | null
 }
 
 export interface BomPartForm {

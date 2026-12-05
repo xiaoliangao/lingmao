@@ -2,7 +2,9 @@ package com.lingmao.scm.module.techpack.controller;
 
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.result.R;
+import com.lingmao.scm.module.system.entity.DictData;
 import com.lingmao.scm.module.system.service.DictDataService;
+import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.module.techpack.dto.BomPartCreateReq;
 import com.lingmao.scm.module.techpack.dto.BomPartOption;
 import com.lingmao.scm.module.techpack.dto.BomPartUpdateReq;
@@ -21,6 +23,8 @@ import org.springframework.web.bind.annotation.RequestMapping;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
+import java.util.Map;
+import java.util.Objects;
 
 @Tag(name = "BOM 部位")
 @RestController
@@ -29,13 +33,20 @@ import java.util.List;
 public class BomPartController {
     private static final String TYPE = "bom_part";
     private final DictDataService dictDataService;
+    private final UserService userService;
 
     @Operation(summary = "全部 BOM 部位（含停用），按排序和存储值排列")
     @GetMapping
     @PreAuthorize("hasAuthority('basic:basics:list')")
     public R<List<BomPartVO>> list() {
-        return R.ok(dictDataService.listOptions(TYPE).stream()
-                .map(d -> new BomPartVO(d.getValue(), d.getLabel(), d.getSort(), d.getStatus(), d.getBuiltin())).toList());
+        List<DictData> parts = dictDataService.listOptions(TYPE);
+        Map<Long, String> names = userService.nicknames(parts.stream()
+                .filter(d -> !Boolean.TRUE.equals(d.getBuiltin()))
+                .map(DictData::getCreateBy).filter(Objects::nonNull).distinct().toList());
+        return R.ok(parts.stream()
+                .map(d -> new BomPartVO(d.getValue(), d.getLabel(), d.getSort(), d.getStatus(), d.getBuiltin(),
+                        d.getCreateBy() == null || Boolean.TRUE.equals(d.getBuiltin()) ? null : names.get(d.getCreateBy()),
+                        d.getCreateTime())).toList());
     }
 
     @Operation(summary = "新增 BOM 部位，同名（含停用）报错")

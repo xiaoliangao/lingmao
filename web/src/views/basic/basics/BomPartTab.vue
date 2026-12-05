@@ -7,6 +7,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { reloadDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { formatDate } from '@/utils/format'
 import { STATUS_OPTIONS, toggleStatus, type StatusFilter } from '../common'
 
 /**
@@ -34,6 +35,19 @@ const list = computed(() => {
   return all.value.filter((p) => (status.value === '' || p.status === status.value) && (!text || p.label.toLowerCase().includes(text)))
 })
 const filtered = () => !!(keyword.value.trim() || status.value !== '')
+
+/** 来源：内置或没有添加人的写"系统"，否则写添加人昵称、悬停看添加日期（RFC 028 #11） */
+function sourceName(row: BomPart): string | null {
+  if (row.builtin) return null
+  return row.createByName?.trim() || null
+}
+
+function sourceTip(row: BomPart): string {
+  const name = sourceName(row)
+  if (!name) return ''
+  const date = formatDate(row.createTime)
+  return date ? `${name} · ${date} 添加` : ''
+}
 
 /** 改完部位，各处的部位下拉重新取 */
 async function changed() {
@@ -94,8 +108,14 @@ async function toggle(row: BomPart) {
   <el-table v-loading="loading" :data="list" :empty-text="filtered() ? '没有符合条件的部位' : '还没有部位，新增一个，或者在物料清单的部位下拉里直接输入'">
     <el-table-column prop="label" label="部位" min-width="160" />
     <el-table-column prop="sort" label="排序" width="90" class-name="num" />
-    <el-table-column label="来源" width="100">
-      <template #default="{ row }">{{ row.builtin ? '内置' : '自己加的' }}</template>
+    <el-table-column label="来源" width="120" :show-overflow-tooltip="false">
+      <template #default="{ row }">
+        <el-tooltip v-if="sourceTip(row as BomPart)" :content="sourceTip(row as BomPart)" placement="top" :show-after="200">
+          <span class="source-name">{{ sourceName(row as BomPart) }}</span>
+        </el-tooltip>
+        <span v-else-if="sourceName(row as BomPart)" class="source-name" :title="sourceName(row as BomPart) ?? undefined">{{ sourceName(row as BomPart) }}</span>
+        <span v-else class="dim">系统</span>
+      </template>
     </el-table-column>
     <el-table-column label="状态" width="90">
       <template #default="{ row }">
@@ -132,5 +152,15 @@ async function toggle(row: BomPart) {
   margin: 0;
   font-size: 12px;
   color: var(--lm-muted);
+}
+
+.source-name {
+  display: inline-block;
+  max-width: 100%;
+  overflow: hidden;
+  line-height: inherit;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: middle;
 }
 </style>

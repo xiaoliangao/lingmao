@@ -11,6 +11,7 @@ import com.lingmao.scm.module.basic.dto.ColorSaveReq;
 import com.lingmao.scm.module.basic.entity.Color;
 import com.lingmao.scm.module.basic.mapper.ColorMapper;
 import com.lingmao.scm.module.basic.service.ColorService;
+import com.lingmao.scm.module.system.service.UserService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -18,6 +19,7 @@ import org.springframework.transaction.annotation.Transactional;
 import java.util.Collection;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -29,6 +31,7 @@ public class ColorServiceImpl implements ColorService {
 
     private final ColorMapper colorMapper;
     private final DictChecks dictChecks;
+    private final UserService userService;
 
     @Override
     public PageResult<Color> page(ColorQuery query) {
@@ -39,7 +42,12 @@ public class ColorServiceImpl implements ColorService {
                 .eq(query.getStatus() != null, Color::getStatus, query.getStatus())
                 .eq(Texts.trim(query.getFamily()) != null, Color::getFamily, query.getFamily())
                 .orderByAsc(Color::getCode);
-        return PageResult.of(colorMapper.selectPage(query.toPage(), wrapper));
+        PageResult<Color> page = PageResult.of(colorMapper.selectPage(query.toPage(), wrapper));
+        Map<Long, String> names = userService.nicknames(page.getList().stream()
+                .map(Color::getCreateBy).filter(Objects::nonNull).distinct().toList());
+        page.getList().forEach(color -> color.setCreateByName(
+                color.getCreateBy() == null ? null : names.get(color.getCreateBy())));
+        return page;
     }
 
     @Override
