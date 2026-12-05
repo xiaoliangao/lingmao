@@ -16,7 +16,8 @@ import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
  *
  *   <ColorSelect v-model="ids" :exclude="detail.colors.map((c) => c.colorId)" />
  *
- * 选中的颜色对象从 picked（defineExpose）取，拼 SKU 预览、显示名字用
+ * 选中的颜色对象从 picked（defineExpose）取。外面要在 v-model 变了的时候拿新加的颜色的名字、色块，用 optionOf(id)：
+ * 它直接查这里取到的颜色，不等 v-model 传回来（当场新建的颜色，picked 那时还没更新，12-05 联调发现）
  */
 const props = withDefaults(defineProps<{ exclude?: string[] }>(), { exclude: () => [] })
 const model = defineModel<string[]>({ required: true })
@@ -109,6 +110,11 @@ const recentShown = computed(() => {
 
 const picked = computed(() => model.value.map((id) => colors.value.find((c) => c.id === id)).filter((c): c is ColorOption => !!c))
 
+/** 按 id 取颜色（只要基础资料里有、是启用的）；当场新建的也取得到 */
+function optionOf(id: string): ColorOption | undefined {
+  return colors.value.find((c) => c.id === id)
+}
+
 // ---------- 新增颜色（存进基础资料） ----------
 const creating = ref(false)
 const saving = ref(false)
@@ -147,7 +153,7 @@ async function saveColor() {
   }
 }
 
-defineExpose({ picked })
+defineExpose({ picked, optionOf })
 </script>
 
 <template>
@@ -225,12 +231,15 @@ defineExpose({ picked })
   gap: 10px;
 }
 
-.search {
+/* 写深一层：放在表单里时，表单的 :deep(.el-select) { width: 100% } 会把它拉满一整行 */
+.color-select .head .search {
+  flex: none;
   width: 260px;
 }
 
 .count {
   font-size: 12px;
+  white-space: nowrap;
 }
 
 .opt {

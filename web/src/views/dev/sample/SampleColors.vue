@@ -29,14 +29,13 @@ watch(model, (list) => {
   if (next.join() !== ids.value.join()) ids.value = next
 })
 
-// flush: 'post'：等 ColorSelect 按新的 ids 更新完再读它的 picked；默认在它更新前跑，新点的颜色取不到名字、被丢掉（12-04 联调发现）
+// 新加的颜色从 ColorSelect.optionOf 取名字（不读 picked：v-model 还没传回去时它是旧的，新点的、当场新建的颜色会被丢掉，12-04、12-05 联调发现）
 watch(ids, (next) => {
   const old = new Map(model.value.map((c) => [c.colorId, c]))
-  const options = new Map((selectRef.value?.picked ?? []).map((c) => [c.id, c]))
   const list = next.flatMap((id): SampleColorDraft[] => {
     const kept = old.get(id)
     if (kept) return [kept]
-    const o = options.get(id)
+    const o = selectRef.value?.optionOf(id)
     return o ? [{ colorId: o.id, code: o.code, baseName: o.name, hex: o.hex, name: null }] : []
   })
   if (list.map((c) => c.colorId).join() !== model.value.map((c) => c.colorId).join()) model.value = list
