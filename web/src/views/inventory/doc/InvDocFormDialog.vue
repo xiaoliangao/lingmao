@@ -20,6 +20,7 @@ import { orNull } from '@/views/basic/common'
 import PickProductionDialog from './PickProductionDialog.vue'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { useFieldAccess } from '@/composables/useFieldAccess'
+import { inList, useLastChoices } from '@/utils/lastChoices'
 const { canSeeCost } = useFieldAccess()
 const invDocApi = bindCompanyApi(invDocApiBase, () => head.companyId)
 
@@ -94,6 +95,8 @@ const lines = ref<LineRow[]>([])
 const guard = useUnsavedChanges(() => ({ head, lines: lines.value }), visible)
 
 const activeType = computed<InvDocType>(() => props.editingDoc?.docType ?? props.docType)
+/** 新建时沿用上次建这种单据选的出仓、入仓（RFC 025 §2） */
+const last = useLastChoices(() => `inv-doc:${activeType.value}`)
 const meta = computed(() => INV_DOC_TYPE[activeType.value])
 const isSourceDoc = computed(() => Boolean(props.editingDoc?.source))
 const isPurchaseDoc = computed(() => activeType.value === 'PURCHASE_IN' || activeType.value === 'PURCHASE_RETURN')
@@ -201,6 +204,10 @@ async function init() {
       remark: '',
     })
     head.toWarehouseId = toOptions.value[0]?.id ?? null
+    await last.restore(head, {
+      ...(meta.value.from ? { fromWarehouseId: inList(() => fromOptions.value.map((w) => w.id)) } : {}),
+      ...(meta.value.to ? { toWarehouseId: inList(() => toOptions.value.filter((w) => w.id !== head.fromWarehouseId).map((w) => w.id)) } : {}),
+    })
     lines.value = []
   }
   await refreshStocks()
@@ -302,6 +309,7 @@ async function save() {
       emit('saved', props.editingDoc.id)
     } else {
       const created = await invDocApi.create({ ...baseBody, docType: activeType.value })
+      last.save(head, ['fromWarehouseId', 'toWarehouseId'])
       ElMessage.success(`${created.no} 草稿存好了，核对后审核过账`)
       guard.markSaved()
       visible.value = false

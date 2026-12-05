@@ -13,6 +13,7 @@ import DocAttachments from '@/components/doc/DocAttachments.vue'
 import { useUserStore } from '@/stores/user'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import { isItem, runDocAction } from '@/components/doc/docUtils'
+import { useNextAudit } from '@/composables/useNextAudit'
 import { useTabsStore } from '@/stores/tabs'
 import type { DocAction } from '@/types/biz'
 import type { FileVO } from '@/types/system'
@@ -92,12 +93,17 @@ async function refresh() {
   logRef.value?.reload()
 }
 
+/** 审完、驳回以后「审下一张」（RFC 025 §3），条件同首页待我审核 */
+const nextAudit = useNextAudit(() => orderChangeApiBase.page({ page: 1, size: 20, status: ['PENDING'], auditForMe: true }))
+
 async function act(action: DocAction) {
   const d = detail.value
   if (!d) return
   const note = action === 'audit' ? '审核后马上改写订单，下游的生产单、采购单、算料单会收到提醒。' : undefined
   const ok = await runDocAction(action, `变更单 ${d.no}`, d.version, (a, body, o) => orderChangeApi.act(id, a, body, o), { note, reload: refresh })
-  if (ok) await refresh()
+  if (!ok) return
+  await refresh()
+  if (action === 'audit' || action === 'reject') void nextAudit.find()
 }
 
 async function remove() {
@@ -162,6 +168,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(CHANGE_STATUS).map(([k, v
         <el-button v-if="can('reject')" @click="act('reject')">驳回</el-button>
         <el-button v-if="can('audit')" type="primary" @click="act('audit')">审核</el-button>
         <MoreActions :items="moreItems" @command="onMore" />
+        <el-button v-if="nextAudit.next.value" type="primary" @click="nextAudit.open()">{{ nextAudit.label.value }}</el-button>
       </template>
     </PageHeader>
 

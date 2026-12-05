@@ -15,6 +15,7 @@ import UserSelect from '@/components/UserSelect.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import { isItem, reloadOnConflict, runDocAction } from '@/components/doc/docUtils'
+import { useNextAudit } from '@/composables/useNextAudit'
 import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -249,6 +250,9 @@ async function doSubmit() {
   await doAct('submit')
 }
 
+/** 审完、驳回以后「审下一张」（RFC 025 §3），条件同首页待我审核 */
+const nextAudit = useNextAudit(() => countApiBase.page({ page: 1, size: 20, status: ['PENDING'], auditForMe: true }))
+
 async function doAct(act: Extract<DocAction, 'submit' | 'withdraw' | 'reject' | 'audit' | 'unaudit' | 'void'>) {
   const d = detail.value
   if (!d) return
@@ -260,7 +264,9 @@ async function doAct(act: Extract<DocAction, 'submit' | 'withdraw' | 'reject' | 
         ? '库存不受影响（反审核时已经退回去了）；作废后这个仓能再开盘点单。'
         : undefined
   const ok = await runDocAction(act, d.no, d.version, (a, body, o) => countApi.act(id, a, body, o), { note, reload: refresh })
-  if (ok) await refresh()
+  if (!ok) return
+  await refresh()
+  if (act === 'audit' || act === 'reject') void nextAudit.find()
 }
 
 async function doRemove() {
@@ -325,6 +331,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
         <el-button v-if="can('reject')" @click="doAct('reject')">驳回</el-button>
         <el-button v-if="can('audit')" type="primary" @click="doAct('audit')">审核过账</el-button>
         <MoreActions :items="moreItems" @command="onMore" />
+        <el-button v-if="nextAudit.next.value" type="primary" @click="nextAudit.open()">{{ nextAudit.label.value }}</el-button>
       </template>
     </PageHeader>
 

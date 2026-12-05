@@ -14,6 +14,7 @@ import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
+import { dictHas, inList, inTree, useLastChoices } from '@/utils/lastChoices'
 import type { SizeGroup, TreeNode } from '@/types/basic'
 import type { SampleForm } from '@/types/sample'
 import type { FileVO } from '@/types/system'
@@ -45,6 +46,9 @@ const form = reactive<FormState>({
   sampleDate: null, remark: '', colors: [], images: [],
 })
 const guard = useUnsavedChanges(form)
+/** 新建时沿用上次新建选的（RFC 025 §2） */
+const last = useLastChoices('sample')
+const REMEMBERED = ['brand', 'year', 'season', 'wave', 'categoryId', 'sizeGroupId'] as const
 const names = reactive({ code: '', designer: (user.info?.nickname ?? null) as string | null, patternMaker: null as string | null,
   factory: null as string | null, category: null as string | null, sizeGroup: null as string | null })
 const loaded = ref(!editing)
@@ -94,6 +98,12 @@ async function load() {
   })
   if (!editing) {
     await options
+    await last.restore(form, {
+      brand: dictHas('brand'), season: dictHas('season'), wave: dictHas('wave'),
+      year: inList(() => [thisYear - 1, thisYear, thisYear + 1, thisYear + 2]),
+      categoryId: inTree(() => categories.value, true),
+      sizeGroupId: inList(() => sizeGroups.value.map((g) => g.id)),
+    })
     guard.markSaved()
     return
   }
@@ -144,6 +154,7 @@ async function save() {
       await leave(`/samples/${id}`)
     } else {
       const r = await sampleApi.create(body())
+      last.save(form, [...REMEMBERED])
       ElMessage.success(`样衣 ${r.code} 建好了`)
       await leave(`/samples/${r.id}`)
     }

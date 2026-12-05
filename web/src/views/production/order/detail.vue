@@ -27,6 +27,7 @@ import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import PrintSheet from '@/components/doc/PrintSheet.vue'
 import SourceInvDocDialog from '@/components/doc/SourceInvDocDialog.vue'
 import { isItem, reloadOnConflict, runDocAction } from '@/components/doc/docUtils'
+import { useNextAudit } from '@/composables/useNextAudit'
 import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
@@ -234,6 +235,9 @@ onActivated(() => {
 })
 
 // ---------- 动作 ----------
+/** 审完、驳回以后「审下一张」（RFC 025 §3），条件同首页待我审核；外发加工单、成品采购单各找各的 */
+const nextAudit = useNextAudit(() => productionApiBase.page({ page: 1, size: 20, kind: path.startsWith(PRODUCTION_KIND.BUY.path) ? 'BUY' : 'OUTSOURCE', status: ['PENDING'], auditForMe: true }))
+
 async function act(action: DocAction) {
   const d = detail.value
   if (!d) return
@@ -242,7 +246,9 @@ async function act(action: DocAction) {
     ? `${kindMeta.value.priceLabel} ${formatPrice(d.unitPrice)} 和价格档案 ${formatPrice(d.archivePrice)} 不一样（改价原因：${d.priceChangeReason || '没写'}），审核后记进价格档案。`
     : undefined
   const ok = await runDocAction(action, d.no, d.version, (a, body, o) => productionApi.act(id, a, body, o), { note, reload: refresh, approval: d.approval })
-  if (ok) await refresh()
+  if (!ok) return
+  await refresh()
+  if (action === 'audit' || action === 'reject') void nextAudit.find()
 }
 
 async function remove() {
@@ -453,6 +459,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
         <el-button v-if="can('receive')" @click="receiveCreateVisible = true">登记回货</el-button>
         <el-button v-if="can('report')" type="primary" @click="openReport()">报进度</el-button>
         <MoreActions :items="moreItems" @command="onMore" />
+        <el-button v-if="nextAudit.next.value" type="primary" @click="nextAudit.open()">{{ nextAudit.label.value }}</el-button>
       </template>
     </PageHeader>
 

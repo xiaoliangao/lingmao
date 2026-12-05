@@ -11,6 +11,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
 import { runDocAction } from '@/components/doc/docUtils'
+import { useNextAudit } from '@/composables/useNextAudit'
 import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import type { DocAction } from '@/types/biz'
@@ -106,13 +107,18 @@ const NOTES: Partial<Record<DocAction, string>> = {
   void: '库存不受影响（反审核时已经改回去了），库存日志里的进出都留着。',
 }
 
+/** 审完以后「审下一张」（RFC 025 §3），条件同首页待我审核（草稿、不是自己建的） */
+const nextAudit = useNextAudit(() => invDocApiBase.page({ page: 1, size: 20, kind: listPath.value === '/stock-out' ? 'OUT' : 'IN', status: ['DRAFT'], auditForMe: true }))
+
 async function act(action: Extract<DocAction, 'audit' | 'unaudit' | 'void'>) {
   const d = detail.value
   if (!d) return
   // 反审核：出入库单没有"提交"，只说自己的那句，不叠"回到草稿，改完要重新提交审核"（走查 T-33e438）
   const own = action === 'unaudit' ? { confirmText: NOTES.unaudit } : { note: NOTES[action] }
   const ok = await runDocAction(action, d.no, d.version, (a, body, o) => invDocApi.act(id, a, body, o), { ...own, reload: refresh })
-  if (ok) await refresh()
+  if (!ok) return
+  await refresh()
+  if (action === 'audit') void nextAudit.find()
 }
 
 async function remove() {
@@ -151,6 +157,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(INV_DOC_STATUS).map(([k, 
         <el-button v-if="can('unaudit')" @click="act('unaudit')">反审核</el-button>
         <el-button v-if="can('edit')" @click="editVisible = true">编辑</el-button>
         <el-button v-if="can('audit')" type="primary" @click="act('audit')">审核过账</el-button>
+        <el-button v-if="nextAudit.next.value" type="primary" @click="nextAudit.open()">{{ nextAudit.label.value }}</el-button>
       </template>
     </PageHeader>
 

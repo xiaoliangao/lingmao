@@ -1,10 +1,15 @@
 <script setup lang="ts">
 import { computed, reactive, ref, toRaw, watch } from 'vue'
+import { ElMessage } from 'element-plus'
 import SkuMatrixRow from './SkuMatrixRow.vue'
+import SkuMatrixSizeRow from './SkuMatrixSizeRow.vue'
 import { formatQty } from '@/utils/format'
+import { parseClipboard, parseQty, pasteSummary, planPasteAuto, type PasteCell } from '@/utils/matrixPaste'
 
 /**
  * 颜色 × 尺码矩阵（docs/api/02 §4.1，架构 §10.2）：行是颜色、列是尺码，格子里是件数，右边和底下合计。
+ * 尺码多（超过 12 个、又比颜色多，如 34 个号型的裤子）时行列转过来：行是尺码、列是颜色，全部尺码往下排开（RFC 025 §1）。
+ * 左边的颜色（尺码）列、右边的合计列横着滚时不动。
  * 录单、订单详情（只读）、提变更、排单、生产单的尺码明细、登记回货都用它，行为一样：
  *
  *   <SkuMatrix v-model="block.qtys" :sizes="opt.sizes" :colors="opt.colors" :skus="opt.skus" />
@@ -19,7 +24,13 @@ import { formatQty } from '@/utils/format'
  *   变更改得比已排还少），返回一句话就标红并悬停显示，返回 null 是没问题。两个都标在格子上，不拦输入
  * - sub：每格下面的小字（"排 80 · 回 40""原 120 · 已排 80""新加"），没有返回 null
  * - 只收正整数：输入里有小数点、字母这些就不收（输入框回到原来的数），不四舍五入
- * - 插槽 #prepend（参数 sizes）：表头下面多加一行，如"按尺码填单价"：<tr><td>单价</td><td v-for="s in sizes">…</td><td /></tr>
+ * - 粘贴 Excel（RFC 025 §1，规则在 utils/matrixPaste.ts）：复制一块格子粘进任意一格，带尺码、颜色表头的按名字对
+ *   （Excel 里行是颜色还是尺码都行），不带的照屏幕上的样子从这一格往右往下填；没填进去的（停用、没有 SKU、不是整数）
+ *   粘完一句话列出来。只粘一个数就替换这一格
+ * - 键盘：回车、↓ 往下一格，Shift+回车、↑ 往上；光标在头尾时 ←、→ 到左右的格子；跳过不能填的格子。
+ *   点进格子选中原来的数，直接敲就替换
+ * - 插槽 #size-extra（参数 size）+ sizeExtraLabel：每个尺码多一格，如"按尺码填单价"。一般的排法是表头下面一行，
+ *   转过来时是尺码后面一列：<template #size-extra="{ size }"><el-input-number v-model="prices[size]" /></template>
  */
 export interface MatrixColor {
   id: string
@@ -55,8 +66,10 @@ const props = withDefaults(
     sub?: (id: string) => string | null
     /** 合计列、合计行的标题 */
     totalLabel?: string
+    /** #size-extra 那一行（列）的标题 */
+    sizeExtraLabel?: string
   }>(),
-  { readonly: false, max: undefined, error: undefined, sub: undefined, totalLabel: '合计' },
+  { readonly: false, max: undefined, error: undefined, sub: undefined, totalLabel: '合计', sizeExtraLabel: '' },
 )
 
 const emit = defineEmits<{ 'update:modelValue': [value: Record<string, number>] }>()
@@ -64,7 +77,11 @@ const emit = defineEmits<{ 'update:modelValue': [value: Record<string, number>] 
 /** 每行只跟踪自己的响应式格子，敲一个键只改一列小计。 */
 const quantities = reactive<Record<string, number>>({})
 const columnTotals = reactive<Record<string, number>>({})
+/** 每个颜色的合计：转过来的排法在底下一行显示（一般的排法每行自己算） */
+const colorTotals = reactive<Record<string, number>>({})
 const grandTotal = ref(0)
+/** 尺码多：行列转过来 */
+const transposed = computed(() => props.sizes.length > 12 && props.sizes.length > props.colors.length)
 const cellMap = computed(() => new Map(props.skus.map((cell) => [`${cell.colorId}|${cell.sizeCode}`, cell])))
 const cellsById = computed(() => new Map(props.skus.map((cell) => [cell.id, cell])))
 let emitted: Record<string, number> | undefined
@@ -73,46 +90,172 @@ watch([() => props.modelValue, () => props.skus], ([value]) => {
   for (const key of Object.keys(quantities)) if (!(key in value)) delete quantities[key]
   for (const [key, qty] of Object.entries(value)) quantities[key] = Number.isSafeInteger(qty) && qty > 0 ? qty : 0
   for (const key of Object.keys(columnTotals)) delete columnTotals[key]
+  for (const key of Object.keys(colorTotals)) delete colorTotals[key]
   grandTotal.value = 0
   for (const cell of props.skus) {
     const qty = quantities[cell.id] ?? 0
     columnTotals[cell.sizeCode] = (columnTotals[cell.sizeCode] ?? 0) + qty
+    colorTotals[cell.colorId] = (colorTotals[cell.colorId] ?? 0) + qty
     grandTotal.value += qty
   }
 }, { immediate: true, deep: true })
-function updateCell(id: string, value: number) {
-  const cell = cellsById.value.get(id)
-  if (!cell) return
-  const delta = value - (quantities[id] ?? 0)
-  quantities[id] = value
-  columnTotals[cell.sizeCode] = (columnTotals[cell.sizeCode] ?? 0) + delta
-  grandTotal.value += delta
+/** 改几格，发一次新对象出去 */
+function setCells(updates: Record<string, number>) {
+  let touched = false
+  for (const [id, value] of Object.entries(updates)) {
+    const cell = cellsById.value.get(id)
+    if (!cell) continue
+    const delta = value - (quantities[id] ?? 0)
+    quantities[id] = value
+    columnTotals[cell.sizeCode] = (columnTotals[cell.sizeCode] ?? 0) + delta
+    colorTotals[cell.colorId] = (colorTotals[cell.colorId] ?? 0) + delta
+    grandTotal.value += delta
+    touched = true
+  }
+  if (!touched) return
   emitted = { ...quantities }
   emit('update:modelValue', emitted)
+}
+function updateCell(id: string, value: number) {
+  setCells({ [id]: value })
+}
+
+// ---------- 粘贴、键盘（RFC 025 §1） ----------
+const tableRef = ref<HTMLTableElement>()
+/** 点进格子选中原来的数：focus 时选中，紧跟着的那次 mouseup 不让浏览器把选中改成光标 */
+let justFocused: HTMLInputElement | null = null
+function inputAt(target: EventTarget | null): { el: HTMLInputElement; r: number; c: number } | null {
+  if (props.readonly || !(target instanceof HTMLInputElement) || !target.classList.contains('qty-input')) return null
+  const r = Number(target.dataset.r)
+  const c = Number(target.dataset.c)
+  return Number.isInteger(r) && Number.isInteger(c) ? { el: target, r, c } : null
+}
+function pasteCell(r: number, c: number): PasteCell {
+  const color = props.colors[r]
+  const size = props.sizes[c]
+  const cell = color && size !== undefined ? cellMap.value.get(`${color.id}|${size}`) : undefined
+  if (!color || !cell) return null
+  if (color.orderable === false) return { reason: color.reason ?? '这个颜色不能下' }
+  if (cell.status === 0) return { reason: '这个 SKU 已停用' }
+  return { id: cell.id }
+}
+function onPaste(event: ClipboardEvent) {
+  const at = inputAt(event.target)
+  if (!at) return
+  const text = event.clipboardData?.getData('text/plain') ?? ''
+  const rows = parseClipboard(text)
+  if (!rows) {
+    // 一个数：替换这一格（1,200 这种也认）；不是数的交给输入框，照常不收
+    const qty = parseQty(text)
+    const cell = pasteCell(at.r, at.c)
+    if (qty === null || !text.trim() || !cell || 'reason' in cell) return
+    event.preventDefault()
+    setCells({ [cell.id]: qty })
+    at.el.value = qty ? String(qty) : ''
+    return
+  }
+  event.preventDefault()
+  const plan = planPasteAuto({ sizes: props.sizes, colors: props.colors, cellAt: pasteCell }, rows, at, transposed.value)
+  setCells(plan.updates)
+  const summary = pasteSummary(plan)
+  if (summary.ok) ElMessage.success(summary.text)
+  else ElMessage({ type: 'warning', message: summary.text, duration: 8000, showClose: true })
+}
+function findInput(r: number, c: number, dr: number, dc: number): HTMLInputElement | null {
+  for (let i = r + dr, j = c + dc; i >= 0 && i < props.colors.length && j >= 0 && j < props.sizes.length; i += dr, j += dc) {
+    const el = tableRef.value?.querySelector<HTMLInputElement>(`input.qty-input[data-r="${i}"][data-c="${j}"]`)
+    if (el) return el
+  }
+  return null
+}
+function onKeydown(event: KeyboardEvent) {
+  const at = inputAt(event.target)
+  if (!at || event.isComposing || event.altKey || event.ctrlKey || event.metaKey) return
+  justFocused = null
+  const { selectionStart: start, selectionEnd: end, value } = at.el
+  const whole = start === 0 && end === value.length
+  let dr = 0
+  let dc = 0
+  if (event.key === 'Enter') {
+    // 别让外面的表单当成提交
+    event.preventDefault()
+    dr = event.shiftKey ? -1 : 1
+  } else if (event.key === 'ArrowDown') dr = 1
+  else if (event.key === 'ArrowUp') dr = -1
+  else if (event.key === 'ArrowLeft' && (whole || end === 0)) dc = -1
+  else if (event.key === 'ArrowRight' && (whole || start === value.length)) dc = 1
+  else return
+  // r 是第几个颜色、c 是第几个尺码；转过来的排法里往下是下一个尺码、往右是下一个颜色
+  if (transposed.value) [dr, dc] = [dc, dr]
+  const next = findInput(at.r, at.c, dr, dc)
+  if (!next) return
+  event.preventDefault()
+  next.focus()
+}
+function onFocusIn(event: FocusEvent) {
+  const at = inputAt(event.target)
+  if (!at) return
+  at.el.select()
+  justFocused = at.el
+}
+function onMouseUp(event: MouseEvent) {
+  if (justFocused && event.target === justFocused) event.preventDefault()
+  justFocused = null
 }
 </script>
 
 <template>
-  <div class="sku-matrix">
-    <table>
-      <thead>
-        <tr>
-          <th class="color-col">颜色 \ 尺码</th>
-          <th v-for="size in sizes" :key="size" class="num">{{ size }}</th>
-          <th class="num total-col">{{ totalLabel }}</th>
-        </tr>
-        <slot name="prepend" :sizes="sizes" />
-      </thead>
-      <tbody>
-        <SkuMatrixRow v-for="color in colors" :key="color.id" :color="color" :sizes="sizes" :cells="cellMap" :quantities="quantities" :readonly="readonly" :max="max" :error="error" :sub="sub" @change="updateCell" />
-      </tbody>
-      <tfoot>
-        <tr>
-          <td class="color-col">{{ totalLabel }}</td>
-          <td v-for="size in sizes" :key="size" class="num total-col">{{ formatQty(columnTotals[size] ?? 0) }}</td>
-          <td class="num total-col grand">{{ formatQty(grandTotal) }}</td>
-        </tr>
-      </tfoot>
+  <div class="sku-matrix" :class="{ transposed }">
+    <table ref="tableRef" @paste="onPaste" @keydown="onKeydown" @focusin="onFocusIn" @mouseup="onMouseUp">
+      <template v-if="!transposed">
+        <thead>
+          <tr>
+            <th class="head-col">颜色 \ 尺码</th>
+            <th v-for="size in sizes" :key="size" class="num">{{ size }}</th>
+            <th class="num total-col end-col">{{ totalLabel }}</th>
+          </tr>
+          <tr v-if="$slots['size-extra']" class="extra-row">
+            <td class="head-col dim">{{ sizeExtraLabel }}</td>
+            <td v-for="size in sizes" :key="size" class="extra-col"><slot name="size-extra" :size="size" /></td>
+            <td class="end-col" />
+          </tr>
+        </thead>
+        <tbody>
+          <SkuMatrixRow v-for="(color, r) in colors" :key="color.id" :color="color" :row="r" :sizes="sizes" :cells="cellMap" :quantities="quantities" :readonly="readonly" :max="max" :error="error" :sub="sub" @change="updateCell" />
+        </tbody>
+        <tfoot>
+          <tr>
+            <td class="head-col">{{ totalLabel }}</td>
+            <td v-for="size in sizes" :key="size" class="num total-col">{{ formatQty(columnTotals[size] ?? 0) }}</td>
+            <td class="num total-col end-col grand">{{ formatQty(grandTotal) }}</td>
+          </tr>
+        </tfoot>
+      </template>
+      <template v-else>
+        <thead>
+          <tr>
+            <th class="head-col">尺码 \ 颜色</th>
+            <th v-if="$slots['size-extra']" class="extra-col">{{ sizeExtraLabel }}</th>
+            <th v-for="color in colors" :key="color.id" class="num color-th" :class="{ off: color.orderable === false }" :title="color.orderable === false ? color.reason ?? '这个颜色不能下' : undefined">
+              <span class="swatch" :style="{ background: color.hex ?? undefined }" />{{ color.name }}<span v-if="color.code" class="code dim">{{ color.code }}</span>
+            </th>
+            <th class="num total-col end-col">{{ totalLabel }}</th>
+          </tr>
+        </thead>
+        <tbody>
+          <SkuMatrixSizeRow v-for="(size, c) in sizes" :key="size" :size="size" :column="c" :colors="colors" :cells="cellMap" :quantities="quantities" :readonly="readonly" :total="columnTotals[size] ?? 0" :max="max" :error="error" :sub="sub" @change="updateCell">
+            <template v-if="$slots['size-extra']" #extra><slot name="size-extra" :size="size" /></template>
+          </SkuMatrixSizeRow>
+        </tbody>
+        <tfoot>
+          <tr>
+            <td class="head-col">{{ totalLabel }}</td>
+            <td v-if="$slots['size-extra']" class="extra-col" />
+            <td v-for="color in colors" :key="color.id" class="num total-col">{{ formatQty(colorTotals[color.id] ?? 0) }}</td>
+            <td class="num total-col end-col grand">{{ formatQty(grandTotal) }}</td>
+          </tr>
+        </tfoot>
+      </template>
     </table>
   </div>
 </template>
@@ -125,14 +268,19 @@ function updateCell(id: string, value: number) {
 :deep(table) {
   min-width: 100%;
   font-size: 12.5px;
-  border-collapse: collapse;
+  border-collapse: separate;
+  border-spacing: 0;
+  border-top: 1px solid var(--lm-line-soft);
+  border-left: 1px solid var(--lm-line-soft);
 }
 
+/* separate + 只画右、下两条：左右两列 sticky 横滚时边线跟着走（collapse 的边线留在原地） */
 :deep(th),
 :deep(td) {
-  padding: 5px 8px;
+  padding: 4px 6px;
   text-align: right;
-  border: 1px solid var(--lm-line-soft);
+  border-right: 1px solid var(--lm-line-soft);
+  border-bottom: 1px solid var(--lm-line-soft);
 }
 
 :deep(th) {
@@ -142,25 +290,46 @@ function updateCell(id: string, value: number) {
   background: var(--lm-subtle);
 }
 
-:deep(.color-col) {
-  min-width: 132px;
+/* 左边的颜色（转过来时是尺码）列：按内容收窄，横滚不动 */
+:deep(.head-col) {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  width: 1%;
+  padding-right: 10px;
   text-align: left;
   white-space: nowrap;
+  background: var(--lm-paper);
+}
+
+:deep(thead .head-col),
+:deep(tfoot .head-col) {
+  background: var(--lm-subtle);
+}
+
+/* 右边的合计列：横滚不动 */
+:deep(.end-col) {
+  position: sticky;
+  right: 0;
+  z-index: 1;
+  width: 1%;
+  background: var(--lm-subtle);
 }
 
 :deep(.swatch) {
   display: inline-block;
-  width: 11px;
-  height: 11px;
-  margin-right: 6px;
+  width: 10px;
+  height: 10px;
+  margin-right: 5px;
   vertical-align: -1px;
   background: var(--lm-sunken);
   border: 1px solid var(--lm-line);
   border-radius: 3px;
 }
 
-:deep(.color-col .code) {
+:deep(.code) {
   margin-left: 4px;
+  font-size: 11.5px;
 }
 
 :deep(.reason) {
@@ -171,13 +340,35 @@ function updateCell(id: string, value: number) {
   white-space: normal;
 }
 
-:deep(tr.off td) {
+:deep(tr.off td),
+:deep(td.off),
+:deep(th.off) {
   color: var(--lm-faint);
   background: var(--lm-subtle);
 }
 
+:deep(.color-th) {
+  min-width: 96px;
+  text-align: center;
+}
+
+/* 转过来时颜色只有几列：按内容宽，不撑满一行（撑满了输入框拉得老长）；输入框给定宽（百分比宽会把表格撑到一整行） */
+.transposed :deep(table) {
+  min-width: 0;
+}
+
+.transposed :deep(.qty-input) {
+  width: calc(7ch + 12px);
+}
+
+/* 两头那列的 width: 1% 是满宽表格里"按内容收窄"的写法，按内容宽的表格里会把表格撑满，去掉 */
+.transposed :deep(.head-col),
+.transposed :deep(.end-col) {
+  width: auto;
+}
+
 :deep(.cell) {
-  min-width: 64px;
+  min-width: 52px;
   vertical-align: top;
 }
 
@@ -187,9 +378,9 @@ function updateCell(id: string, value: number) {
 
 :deep(.qty-input) {
   width: 100%;
-  min-width: calc(7ch + 18px);
+  min-width: calc(5ch + 12px);
   height: 26px;
-  padding: 0 6px;
+  padding: 0 5px;
   font-size: 12.5px;
   color: var(--lm-ink);
   text-align: right;
@@ -247,5 +438,10 @@ function updateCell(id: string, value: number) {
 
 :deep(.grand) {
   color: var(--lm-ink);
+}
+
+:deep(.extra-col) {
+  vertical-align: top;
+  text-align: left;
 }
 </style>

@@ -19,6 +19,7 @@ import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
 import { ApiError } from '@/utils/request'
+import { nextNewPath } from '@/utils/newTab'
 import { formatDateTime, formatPrice, formatQty } from '@/utils/format'
 import { confirmRemove, orNull, toggleStatus } from '../common'
 import SkuPicker from './SkuPicker.vue'
@@ -240,6 +241,7 @@ const LOG_ACTIONS = {
         <el-button v-perm="'basic:material:remove'" type="danger" plain @click="removeMaterial">删除</el-button>
         <el-button v-perm="'basic:material:edit'" @click="toggleMaterial">{{ m.status === 1 ? '停用' : '启用' }}</el-button>
         <el-button v-perm="'basic:material:edit'" icon="Plus" @click="openAdd">批量加 SKU</el-button>
+        <el-button v-perm="'basic:material:add'" title="建一个差不多的物料：带上这些资料和启用 SKU 的颜色、规格，不带货号、参考单价" @click="router.push(`${nextNewPath('/materials/new')}?copyFrom=${id}`)">复制新建</el-button>
         <el-button v-perm="'basic:material:edit'" type="primary" @click="router.push(`/materials/${id}/edit`)">编辑</el-button>
       </template>
     </PageHeader>

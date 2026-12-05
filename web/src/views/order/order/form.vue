@@ -17,6 +17,8 @@ import { addDaysStr, reloadOnConflict, showSilentError, todayStr } from '@/compo
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
+import { companyApi } from '@/api/basic'
+import { dictHas, useLastChoices } from '@/utils/lastChoices'
 import type { OrderDetail, OrderForm, OrderItemForm, OrderStyleOption } from '@/types/order'
 import { STYLE_STATUS, type StylePickRow } from '@/types/style'
 import type { FileVO } from '@/types/system'
@@ -88,6 +90,9 @@ const head = reactive({
   deliveryReq: '',
   remark: '',
 })
+/** 干净的新建沿用上次新建选的主体、类型、品牌、币种（RFC 025 §2）；返单不用 */
+const last = useLastChoices('order')
+const REMEMBERED = ['companyId', 'orderType', 'brand', 'currency'] as const
 /** 编辑时商品专员、跟单员的名字（UserSelect 还没搜过，不知道 id 叫什么） */
 const names = reactive({ sales: user.info?.nickname ?? null, merch: user.info?.nickname ?? null })
 
@@ -257,6 +262,10 @@ async function init() {
       if (copy) {
         await fillCopy(copy)
       } else {
+        await last.restore(head, {
+          companyId: async (v) => (await companyApi.options()).some((c) => c.id === v),
+          orderType: dictHas('order_type'), brand: dictHas('brand'), currency: dictHas('currency'),
+        })
         const sid = queryStyleId(route.query.styleId)
         if (sid) await appendStyles([sid])
       }
@@ -392,6 +401,7 @@ async function save(andSubmit: boolean) {
       return
     }
     const saved = await orderApi.create({ ...form, files: files.value, sourceOrderId: copyFrom.value?.id ?? null })
+    if (!copySource) last.save(head, [...REMEMBERED])
     guard.markSaved()
     if (andSubmit && !(await submit(saved.id, saved.version))) {
       // 草稿已经建好了：去它的编辑页接着改（原因已经弹出来了），新建页签关掉
@@ -526,16 +536,12 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
             <el-button size="small" @click="applyDetails(b)">应用整款交期 / 备注</el-button>
           </div>
           <p v-if="mixedValues(b)" class="dim">多个值：各 SKU 的明细分别保留；批量输入后点「应用」才覆盖。</p>
-          <SkuMatrix v-model="b.qtys" :sizes="b.opt.sizes" :colors="b.opt.colors" :skus="skuCells(b.opt)">
-            <template v-if="canSeeOrderPrice && b.bySizePrice" #prepend="{ sizes }">
-              <tr class="price-row">
-                <td class="dim">单价</td>
-                <td v-for="sz in sizes" :key="sz">
-                  <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt, sz)" />
-                  <el-button :data-testid="`order-apply-size-price-${sz}`" size="small" link @click="applyPrice(b, sz)">应用本尺码</el-button>
-                </td>
-                <td />
-              </tr>
+          <SkuMatrix v-model="b.qtys" :sizes="b.opt.sizes" :colors="b.opt.colors" :skus="skuCells(b.opt)" size-extra-label="单价">
+            <template v-if="canSeeOrderPrice && b.bySizePrice" #size-extra="{ size: sz }">
+              <div class="size-price">
+                <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt, sz)" />
+                <el-button :data-testid="`order-apply-size-price-${sz}`" size="small" link @click="applyPrice(b, sz)">应用本尺码</el-button>
+              </div>
             </template>
           </SkuMatrix>
           <el-collapse class="sku-values">
@@ -666,7 +672,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
   white-space: nowrap;
 }
 
-.price-row :deep(.el-input-number) {
+.size-price :deep(.el-input-number) {
   width: 76px;
 }
 </style>

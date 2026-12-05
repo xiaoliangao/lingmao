@@ -19,6 +19,7 @@ import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
 import { ApiError } from '@/utils/request'
+import { nextNewPath } from '@/utils/newTab'
 import { formatDate, formatDateTime, formatPrice } from '@/utils/format'
 import { confirmRemove } from '@/views/basic/common'
 import StyleSkusTab from './StyleSkusTab.vue'
@@ -253,7 +254,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(STYLE_STATUS).map(([k, v]
       <template v-if="s" #actions>
         <el-button v-if="can('remove')" type="danger" plain @click="remove">删除</el-button>
         <el-button v-if="can('disable')" @click="disable">停用</el-button>
-        <el-button v-if="canCopy" title="老款翻新换尺码号型只能换款号：带上资料、颜色、图片和生效的资料包" @click="router.push(`/styles/new?copyFrom=${id}`)">复制成新款</el-button>
+        <el-button v-if="canCopy" title="老款翻新换尺码号型只能换款号：带上资料、颜色、图片和生效的资料包" @click="router.push(`${nextNewPath('/styles/new')}?copyFrom=${id}`)">复制成新款</el-button>
         <el-button v-if="can('edit')" @click="router.push(`/styles/${id}/edit`)">编辑</el-button>
         <el-button v-if="can('enable')" type="primary" @click="enable">启用</el-button>
         <el-button v-if="canOrder" type="primary" @click="router.push(`/orders/new?styleId=${id}`)">下订单</el-button>

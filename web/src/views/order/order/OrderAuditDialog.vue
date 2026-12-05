@@ -18,7 +18,8 @@ import { ApiError } from '@/utils/request'
  */
 const visible = defineModel<boolean>({ required: true })
 const props = defineProps<{ order: OrderDetail }>()
-const emit = defineEmits<{ changed: [] }>()
+/** changed：要重取详情（审过了、版本冲突）；audited：审过了（详情页接着出「审下一张」） */
+const emit = defineEmits<{ changed: []; audited: [] }>()
 
 const units = useDict('unit')
 const loading = ref(false)
@@ -76,6 +77,7 @@ async function pass() {
     guard.markSaved()
     visible.value = false
     emit('changed')
+    emit('audited')
   } catch (e) {
     if (!(e instanceof ApiError)) throw e
     showSilentError(e)

@@ -18,6 +18,7 @@ import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
+import { dictHas, inList, inTree, useLastChoices } from '@/utils/lastChoices'
 import { ApiError } from '@/utils/request'
 import { orNull } from '@/views/basic/common'
 import ColorImages, { type ColorDraft } from './ColorImages.vue'
@@ -84,6 +85,9 @@ const form = reactive<FormState>({
 const colorHints = ref<Record<string, string>>({})
 const colorsRef = ref<InstanceType<typeof ColorImages>>()
 const guard = useUnsavedChanges(form)
+/** 干净的新建沿用上次新建选的（RFC 025 §2）；复制、转款不用 */
+const last = useLastChoices('style')
+const REMEMBERED = ['styleClass', 'brand', 'year', 'season', 'wave', 'categoryId', 'sizeGroupId'] as const
 /** 默认加工厂只列成衣厂、加工厂（RFC 005 §9）；只是默认值，存的时候不查（架构 A23） */
 const FACTORY_CATEGORIES = ['GARMENT', 'PROCESSOR']
 
@@ -173,6 +177,12 @@ async function load() {
   }
   if (!editing) {
     await loadOptions()
+    await last.restore(form, {
+      styleClass: dictHas('style_class'), brand: dictHas('brand'), season: dictHas('season'), wave: dictHas('wave'),
+      year: inList(() => [thisYear - 1, thisYear, thisYear + 1, thisYear + 2]),
+      categoryId: inTree(() => categories.value, true),
+      sizeGroupId: inList(() => sizeGroups.value.map((g) => g.id)),
+    })
     const firstClass = classes.enabled.value[0]?.value
     if (firstClass && !form.styleClass) form.styleClass = firstClass
     form.sizeGroupId ??= sizeGroups.value[0]?.id ?? null
@@ -324,6 +334,7 @@ async function save() {
     } else {
       const result = fromSample ? await sampleApi.convert(fromSample, body())
         : copyFrom ? await styleApi.copy(copyFrom, body()) : await styleApi.create(body())
+      if (!fromSample && !copyFrom) last.save(form, [...REMEMBERED])
       guard.markSaved()
       const made = fromSample ? `样衣 ${names.sampleCode} 转成了 ${result.code}`
         : copyFrom ? `从 ${names.copyCode} 复制出 ${result.code}，生效的资料包带成了草稿` : `${result.code} 已建好`

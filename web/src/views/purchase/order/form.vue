@@ -28,6 +28,7 @@ import { bindCompanyApi } from '@/utils/companyScope'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
 import LineSelect from '@/components/LineSelect.vue'
+import { inList, useLastChoices } from '@/utils/lastChoices'
 const { canSeeCost } = useFieldAccess()
 const purchaseApi = bindCompanyApi(purchaseApiBase, () => savedCompanyId.value ?? head.companyId)
 
@@ -38,6 +39,8 @@ const purchaseApi = bindCompanyApi(purchaseApiBase, () => savedCompanyId.value ?
  *   换供应商（已经有明细时）先确认"单价按新供应商的现价重新带出，手改过的不动"
  * - 单价和档案现价不一样：琥珀色，改价原因必填；提交前结算方式、税率、改价原因空的标红
  * - 新建后提交失败：草稿已经建好了，转到它的编辑页接着改，不会再点一次又建一张
+ * - 复制新建（RFC 025 §4）：/purchases/new?copyFrom=采购单 id，带抬头和每行的物料、数量；单价、交货日期按现在的默认值重新带，
+ *   不连算料单；干净的新建沿用上次新建选的主体、采购类型、交货地点（RFC 025 §2）
  */
 const route = useRoute()
 const router = useRouter()
@@ -48,6 +51,11 @@ const units = useDict('unit')
 const path = route.path
 const id = route.params.id ? routeId(route.params.id) : null
 const editing = id !== null
+const copyFrom = !editing && typeof route.query.copyFrom === 'string' && /^[1-9]\d*$/.test(route.query.copyFrom) ? route.query.copyFrom : null
+/** 复制新建时原单的单号 */
+const copyNo = ref<string | null>(null)
+const last = useLastChoices('purchase')
+const REMEMBERED = ['companyId', 'purchaseType', 'warehouseId'] as const
 let originalSupplierId: string | undefined
 const originalSkus = new Set<string>()
 
@@ -233,6 +241,12 @@ async function init() {
       // 主体必填：默认我的默认主体，没有就空着让人选。
       head.companyId = user.defaultCompanyId
       head.warehouseId = warehouseOptions.value.find((w) => w.type === 'MATERIAL')?.id ?? null
+      if (copyFrom) await fillCopy(copyFrom)
+      else await last.restore(head, {
+        companyId: inList(() => companies.value.map((c) => c.id)),
+        purchaseType: (v) => typeof v === 'string' && v in PURCHASE_TYPE_LABEL,
+        warehouseId: inList(() => warehouseOptions.value.map((w) => w.id)),
+      })
       loaded.value = true
       guard.markSaved()
       return true
@@ -294,6 +308,46 @@ async function init() {
 }
 
 onMounted(init)
+
+/**
+ * 复制新建：抬头（主体、品类线、供应商、类型、交货地点、含税含运费、备注、计划用于款号）和每行的物料、数量照抄；
+ * 下单日期今天，结算方式、税率、交货日期、单价按供应商现在的默认值重新带（applyDefaults），采购员是自己，不连算料单
+ */
+async function fillCopy(sourceId: string) {
+  // 原单可能是别的主体的：不带页面的主体去取
+  const d = await purchaseApiBase.get(sourceId)
+  Object.assign(head, {
+    companyId: companies.value.some((c) => c.id === d.companyId) ? d.companyId : head.companyId,
+    productLine: d.productLine && productLines.canSee(d.productLine) ? d.productLine : head.productLine,
+    supplierId: d.supplierId,
+    supplierName: d.supplierShortName,
+    purchaseType: d.purchaseType,
+    warehouseId: warehouseOptions.value.some((w) => w.id === d.warehouseId) ? d.warehouseId : head.warehouseId,
+    taxIncluded: d.taxIncluded,
+    freightIncluded: d.freightIncluded,
+    remark: d.remark ?? '',
+    planStyles: d.purchaseType === 'STOCK' ? d.planStyles.map((ps) => ({ id: ps.styleId, code: ps.styleCode, name: ps.styleName })) : [],
+  })
+  lines.value = d.items.map((it) => ({
+    calcItemId: null,
+    materialSkuId: it.materialSkuId,
+    skuCode: it.skuCode,
+    materialName: it.materialName,
+    colorSpec: [it.colorName, it.spec].filter(Boolean).join(' '),
+    purchaseUnit: it.purchaseUnit,
+    qty: it.qty,
+    price: null,
+    archivePrice: null,
+    priceChangeReason: '',
+    lineDueDate: null,
+    expectDate: null,
+    priceTouched: false,
+    sourceText: '',
+  }))
+  copyNo.value = d.no
+  tabs.rename(path, `复制 ${d.no}`)
+  await applyDefaults(true)
+}
 
 // ---------- 保存 ----------
 const missingSettle = computed(() => submitTried.value && !head.settleMethod)
@@ -380,6 +434,7 @@ async function save(andSubmit: boolean) {
       return
     }
     const saved = await purchaseApi.create(form)
+    if (!copyFrom) last.save(head, [...REMEMBERED])
     guard.markSaved()
     if (andSubmit && !(await submit(saved.id, saved.version))) {
       // 草稿已经建好了：去它的编辑页接着改，新建页签关掉，免得再点一次又建一张
@@ -405,12 +460,13 @@ function removeLine(index: number) {
   lines.value.splice(index, 1)
 }
 
-const backTo = editing ? `/purchases/${id}` : '/purchases'
+const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}` : '/purchases'
 </script>
 
 <template>
   <div>
-    <PageHeader :title="editing ? `编辑 ${poNo}` : '新建采购单'" :back="{ label: editing ? poNo || '采购单' : '采购单', to: backTo }">
+    <PageHeader :title="editing ? `编辑 ${poNo}` : '新建采购单'" :sub="copyNo ? `从 ${copyNo} 复制，单价、交货日期按现在的价格档案重新带` : undefined"
+      :back="{ label: editing ? poNo || '采购单' : copyNo ?? '采购单', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
         <el-button :loading="saving" :disabled="!loaded" @click="save(false)">{{ editing ? '保存' : '存草稿' }}</el-button>

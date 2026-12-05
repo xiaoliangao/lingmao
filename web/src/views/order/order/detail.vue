@@ -20,6 +20,7 @@ import DocAttachments from '@/components/doc/DocAttachments.vue'
 import DocRefs from '@/components/doc/DocRefs.vue'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
 import { isItem, runDocAction } from '@/components/doc/docUtils'
+import { useNextAudit } from '@/composables/useNextAudit'
 import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
@@ -218,11 +219,16 @@ function lineNote(st: OrderStyle): string {
 }
 
 // ---------- 按钮 ----------
+/** 审完（审核对话框）、驳回以后「审下一张」（RFC 025 §3），条件同首页待我审核 */
+const nextAudit = useNextAudit(() => orderApiBase.page({ page: 1, size: 20, status: ['PENDING'], auditForMe: true }))
+
 async function act(action: DocAction) {
   const d = detail.value
   if (!d) return
   const ok = await runDocAction(action, `订单 ${d.no}`, d.version, (a, body, o) => orderApi.act(id, a, body, o), { reload: refresh })
-  if (ok) await refresh()
+  if (!ok) return
+  await refresh()
+  if (action === 'reject') void nextAudit.find()
 }
 
 async function remove() {
@@ -321,6 +327,7 @@ function openKitting() {
         <el-button v-if="can('mrp')" :loading="creatingMrp" @click="createMrp">算料</el-button>
         <el-button v-if="can('schedule')" type="primary" @click="scheduleVisible = true">排单</el-button>
         <MoreActions :items="moreItems" @command="onMore" />
+        <el-button v-if="nextAudit.next.value" type="primary" @click="nextAudit.open()">{{ nextAudit.label.value }}</el-button>
       </template>
     </PageHeader>
 
@@ -453,7 +460,7 @@ function openKitting() {
       </aside>
     </div>
 
-    <OrderAuditDialog v-if="detail" v-model="auditVisible" :order="detail" @changed="refresh" />
+    <OrderAuditDialog v-if="detail" v-model="auditVisible" :order="detail" @changed="refresh" @audited="nextAudit.find()" />
     <OrderScheduleDialog v-if="detail" v-model="scheduleVisible" :order-id="id" :company-id="detail.companyId" :product-line="detail.productLine" @scheduled="onScheduled" />
     <OrderChangeDialog v-if="detail" v-model="changeVisible" :order="detail" :default-cancel="changeCancel" @saved="refresh" />
   </div>

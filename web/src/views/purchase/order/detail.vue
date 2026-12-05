@@ -20,6 +20,8 @@ import QtyProgress from '@/components/doc/QtyProgress.vue'
 import SourceInvDocDialog from '@/components/doc/SourceInvDocDialog.vue'
 import { isItem, runDocAction } from '@/components/doc/docUtils'
 import { useUserStore } from '@/stores/user'
+import { nextNewPath } from '@/utils/newTab'
+import { useNextAudit } from '@/composables/useNextAudit'
 import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import type { DocAction } from '@/types/biz'
@@ -106,14 +108,21 @@ const diffCount = computed(() => detail.value?.items.filter(priceDiffers).length
 const lineClass = ({ row }: { row: PurchaseItem }) => (detail.value?.status === 'PENDING' && priceDiffers(row) ? 'price-diff' : '')
 /** 到货进度：草稿、待审核、作废没有 */
 const canEditFiles = useUserStore().hasPerm('purchase:order:edit')
+/** 复制新建（RFC 025 §4）：带抬头和每行的物料、数量，单价按现价重新带 */
+const canCopy = useUserStore().hasPerm('purchase:order:add')
 const showProgress = computed(() => !!detail.value && !['DRAFT', 'PENDING', 'VOIDED'].includes(detail.value.status))
+
+/** 审完、驳回以后「审下一张」（RFC 025 §3），条件同首页待我审核 */
+const nextAudit = useNextAudit(() => purchaseApiBase.page({ page: 1, size: 20, status: ['PENDING'], auditForMe: true }))
 
 async function act(action: DocAction) {
   const d = detail.value
   if (!d) return
   const note = action === 'audit' && diffCount.value ? `有 ${diffCount.value} 行单价和价格档案不一样，审核后记进价格档案。` : undefined
   const ok = await runDocAction(action, d.no, d.version, (a, body, o) => purchaseApi.act(id, a, body, o), { note, reload: refresh, approval: d.approval })
-  if (ok) await refresh()
+  if (!ok) return
+  await refresh()
+  if (action === 'audit' || action === 'reject') void nextAudit.find()
 }
 
 async function remove() {
@@ -131,7 +140,7 @@ function openInvDoc(docType: 'PURCHASE_IN' | 'PURCHASE_RETURN') {
   invDialogVisible.value = true
 }
 
-type MoreCommand = 'return' | 'withdraw' | 'unaudit' | 'close' | 'reopen' | 'print' | 'remove' | 'void'
+type MoreCommand = 'return' | 'withdraw' | 'unaudit' | 'close' | 'reopen' | 'copy' | 'print' | 'remove' | 'void'
 const moreItems = computed(() => {
   const items: (MoreItem<MoreCommand> | false)[] = [
     can('return') && { command: 'return', label: '退货' },
@@ -139,6 +148,7 @@ const moreItems = computed(() => {
     can('unaudit') && { command: 'unaudit', label: '反审核' },
     can('close') && { command: 'close', label: '结案' },
     can('reopen') && { command: 'reopen', label: '取消结案' },
+    canCopy && { command: 'copy', label: '复制新建' },
     { command: 'print', label: '打印' },
     can('remove') && { command: 'remove', label: '删除', danger: true },
     can('void') && { command: 'void', label: '作废', danger: true },
@@ -149,6 +159,7 @@ const moreItems = computed(() => {
 function onMore(command: MoreCommand) {
   if (command === 'return') openInvDoc('PURCHASE_RETURN')
   else if (command === 'print') void printRef.value?.print()
+  else if (command === 'copy') void router.push(`${nextNewPath('/purchases/new')}?copyFrom=${id}`)
   else if (command === 'remove') void remove()
   else void act(command)
 }
@@ -186,6 +197,7 @@ const colorSpec = (it: PurchaseItem) => [it.colorName, it.spec].filter(Boolean).
         <el-button v-if="can('audit')" type="primary" @click="act('audit')">审核</el-button>
         <el-button v-if="can('receive')" type="primary" @click="openInvDoc('PURCHASE_IN')">到货入库</el-button>
         <MoreActions :items="moreItems" @command="onMore" />
+        <el-button v-if="nextAudit.next.value" type="primary" @click="nextAudit.open()">{{ nextAudit.label.value }}</el-button>
       </template>
     </PageHeader>
 

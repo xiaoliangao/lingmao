@@ -2,8 +2,8 @@
 import { computed, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
-import { materialApi, materialCategoryApi, type MaterialForm } from '@/api/basic'
-import { MATERIAL_SOURCE_LABEL, type MaterialDetail, type MaterialSource, type TreeNode } from '@/types/basic'
+import { colorApi, materialApi, materialCategoryApi, type MaterialForm } from '@/api/basic'
+import { MATERIAL_SOURCE_LABEL, type Material, type MaterialDetail, type MaterialSource, type TreeNode } from '@/types/basic'
 import BlankState from '@/components/BlankState.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -13,9 +13,10 @@ import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { routeId } from '@/utils/entityId'
 import { ApiError } from '@/utils/request'
+import { dictHas, inList, useLastChoices } from '@/utils/lastChoices'
 import { orNull } from '../common'
 import SkuPicker from './SkuPicker.vue'
-import { invalidSpecs, specsOf, type SpecCodeOverrides } from './sku'
+import { invalidSpecs, specCodeOf, specsOf, type SpecCodeOverrides } from './sku'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 const { canSeeCost } = useFieldAccess()
 
@@ -23,6 +24,8 @@ const { canSeeCost } = useFieldAccess()
  * 新建、修改物料（RFC 003 §7）：/materials/new（?categoryId= 带上列表左边选的二级分类）、/materials/new/2、/materials/:id/edit。
  * RFC 023 §2 从对话框改成整页，能并排开几个新建；一个地址一个页签（router/index.ts 的 DETAIL_ROUTES），id 在这里取一次。
  * 新建时顺带选颜色、填规格建第一批 SKU；修改时分类、库存单位灰掉（建好不改）。
+ * 复制新建（RFC 025 §4）：/materials/new?copyFrom=物料 id，带上那个物料的资料和启用 SKU 的颜色、规格，不带货号、参考单价。
+ * 干净的新建沿用自己上次新建选的分类、类型、单位、年份、季节（RFC 025 §2）。
  * 保存前查重（同分类同名、同供应商同货号），有就问一声，不拦。
  * 默认供应商只列合作中的；原来选的那家后来停用了，照样显示、能原样保存（SupplierSelect）
  */
@@ -31,6 +34,11 @@ const router = useRouter()
 const tabs = useTabsStore()
 const path = route.path
 const editId = route.params.id ? routeId(route.params.id) : null
+const copyFrom = !editId && typeof route.query.copyFrom === 'string' && /^[1-9]\d*$/.test(route.query.copyFrom) ? route.query.copyFrom : null
+/** 复制新建时原物料的编码、默认供应商的名字 */
+const copied = reactive({ code: null as string | null, supplierName: null as string | null })
+const last = useLastChoices('material')
+const REMEMBERED = ['categoryId', 'materialType', 'stockUnit', 'year', 'season'] as const
 const notFound = ref(false)
 const loaded = ref(false)
 
@@ -142,12 +150,42 @@ async function openCreate(categoryId?: string | null) {
   const leaf = categories.value.some((g) => g.children?.some((c) => c.id === categoryId))
   // 损耗率、备料比由生产评估后填，新建时不预填（PRD Q18，甲方 11-18）
   Object.assign(form, structuredClone(EMPTY), { categoryId: leaf ? categoryId : null })
+  await last.restore(form, {
+    ...(leaf ? {} : { categoryId: inList(leafIds) }),
+    materialType: dictHas('material_type'), stockUnit: dictHas('unit'), season: dictHas('season'),
+    year: (v) => Number.isInteger(v) && (v as number) >= 1900 && (v as number) <= 2999,
+  })
 }
 
-function openEdit(target: MaterialDetail) {
-  detail.value = target
-  const m = target.material
-  Object.assign(form, structuredClone(EMPTY), {
+/** 启用的二级分类（能选的） */
+const leafIds = () => categories.value.flatMap((g) => (g.children ?? []).map((c) => c.id))
+
+/** 复制新建：资料照抄（分类停用了要重选），货号、参考单价是那个物料自己的，不带；第一批 SKU 预选它启用的颜色、规格 */
+async function openCopy(sourceId: string) {
+  const [source, tree, colors] = await Promise.all([materialApi.get(sourceId), materialCategoryApi.enabledTree(), colorApi.options()])
+  categories.value = tree
+  detail.value = null
+  const m = source.material
+  const enabledColors = new Set(colors.map((c) => c.id))
+  const skus = source.skus.filter((sku) => sku.status === 1)
+  const specs = [...new Set(skus.map((sku) => sku.spec).filter((spec): spec is string => !!spec))]
+  const specCodes: SpecCodeOverrides = {}
+  for (const sku of skus) if (sku.spec && sku.specCode && sku.specCode !== specCodeOf(sku.spec)) specCodes[sku.spec] = sku.specCode
+  Object.assign(form, structuredClone(EMPTY), fieldsOf(m), {
+    categoryId: leafIds().includes(m.categoryId) ? m.categoryId : null,
+    supplierItemNo: '',
+    refPrice: undefined,
+    colorIds: [...new Set(skus.map((sku) => sku.colorId).filter((id): id is string => !!id && enabledColors.has(id)))],
+    specs: specs.join(' '),
+    specCodes,
+  })
+  Object.assign(copied, { code: m.code, supplierName: source.defaultSupplierName })
+  tabs.rename(path, `复制 ${m.code}`)
+}
+
+/** 物料自己的列 → 表单（修改、复制共用） */
+function fieldsOf(m: Material) {
+  return {
     categoryId: m.categoryId, materialType: m.materialType, name: m.name, stockUnit: m.stockUnit,
     purchaseUnit: m.purchaseUnit === m.stockUnit ? null : m.purchaseUnit, conversionFactor: m.conversionFactor,
     widthCm: m.widthCm ?? undefined, weightGsm: m.weightGsm ?? undefined, composition: m.composition ?? '', texture: m.texture ?? '',
@@ -155,13 +193,19 @@ function openEdit(target: MaterialDetail) {
     defaultSupplierId: m.defaultSupplierId, supplierItemNo: m.supplierItemNo ?? '', refPrice: m.refPrice ?? undefined, moq: m.moq ?? undefined, minPackQty: m.minPackQty,
     leadDays: m.leadDays ?? undefined, year: m.year ?? undefined, season: m.season, defaultSource: m.defaultSource,
     defaultLossPct: m.defaultLossPct ?? undefined, reservePct: m.reservePct ?? undefined, remark: m.remark ?? '',
-  })
-  tabs.rename(path, `编辑物料 ${m.code}`)
+  }
+}
+
+function openEdit(target: MaterialDetail) {
+  detail.value = target
+  Object.assign(form, structuredClone(EMPTY), fieldsOf(target.material))
+  tabs.rename(path, `编辑物料 ${target.material.code}`)
 }
 
 onMounted(async () => {
   try {
     if (editId) openEdit(await materialApi.get(editId))
+    else if (copyFrom) await openCopy(copyFrom)
     else await openCreate(typeof route.query.categoryId === 'string' ? route.query.categoryId : null)
     loaded.value = true
     guard.markSaved()
@@ -177,7 +221,7 @@ async function leave(to: string) {
   await router.push(to)
   tabs.close(path, to)
 }
-const backTo = editId ? `/materials/${editId}` : '/materials'
+const backTo = editId ? `/materials/${editId}` : copyFrom ? `/materials/${copyFrom}` : '/materials'
 
 function body(): MaterialForm {
   return {
@@ -245,6 +289,7 @@ async function save() {
       await leave(`/materials/${detail.value.material.id}`)
     } else {
       const id = await materialApi.create({ ...data, colorIds: form.colorIds, specs: specsOf(form.specs, form.specCodes) })
+      if (!copyFrom) last.save(form, [...REMEMBERED])
       ElMessage.success(`建好了物料 ${data.name}`)
       await leave(`/materials/${id}`)
     }
@@ -284,8 +329,8 @@ async function addType() {
 
 <template>
   <div>
-    <PageHeader :title="detail ? `编辑物料 ${detail.material.code}` : '新建物料'"
-      :back="{ label: detail ? detail.material.code : '物料', to: backTo }">
+    <PageHeader :title="detail ? `编辑物料 ${detail.material.code}` : '新建物料'" :sub="copied.code ? `从 ${copied.code} 复制，货号、参考单价没带` : undefined"
+      :back="{ label: detail ? detail.material.code : copied.code ?? '物料', to: backTo }">
       <template #actions>
         <el-button @click="leave(backTo)">取消</el-button>
         <el-button type="primary" :loading="saving" :disabled="!loaded" @click="save">{{ detail ? '保存' : '新建物料' }}</el-button>
@@ -409,7 +454,7 @@ async function addType() {
         <el-input-number v-model="form.reservePct" :min="0" :max="100" :controls="false" :value-on-clear="null" placeholder="不填按物料类型" />
       </el-form-item>
       <el-form-item label="默认供应商">
-        <SupplierSelect v-model="form.defaultSupplierId" usage="BULK" :label="detail?.defaultSupplierName" clearable />
+        <SupplierSelect v-model="form.defaultSupplierId" usage="BULK" :label="detail?.defaultSupplierName ?? copied.supplierName" clearable />
       </el-form-item>
 
       <el-form-item label="备注" class="full">
