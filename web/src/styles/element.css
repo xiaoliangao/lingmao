@@ -40,6 +40,11 @@
   transform: scale(0.985);
 }
 
+/* 能搜的下拉：外框聚焦时已经变色，里面的输入框别再套 base.css 的焦点框（12-05 看到两层框） */
+.el-select__input:focus-visible {
+  outline: none;
+}
+
 .el-button:focus-visible {
   outline: none;
   border-color: var(--lm-accent);

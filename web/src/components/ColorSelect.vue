@@ -10,6 +10,7 @@ import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
  * 挑颜色（RFC 024 §2）：一个能搜的下拉，按编码、名称搜，选一个加一个；下面一排"最近用过"（最近新建的样衣、款式用过的颜色，
  * GET /api/colors/recent），点一下就加上。搜不到时下拉里出"＋ 新增颜色「…」"，当场建一个基础资料里的颜色（要 basic:basics:add）、
  * 建好就选上。只列基础资料里启用的颜色；已经选上的、exclude 里的（款式上已经有的）不列。
+ * 颜色再多也不全摆在页面上（用户 12-05：几百个会占满）：不输入点开下拉最多列 200 个，没列出来的最后一行说还有几个、让搜。
  * 这里只管"挑"，选上的颜色由外面显示（款式是带图的卡片 ColorImages，样衣是能改名的标签 SampleColors）。
  *
  * v-model 是颜色 id 数组，按挑的先后排（款式上的颜色顺序就是它）。
@@ -57,14 +58,16 @@ const query = ref('')
 /** 下拉自己的值：选一个就加进 model，马上清空，接着挑下一个 */
 const choice = ref<string>()
 const CREATE = '\u0000create'
-/** 下拉里最多列这么多（颜色多的时候不一次渲染几百行），搜一下就到 */
+const MORE = '\u0000more'
+/** 下拉里最多列这么多（颜色多的时候不一次渲染几百行），搜一下就到；没列出来的在最后一行说一声 */
 const MAX_SHOWN = 200
 
-const matched = computed(() => {
+const matchedAll = computed(() => {
   const text = query.value.trim().toUpperCase()
-  const list = text ? available.value.filter((c) => c.code.toUpperCase().includes(text) || c.name.toUpperCase().includes(text)) : available.value
-  return list.slice(0, MAX_SHOWN)
+  return text ? available.value.filter((c) => c.code.toUpperCase().includes(text) || c.name.toUpperCase().includes(text)) : available.value
 })
+const matched = computed(() => matchedAll.value.slice(0, MAX_SHOWN))
+const hiddenCount = computed(() => matchedAll.value.length - matched.value.length)
 
 /** 输入的字在基础资料里一个都对不上（编码、名称都不一样），才出"新增颜色" */
 const createText = computed(() => {
@@ -181,6 +184,9 @@ defineExpose({ picked, optionOf })
             <span>{{ c.name }}</span>
           </span>
         </el-option>
+        <el-option v-if="hiddenCount > 0" :key="MORE" :value="MORE" disabled class="more-option">
+          还有 {{ hiddenCount }} 个没列出来，输入编码、名称搜
+        </el-option>
         <el-option v-if="createText" :key="CREATE" :label="createText" :value="CREATE" class="create-option">
           ＋ 新增颜色「{{ createText }}」
         </el-option>
@@ -250,6 +256,10 @@ defineExpose({ picked, optionOf })
 
 .create-option {
   color: var(--lm-accent);
+}
+
+.more-option {
+  font-size: 12px;
 }
 
 .recent {
