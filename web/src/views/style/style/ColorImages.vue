@@ -86,6 +86,11 @@ defineExpose({ missing })
 </template>
 
 <style scoped>
+/* 占满表单项那一整行（RFC 024 §3）：el-form-item 的内容区是 flex，不写宽度会被挤到选色那块那么宽，一行只排两张卡 */
+.color-images {
+  width: 100%;
+}
+
 .cards {
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));

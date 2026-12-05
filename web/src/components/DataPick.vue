@@ -34,6 +34,8 @@ const { canSeeCost } = useFieldAccess()
  * single：只挑一条（录价格选物料用）。点一行就换成这一行，表头没有"全选"，按钮叫"选定"，pick 发出的数组只有一条
  *
  *   <DataPick v-model="picking" kind="sku" single @pick="(rows) => choose(rows[0])" />
+ *
+ * 插槽 footer-extra：底部"加入"按钮左边放这次加入的附加选项（物料清单放"部位"，RFC 024 §5），值由用的地方自己管
  */
 type PickRow = MaterialPickRow | MaterialGroupPickRow | StylePickRow
 /** pick 发出的行，按 kind 是其中一种；接的地方按自己的 kind 断言 */
@@ -298,6 +300,7 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
         <span class="dpk-count">已选 <b>{{ chosen.size }}</b> 条</span>
         <el-button v-if="chosen.size" link type="primary" @click="chosen = new Map()">清空</el-button>
         <span class="dpk-gap" />
+        <slot name="footer-extra" />
         <el-button @click="visible = false">取消</el-button>
         <el-button type="primary" :disabled="!chosen.size" @click="confirm">{{ single ? '选定' : `加入${chosen.size ? ` ${chosen.size} 条` : ''}` }}</el-button>
       </div>

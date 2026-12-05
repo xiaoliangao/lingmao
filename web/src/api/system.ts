@@ -110,6 +110,8 @@ export interface RoleForm {
   dataScope: DataScope
   /** 数据范围是 ALL 时后端存 false */
   auditAnyScope: boolean
+  /** 全部业务权限（RFC 024 §6）：打开时菜单分配照存，但不起作用 */
+  allBusiness: boolean
 }
 
 export const roleApi = {

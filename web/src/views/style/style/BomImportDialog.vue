@@ -276,7 +276,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
         </el-table-column>
         <el-table-column label="部位" width="120">
           <template #default="{ row }">
-            <BomPartSelect v-if="row.item" v-model="row.item.part" size="small" placeholder="选部位" :class="{ missing: !row.item.part }" />
+            <BomPartSelect v-if="row.item" v-model="row.item.part" size="small" placeholder="选或输入部位" :class="{ missing: !row.item.part }" />
           </template>
         </el-table-column>
         <el-table-column label="用量" width="104" class-name="num" align="right">

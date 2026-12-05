@@ -169,6 +169,8 @@ export interface Role {
   dataScope: DataScope
   /** 审核不受数据范围限制（V49）：本人范围的角色勾上后，有审核权限的变更单、出入库单、盘点单待审时也看得到、审得了。全部范围的总是 false */
   auditAnyScope: boolean
+  /** 全部业务权限（RFC 024 §6，V78）：所有不是管理后台的菜单、按钮、字段权限都有，数据范围、品类线算全部，分配的菜单不看。预置的管理层打开 */
+  allBusiness: boolean
   createTime: string
 }
 

@@ -116,6 +116,11 @@ function remove(c: SampleColorDraft) {
 </template>
 
 <style scoped>
+/* 占满表单项那一整行（RFC 024 §3），同 ColorImages */
+.sample-colors {
+  width: 100%;
+}
+
 .chips {
   display: flex;
   flex-wrap: wrap;

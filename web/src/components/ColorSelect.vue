@@ -1,55 +1,151 @@
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { ElMessage, type FormInstance, type FormRules, type SelectInstance } from 'element-plus'
 import { colorApi } from '@/api/basic'
 import type { ColorOption } from '@/types/basic'
+import { useUserStore } from '@/stores/user'
+import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 
 /**
- * 挑颜色：一排色块小标签，点一下选上、再点取消，上面能按编码、名称搜（原型的颜色 chips）。
- * v-model 是颜色 id 数组，按点的先后排（款式上的颜色顺序就是它）。只列基础资料里启用的颜色。
- * exclude 里的（款式上已经有的）不列出来
+ * 挑颜色（RFC 024 §2）：一个能搜的下拉，按编码、名称搜，选一个加一个；下面一排"最近用过"（最近新建的样衣、款式用过的颜色，
+ * GET /api/colors/recent），点一下就加上。搜不到时下拉里出"＋ 新增颜色「…」"，当场建一个基础资料里的颜色（要 basic:basics:add）、
+ * 建好就选上。只列基础资料里启用的颜色；已经选上的、exclude 里的（款式上已经有的）不列。
+ * 这里只管"挑"，选上的颜色由外面显示（款式是带图的卡片 ColorImages，样衣是能改名的标签 SampleColors）。
  *
- *   <ColorSelect v-model="form.colorIds" />
- *   <ColorSelect v-model="adding" :exclude="detail.colors.map((c) => c.colorId)" />
+ * v-model 是颜色 id 数组，按挑的先后排（款式上的颜色顺序就是它）。
  *
- * 选中的颜色对象从 picked（defineExpose）取，拼 SKU 预览用
+ *   <ColorSelect v-model="ids" :exclude="detail.colors.map((c) => c.colorId)" />
+ *
+ * 选中的颜色对象从 picked（defineExpose）取，拼 SKU 预览、显示名字用
  */
 const props = withDefaults(defineProps<{ exclude?: string[] }>(), { exclude: () => [] })
 const model = defineModel<string[]>({ required: true })
+const store = useUserStore()
+const canCreate = computed(() => store.hasPerm('basic:basics:add'))
 
 const colors = ref<ColorOption[]>([])
+const recent = ref<ColorOption[]>([])
 const loaded = ref(false)
-const keyword = ref('')
+
+async function loadColors() {
+  colors.value = await colorApi.options()
+}
 onMounted(async () => {
   try {
-    colors.value = await colorApi.options()
+    await loadColors()
   } finally {
     loaded.value = true
   }
+  // 最近用过只是方便，取不到不报错
+  try {
+    recent.value = await colorApi.recent(12)
+  } catch {
+    recent.value = []
+  }
 })
 
+/** 能挑的：启用的，去掉已选的和 exclude 里的 */
 const available = computed(() => {
-  const excluded = new Set(props.exclude)
-  return colors.value.filter((c) => !excluded.has(c.id))
+  const hidden = new Set([...props.exclude, ...model.value])
+  return colors.value.filter((c) => !hidden.has(c.id))
 })
 
-const shown = computed(() => {
-  const text = keyword.value.trim().toUpperCase()
-  if (!text) return available.value
-  return available.value.filter((c) => c.code.includes(text) || c.name.toUpperCase().includes(text) || model.value.includes(c.id))
+// ---------- 搜索下拉 ----------
+const selectRef = ref<SelectInstance>()
+const query = ref('')
+/** 下拉自己的值：选一个就加进 model，马上清空，接着挑下一个 */
+const choice = ref<string>()
+const CREATE = '\u0000create'
+/** 下拉里最多列这么多（颜色多的时候不一次渲染几百行），搜一下就到 */
+const MAX_SHOWN = 200
+
+const matched = computed(() => {
+  const text = query.value.trim().toUpperCase()
+  const list = text ? available.value.filter((c) => c.code.toUpperCase().includes(text) || c.name.toUpperCase().includes(text)) : available.value
+  return list.slice(0, MAX_SHOWN)
+})
+
+/** 输入的字在基础资料里一个都对不上（编码、名称都不一样），才出"新增颜色" */
+const createText = computed(() => {
+  const text = query.value.trim()
+  if (!text || !canCreate.value) return ''
+  const upper = text.toUpperCase()
+  return colors.value.some((c) => c.code.toUpperCase() === upper || c.name === text) ? '' : text
+})
+
+const emptyText = computed(() => {
+  if (!loaded.value) return '正在取颜色……'
+  if (!colors.value.length) return canCreate.value ? '还没有颜色，输入名字新增' : '还没有颜色，找能改基础资料的人在 资料 › 基础 › 颜色 里加'
+  if (!available.value.length && !query.value.trim()) return '启用的颜色都选上了'
+  return canCreate.value ? '没有匹配的颜色' : '没有这个颜色，找能改基础资料的人在 资料 › 基础 › 颜色 里加'
+})
+
+function onFilter(text: string) {
+  query.value = text
+}
+
+function onVisible(open: boolean) {
+  if (!open) query.value = ''
+}
+
+function add(id: string) {
+  if (!model.value.includes(id)) model.value = [...model.value, id]
+}
+
+async function onPick(value: string | undefined) {
+  if (!value) return
+  if (value === CREATE) openCreate(query.value.trim())
+  else add(value)
+  // 清空下拉，接着挑下一个
+  await nextTick()
+  choice.value = undefined
+}
+
+// ---------- 最近用过 ----------
+const recentShown = computed(() => {
+  const ok = new Set(available.value.map((c) => c.id))
+  return recent.value.filter((c) => ok.has(c.id))
 })
 
 const picked = computed(() => model.value.map((id) => colors.value.find((c) => c.id === id)).filter((c): c is ColorOption => !!c))
 
-function toggle(id: string) {
-  model.value = model.value.includes(id) ? model.value.filter((x) => x !== id) : [...model.value, id]
+// ---------- 新增颜色（存进基础资料） ----------
+const creating = ref(false)
+const saving = ref(false)
+const formRef = ref<FormInstance>()
+const form = reactive({ code: '', name: '', hex: null as string | null })
+const guard = useUnsavedChanges(form, creating)
+const rules: FormRules = {
+  code: [
+    { required: true, message: '请输入编码', trigger: 'blur' },
+    // 新建只收 2 位字母（甲方 11-18，RFC 012 §5.3），和 资料 › 基础 › 颜色 一样
+    { pattern: /^\s*[A-Za-z]{2}\s*$/, message: '2 位字母，如 KQ', trigger: 'blur' },
+  ],
+  name: [{ required: true, message: '请输入名称', trigger: 'blur' }],
 }
 
-const emptyText = computed(() => {
-  if (!loaded.value) return '正在取颜色……'
-  if (!colors.value.length) return '还没有颜色，先在 资料 › 基础 › 颜色 里加'
-  if (!available.value.length) return '启用的颜色都加过了'
-  return '没有匹配的颜色'
-})
+function openCreate(text: string) {
+  selectRef.value?.blur()
+  // 输入的像编码（2 位字母）就填进编码，否则当名称
+  const looksLikeCode = /^[A-Za-z]{2}$/.test(text)
+  Object.assign(form, { code: looksLikeCode ? text.toUpperCase() : '', name: looksLikeCode ? '' : text.slice(0, 32), hex: null })
+  creating.value = true
+}
+
+async function saveColor() {
+  await formRef.value?.validate()
+  saving.value = true
+  try {
+    const name = form.name.trim()
+    const id = await colorApi.create({ code: form.code.trim().toUpperCase(), name, family: null, hex: form.hex?.toUpperCase() ?? null })
+    await loadColors()
+    add(id)
+    creating.value = false
+    ElMessage.success(`加了颜色 ${name}，资料 › 基础 › 颜色 里也有了`)
+  } finally {
+    saving.value = false
+  }
+}
 
 defineExpose({ picked })
 </script>
@@ -57,17 +153,61 @@ defineExpose({ picked })
 <template>
   <div class="color-select">
     <div class="head">
-      <el-input v-model="keyword" class="search" size="small" clearable prefix-icon="Search" placeholder="编码、名称" aria-label="搜颜色" />
-      <span class="dim count">{{ picked.length ? `选了 ${picked.length} 个` : '点色块选上，再点取消' }}</span>
+      <el-select
+        ref="selectRef"
+        v-model="choice"
+        class="search"
+        filterable
+        default-first-option
+        :filter-method="onFilter"
+        :loading="!loaded"
+        placeholder="搜颜色：编码、名称"
+        :no-match-text="emptyText"
+        :no-data-text="emptyText"
+        aria-label="搜颜色"
+        @update:model-value="onPick"
+        @visible-change="onVisible"
+      >
+        <el-option v-for="c in matched" :key="c.id" :label="`${c.code} ${c.name}`" :value="c.id">
+          <span class="opt">
+            <span class="swatch" :style="{ background: c.hex ?? undefined }" />
+            <span class="code">{{ c.code }}</span>
+            <span>{{ c.name }}</span>
+          </span>
+        </el-option>
+        <el-option v-if="createText" :key="CREATE" :label="createText" :value="CREATE" class="create-option">
+          ＋ 新增颜色「{{ createText }}」
+        </el-option>
+      </el-select>
+      <span class="dim count">{{ picked.length ? `选了 ${picked.length} 个` : '搜一个选一个，可以选几个' }}</span>
     </div>
-    <div class="chips">
-      <el-check-tag v-for="c in shown" :key="c.id" :checked="model.includes(c.id)" class="chip" @change="toggle(c.id)">
+    <div v-if="recentShown.length" class="recent">
+      <span class="dim label">最近用过</span>
+      <button v-for="c in recentShown" :key="c.id" type="button" class="chip" :title="`加上 ${c.code} ${c.name}`" @click="add(c.id)">
         <span class="swatch" :style="{ background: c.hex ?? undefined }" />
         <span class="code">{{ c.code }}</span>
         {{ c.name }}
-      </el-check-tag>
-      <span v-if="!shown.length" class="dim">{{ emptyText }}</span>
+      </button>
     </div>
+
+    <el-dialog v-model="creating" title="新增颜色" width="min(420px, 94vw)" append-to-body :before-close="guard.beforeClose">
+      <el-form ref="formRef" class="form-grid" :model="form" :rules="rules" label-position="top" @submit.prevent="saveColor">
+        <el-form-item label="编码" prop="code">
+          <el-input v-model="form.code" class="code" maxlength="2" placeholder="2 位字母，进 SKU 码，建好不改" />
+        </el-form-item>
+        <el-form-item label="名称" prop="name">
+          <el-input v-model="form.name" maxlength="32" placeholder="如 卡其" />
+        </el-form-item>
+        <el-form-item label="色块">
+          <el-color-picker v-model="form.hex" />
+        </el-form-item>
+      </el-form>
+      <p class="dim note">存进 资料 › 基础 › 颜色，以后别的款式、样衣都能选。</p>
+      <template #footer>
+        <el-button @click="creating = false">取消</el-button>
+        <el-button type="primary" :loading="saving" @click="saveColor">新增并选上</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -86,32 +226,65 @@ defineExpose({ picked })
 }
 
 .search {
-  width: 180px;
+  width: 260px;
 }
 
 .count {
   font-size: 12px;
 }
 
-.chips {
+.opt {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.create-option {
+  color: var(--lm-accent);
+}
+
+.recent {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 6px;
-  max-height: 168px;
-  overflow-y: auto;
+}
+
+.recent .label {
+  margin-right: 2px;
+  font-size: 12px;
 }
 
 .chip {
   display: inline-flex;
   align-items: center;
   gap: 5px;
-  font-weight: 400;
+  height: 24px;
+  padding: 0 8px;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lm-ink);
+  cursor: pointer;
+  background: var(--lm-paper);
+  border: 1px solid var(--lm-line);
+  border-radius: 12px;
+}
+
+.chip:hover {
+  color: var(--lm-accent);
+  border-color: var(--lm-accent);
 }
 
 .swatch {
+  flex: none;
   width: 12px;
   height: 12px;
   border: 1px solid var(--lm-line);
   border-radius: 3px;
+}
+
+.note {
+  margin: 0;
+  font-size: 12px;
 }
 </style>

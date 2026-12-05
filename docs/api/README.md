@@ -57,7 +57,7 @@
 - 出错时请求函数抛 `ApiError`，消息已经弹过了，调用方只管自己的流程（关不关对话框、要不要刷新）。批量条逐条调时传 `{ silent: true }`，出错不弹，由批量条汇总。
 - 请求体是严格 JSON：带了接口没有的字段回 400"请求包含不支持的字段"，类型不对回 400 并写出字段名。前端类型和后端 DTO 要一起改。
 
-登录 `POST /api/auth/login` 仍返回 `R<string>` access token，同时设置 HttpOnly / SameSite=Strict 刷新和浏览器绑定 Cookie。`POST /api/auth/refresh` 与 `POST /api/auth/logout` 均发送空 JSON `{}` 及 `X-Requested-With: XMLHttpRequest`；登出在 access 过期时也撤销有效刷新会话。前端通过同会话跨标签锁与同页 SingleFlight 合并刷新，重放保留原主体、请求体、幂等键；重放后的 403/500 仍是业务失败，不能据此再次刷新或登出。改密、重置、停用或删除使既有会话失效。升级时旧无版本会话要求重新登录，精确 Cookie 和轮换窗口见 [生产加固公共契约](../architecture/production-contract.md#登录刷新与日志导出接线a2--a3)。
+登录 `POST /api/auth/login` 仍返回 `R<string>` access token，同时设置 HttpOnly / SameSite=Strict 刷新和浏览器绑定 Cookie。body `{ username, password, rememberMe? }`（RFC 024 §1）：`rememberMe` 为 `true` 时刷新会话 30 天、Cookie 带 `Max-Age`（关掉浏览器还在）；不传或 `false` 时 12 小时、会话 Cookie（关掉浏览器就没了），刷新时沿用登录时的。登录页勾选"30 天内免登录"（默认勾上），系统不存密码，密码交给浏览器记。`POST /api/auth/refresh` 与 `POST /api/auth/logout` 均发送空 JSON `{}` 及 `X-Requested-With: XMLHttpRequest`；登出在 access 过期时也撤销有效刷新会话。前端通过同会话跨标签锁与同页 SingleFlight 合并刷新，重放保留原主体、请求体、幂等键；重放后的 403/500 仍是业务失败，不能据此再次刷新或登出。改密、重置、停用或删除使既有会话失效。升级时旧无版本会话要求重新登录，精确 Cookie 和轮换窗口见 [生产加固公共契约](../architecture/production-contract.md#登录刷新与日志导出接线a2--a3)。
 
 试用环境的「切换账号」：部署配置 `SCM_TRIAL_SWITCH_PREFIX`（如 `test_`）填了才开，登录名以它开头的是测试账号；超级管理员和测试账号的 `features.switchUser` 为 true。`GET /api/auth/trial-accounts` 列启用的测试账号 `TrialAccount { id, username, nickname, roles（角色名称）, current }`；`POST /api/auth/trial-accounts/{id}/switch`（发 `{}` 和 `X-Requested-With: XMLHttpRequest`）不用密码换成它：和登录一样写 Cookie、返回新 token，当前的访问令牌和刷新会话作废，前端调完整页重新载入。没开、我不能切换、目标不是测试账号回 code 403。正式环境不填，两个接口都是 403。
 
@@ -124,6 +124,8 @@
 | 品类线 | `LineSelect`（只列我能看的；只有一条线的人页面上不放，见 §3.7） |
 | 人 | `UserSelect` |
 | 字典 | `DictSelect` |
+| 颜色（款式、样衣） | `ColorSelect`：搜索下拉 + "最近用过"（`GET /api/colors/recent`，登录即可，默认 12 个、最多 30）+ 搜不到时当场新建（`POST /api/colors`，要 `basic:basics:add`），RFC 024 §2 |
+| BOM 部位 | `BomPartSelect`：字典 `bom_part`，输入新名字出"＋ 新增部位"（`POST /api/tech-packs/bom-parts`）；资料 › 基础 › 部位维护（[01](01-资料包.md) §3.3） |
 | 仓库、颜色、尺码组、品类等基础资料 | `api/basic.ts` 里各自的 `options` |
 
 ### 3.5 按钮和批量
@@ -238,6 +240,8 @@
 
 各模块文档里列了它的菜单（放在哪个目录下、地址、页面文件、权限码）。前端开工前，Claude 先把这些菜单和按钮权限加进迁移，提交后在开发库里就能看到菜单。之后要改菜单，跟 Claude 说。
 
+角色有"全部业务权限"（`allBusiness`，RFC 024 §6，V78；预置的管理层打开）：所有不是管理后台的菜单、按钮、字段权限都有（以后新加的也有），数据范围、品类线算全部，分配的菜单不看；管理后台照旧只给超级管理员。`/api/auth/me` 的 `perms`、`menus` 已经按这个算好，前端不用另外判断。
+
 详情页、新建页这种不在侧边栏的页面，加在 `web/src/router/index.ts` 的 `DETAIL_ROUTES` 里，样板是物料、供应商、款式的详情页。它们依赖父菜单注册，直接粘贴详情地址不能绕过模块 list 权限；指定审批人的可达性按 §4.4、§4.6 校验。
 
 ## 6. 后端没好之前：mock
@@ -301,3 +305,4 @@ cd web && pnpm dev:mock
 | 12-03 | §3.1 加试用环境的「切换账号」：`GET /api/auth/trial-accounts`、`POST /api/auth/trial-accounts/{id}/switch`；§3.3 `features` 加 `switchUser`。部署配置 `SCM_TRIAL_SWITCH_PREFIX` 填了才开，正式环境不填 |
 | 11-27 | 工厂账号（RFC 019 §7，Q02）：05 §3.8b；`/api/auth/me` 加 `factory`；用户的新增、修改加 `partnerId`，列表行加 `partnerId`、`partnerName`；内部账号品类线至少一条的校验从注解挪到后端逻辑（工厂账号不要品类线） |
 | 12-04 | RFC 023（甲方 12-04 的改进意见）：[01](01-资料包.md) BOM 识别、按物料选料、物料颜色列、部位新加；[02](02-需求订单.md) 商品专员、首单 / 返单、SKU 吊牌价提示；[05](05-生产.md) 报裁剪按颜色尺码；[06](06-首页.md) 采购到货报表；[09](09-对账.md) 最近的识别加 BOM；[12](12-研发打样.md) 样衣整页、颜色改名。款式（每个颜色一张图、7 种 SKU 价格、批量设价）、尺码组导入、物料和供应商整页不在这几份里，见 RFC 023 §接口 |
+| 12-05 | RFC 024：登录加 `rememberMe`（§3.1）；`GET /api/colors/recent`，`ColorSelect` 改搜索、能新建颜色（§3.4）；角色"全部业务权限"（§5，V78）；部位在资料 › 基础维护（`/api/bom-parts`，[01](01-资料包.md) §3.3） |

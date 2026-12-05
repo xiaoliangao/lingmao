@@ -275,3 +275,20 @@ export interface MaterialDup {
   /** 同分类同名 / 同供应商同货号 */
   reason: string
 }
+
+/** BOM 部位（资料 › 基础 › 部位，RFC 024 §7）：底下是字典 bom_part，BOM 行存 value */
+export interface BomPart {
+  value: string
+  label: string
+  sort: number
+  /** 1 启用 0 停用：停用的下拉里不出，老的 BOM 行照旧显示 */
+  status: EnableStatus
+  /** 系统预置的；也能改名、停用 */
+  builtin: boolean
+}
+
+export interface BomPartForm {
+  label: string
+  /** 新建时不传排最后 */
+  sort?: number | null
+}

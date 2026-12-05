@@ -2,7 +2,11 @@ import { http, request, type RequestOptions } from '@/utils/request'
 import type { AssistantToken, TrialAccount, UserInfo } from '@/types/system'
 
 export const authApi = {
-  login: (username: string, password: string) => http.post<string>('/api/auth/login', { username, password }),
+  /**
+   * 登录（RFC 024 §1）：rememberMe 为 true 时刷新会话 30 天、关掉浏览器还在；false 时 12 小时、关掉浏览器就没了。
+   * 系统不存密码，密码交给浏览器自己记
+   */
+  login: (username: string, password: string, rememberMe: boolean) => http.post<string>('/api/auth/login', { username, password, rememberMe }),
   me: () => http.get<UserInfo>('/api/auth/me'),
   logout: () => request<void>({ url: '/api/auth/logout', method: 'post', data: {}, withCredentials: true, headers: { 'X-Requested-With': 'XMLHttpRequest' } }),
   /** 换一张给智能助手用的只读令牌（要 assistant:chat:use；AI 功能关着回 403）。助手卡片传 silent，出错自己显示 */

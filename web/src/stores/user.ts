@@ -20,8 +20,8 @@ export const useUserStore = defineStore('user', () => {
   const workbenchMenus = computed(() => (info.value?.menus ?? []).filter((m) => !m.adminOnly))
   const adminMenus = computed(() => (info.value?.menus ?? []).filter((m) => m.adminOnly))
 
-  async function login(username: string, password: string) {
-    const newToken = await authApi.login(username, password)
+  async function login(username: string, password: string, rememberMe: boolean) {
+    const newToken = await authApi.login(username, password, rememberMe)
     setToken(newToken)
     token.value = newToken
   }

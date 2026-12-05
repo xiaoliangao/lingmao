@@ -2,7 +2,7 @@ import { http, type RequestOptions } from '@/utils/request'
 import type { DictOption, FileVO, PageResult } from '@/types/system'
 import type { Attachment, DocLog } from '@/types/biz'
 import type {
-  Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialRow, MaterialSku, MaterialSource, SizeGroup,
+  BomPart, BomPartForm, Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialRow, MaterialSku, MaterialSource, SizeGroup,
   TreeNode, Warehouse, WarehouseOption, WarehouseType,
 } from '@/types/basic'
 import type { PageParams } from './system'
@@ -58,9 +58,24 @@ export const colorApi = {
     http.get<PageResult<Color>>('/api/colors', params),
   /** 启用的颜色，下拉、选颜色用（登录即可） */
   options: () => http.get<ColorOption[]>('/api/colors/options'),
+  /** 最近新建的样衣、款式用过的颜色（全公司，启用的，从新到旧，RFC 024 §2）；登录即可，limit 默认 12、最多 30 */
+  recent: (limit = 12) => http.get<ColorOption[]>('/api/colors/recent', { limit }),
   create: (data: ColorForm) => http.post<string>('/api/colors', data),
   update: (id: string, data: ColorForm) => http.put<void>(`/api/colors/${id}`, data),
   ...statusApi('/api/colors'),
+}
+
+// ---------- BOM 部位（RFC 024 §7） ----------
+
+/** 资料 › 基础 › 部位：底下是字典 bom_part，改了字典缓存后端马上失效；前端改完调 reloadDict('bom_part')。没有删除，只能停用 */
+export const bomPartApi = {
+  /** 全部部位，含停用的，按排序 */
+  list: () => http.get<BomPart[]>('/api/bom-parts'),
+  /** 同名已有（启用、停用都算）1000 */
+  create: (data: BomPartForm) => http.post<DictOption>('/api/bom-parts', data),
+  update: (value: string, data: Required<BomPartForm>) => http.put<void>(`/api/bom-parts/${encodeURIComponent(value)}`, data),
+  enable: (value: string, options?: RequestOptions) => http.post<void>(`/api/bom-parts/${encodeURIComponent(value)}/enable`, undefined, options),
+  disable: (value: string, options?: RequestOptions) => http.post<void>(`/api/bom-parts/${encodeURIComponent(value)}/disable`, undefined, options),
 }
 
 // ---------- 品类、物料分类（树） ----------

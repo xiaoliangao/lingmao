@@ -505,6 +505,12 @@ const bomDialogVisible = ref(false)
 const editingBomIdx = ref<number | null>(null)
 const editingBomRow = computed(() => (editingBomIdx.value != null ? (draft.bomItems[editingBomIdx.value] ?? null) : null))
 const skuPicking = ref(false)
+/** 选料弹窗底部的"部位"（RFC 024 §5）：选了，这次勾的物料都填它；每次打开弹窗清空 */
+const pickPart = ref('')
+function openMaterialPick() {
+  pickPart.value = ''
+  skuPicking.value = true
+}
 const importer = ref<InstanceType<typeof BomImportDialog>>()
 /** 选料弹窗里标"已加"的物料（同一块料能用在几个部位，照样能再勾） */
 const bomMaterialIds = computed(() => [...new Set(draft.bomItems.map((b) => b.materialId))])
@@ -613,7 +619,7 @@ function onSaveBomRow(saved: BomDraftRow) {
 /**
  * 从物料库一次勾几种物料加进来（01 §4.4，RFC 023 §15）：一种物料一行。只有一个启用 SKU、或者 SKU 不分颜色的配料方式"固定"
  * （一个 SKU 就配上，几个规格的空着在"物料颜色"里挑）；有几个颜色的"随款色"，和款色同色的配上，配不上的空着标红。
- * 加完一起问一次默认值；部位要用户自己选
+ * 加完一起问一次默认值；弹窗底部选了部位的都填它（RFC 024 §5），没选的空着在表里选
  */
 async function onPickMaterials(rows: PickedRows) {
   const d = detail.value
@@ -650,7 +656,7 @@ async function onPickMaterials(rows: PickedRows) {
     added.push({
       id: String(--tempId),
       seq: 0,
-      part: '',
+      part: pickPart.value,
       materialId: m.materialId,
       materialCode: m.code,
       materialName: m.name,
@@ -925,7 +931,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
           <el-tab-pane :label="`物料清单（${draft.bomItems.length}）`" name="bom">
             <div class="sub-toolbar">
               <template v-if="editable && canFillBomAny">
-                <el-button type="primary" size="small" icon="Plus" @click="skuPicking = true">从物料库选</el-button>
+                <el-button type="primary" size="small" icon="Plus" @click="openMaterialPick">从物料库选</el-button>
                 <el-button size="small" @click="openAddBom">加一行</el-button>
                 <el-button size="small" icon="Upload" @click="importer?.open()">从 BOM 表导入</el-button>
               </template>
@@ -999,7 +1005,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               </el-table-column>
               <el-table-column label="部位" width="110">
                 <template #default="{ row }">
-                  <BomPartSelect v-if="blk.editable" v-model="row.part" size="small" placeholder="选部位" :class="{ missing: !row.part }" />
+                  <BomPartSelect v-if="blk.editable" v-model="row.part" size="small" placeholder="选或输入部位" :class="{ missing: !row.part }" />
                   <span v-else>{{ bomParts.labelOf(row.part) }}</span>
                 </template>
               </el-table-column>
@@ -1246,13 +1252,27 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
       :editing-row="editingBomRow"
       @save="onSaveBomRow"
     />
-    <DataPick v-model="skuPicking" kind="material" :have="bomMaterialIds" :params="bomPickParams" @pick="onPickMaterials" />
+    <DataPick v-model="skuPicking" kind="material" :have="bomMaterialIds" :params="bomPickParams" @pick="onPickMaterials">
+      <template #footer-extra>
+        <span class="dim pick-part-label">部位</span>
+        <BomPartSelect v-model="pickPart" class="pick-part" clearable placeholder="不选就在表里选" />
+      </template>
+    </DataPick>
 
     <BomImportDialog v-if="detail" ref="importer" :pack-id="detail.id" :existing="draft.bomItems.filter((b) => canFillBom(bomOwnerOf(b.materialType))).length" :can-see-cost="canSeeCost" :recognizable="detail.bomRecognizable" @apply="onImport" />
   </div>
 </template>
 
 <style scoped>
+.pick-part-label {
+  font-size: 13px;
+}
+
+.pick-part {
+  width: 180px;
+  margin-right: 8px;
+}
+
 .bom-block + .bom-block { margin-top: 20px; }
 .bom-block-title { margin: 0 0 8px; font-size: 14px; font-weight: 600; }
 .bom-block-title .dim { margin-left: 6px; font-weight: 400; font-size: 12.5px; }

@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox, type ElTree, type FormInstance, type FormRules } from 'element-plus'
 import { menuApi, roleApi } from '@/api/system'
 import type { DataScope, MenuNode, Role } from '@/types/system'
@@ -46,7 +46,7 @@ onMounted(load)
 const dialogVisible = ref(false)
 const editingId = ref<string | null>(null)
 const formRef = ref<FormInstance>()
-const form = reactive({ code: '', name: '', sort: 0, status: 1, dataScope: 'SELF' as DataScope, auditAnyScope: false, remark: '' })
+const form = reactive({ code: '', name: '', sort: 0, status: 1, dataScope: 'SELF' as DataScope, auditAnyScope: false, allBusiness: false, remark: '' })
 const guard = useUnsavedChanges(form, dialogVisible)
 const rules: FormRules = {
   code: [
@@ -59,7 +59,7 @@ const rules: FormRules = {
 function openCreate() {
   editingId.value = null
   // 默认"本人"：忘了改最多是看不到别人的单，不会看到不该看的（RFC 001 §8）
-  Object.assign(form, { code: '', name: '', sort: 0, status: 1, dataScope: 'SELF', auditAnyScope: false, remark: '' })
+  Object.assign(form, { code: '', name: '', sort: 0, status: 1, dataScope: 'SELF', auditAnyScope: false, allBusiness: false, remark: '' })
   dialogVisible.value = true
 }
 
@@ -67,6 +67,7 @@ function openEdit(row: Role) {
   editingId.value = row.id
   Object.assign(form, {
     code: row.code, name: row.name, sort: row.sort, status: row.status, dataScope: row.dataScope, auditAnyScope: row.auditAnyScope,
+    allBusiness: row.allBusiness ?? false,
     remark: row.remark ?? '',
   })
   dialogVisible.value = true
@@ -125,6 +126,11 @@ function leafIds(nodes: MenuNode[], wanted: Set<string>): string[] {
   )
 }
 
+/** 全部业务权限的角色（RFC 024 §6）：分配权限的树灰掉、全勾上，分配照存但不起作用 */
+const menuAll = computed(() => !!menuRole.value?.allBusiness)
+const treeProps = { label: 'name', children: 'children', disabled: () => menuAll.value }
+const allLeafIds = (nodes: MenuNode[]): string[] => nodes.flatMap((n) => (n.children.length ? allLeafIds(n.children) : [n.id]))
+
 async function openMenus(row: Role) {
   menuRole.value = row
   const [tree, ids] = await Promise.all([menuApi.tree(), roleApi.menuIds(row.id)])
@@ -132,7 +138,7 @@ async function openMenus(row: Role) {
   menuTree.value = withViewLeaf(tree.filter((menu) => !menu.adminOnly))
   menuDialogVisible.value = true
   await nextTick()
-  treeRef.value?.setCheckedKeys(leafIds(menuTree.value, new Set(ids)))
+  treeRef.value?.setCheckedKeys(row.allBusiness ? allLeafIds(menuTree.value) : leafIds(menuTree.value, new Set(ids)))
 }
 
 async function saveMenus() {
@@ -167,6 +173,13 @@ async function saveMenus() {
       <el-table-column label="数据范围" width="150">
         <template #default="{ row }">
           {{ DATA_SCOPE_LABEL[(row as Role).dataScope] }}<span v-if="(row as Role).auditAnyScope" class="dim"> · 审核不限</span>
+        </template>
+      </el-table-column>
+      <el-table-column label="功能权限" width="140">
+        <template #default="{ row }">
+          <template v-if="row.code === ADMIN_CODE">全部，含管理后台</template>
+          <template v-else-if="(row as Role).allBusiness">全部业务</template>
+          <span v-else class="dim">按分配</span>
         </template>
       </el-table-column>
       <el-table-column label="状态" width="90">
@@ -219,7 +232,11 @@ async function saveMenus() {
             <el-radio :value="0">停用</el-radio>
           </el-radio-group>
         </el-form-item>
-        <el-form-item label="数据范围" class="full">
+        <el-form-item label="功能权限" class="full">
+          <el-checkbox v-model="form.allBusiness">全部业务权限</el-checkbox>
+          <p class="dim field-tip">勾上后业务上和超级管理员一样：所有业务菜单、按钮、看成本这些都有，以后新加的功能也有，数据范围、品类线都算全部，不用再分配。管理后台照旧只给超级管理员</p>
+        </el-form-item>
+        <el-form-item v-if="!form.allBusiness" label="数据范围" class="full">
           <el-radio-group v-model="form.dataScope">
             <el-radio value="ALL">全部</el-radio>
             <el-radio value="SELF">本人</el-radio>
@@ -241,7 +258,8 @@ async function saveMenus() {
     </el-dialog>
 
     <el-dialog v-model="menuDialogVisible" :title="`${menuRole?.name ?? ''}能用的功能`" width="min(460px, 94vw)">
-      <p class="dim dialog-tip">勾选业务菜单里的页面和按钮；管理后台只给超级管理员</p>
+      <p v-if="menuAll" class="dialog-tip pending">这个角色开着「全部业务权限」，所有业务功能都有，下面的勾选不起作用。要按功能分配，先在「编辑」里把它关掉</p>
+      <p v-else class="dim dialog-tip">勾选业务菜单里的页面和按钮；管理后台只给超级管理员</p>
       <el-tree
         v-if="menuTree.length"
         ref="treeRef"
@@ -249,12 +267,12 @@ async function saveMenus() {
         node-key="id"
         show-checkbox
         default-expand-all
-        :props="{ label: 'name', children: 'children' }"
+        :props="treeProps"
       />
       <p v-else class="dim">暂无业务菜单</p>
       <template #footer>
         <el-button @click="menuDialogVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!menuTree.length" @click="saveMenus">保存权限</el-button>
+        <el-button type="primary" :disabled="!menuTree.length || menuAll" @click="saveMenus">保存权限</el-button>
       </template>
     </el-dialog>
   </div>
@@ -264,6 +282,10 @@ async function saveMenus() {
 .dialog-tip {
   margin-bottom: 12px;
   font-size: 12.5px;
+}
+
+.dialog-tip.pending {
+  color: var(--lm-pending-text);
 }
 
 .field-tip {
