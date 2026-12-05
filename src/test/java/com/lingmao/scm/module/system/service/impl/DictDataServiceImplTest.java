@@ -58,6 +58,51 @@ class DictDataServiceImplTest {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), DictData.class);
     }
 
+    @Test
+    void createOptionRejectsTrimmedNameEvenWhenDisabled() {
+        DictType type = new DictType(); type.setStatus(1);
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        DictData old = new DictData();
+        old.setValue("OLD"); old.setLabel(" 袋盖 "); old.setStatus(0); old.setSort(4);
+        when(dictDataMapper.selectList(any())).thenReturn(List.of(old));
+
+        assertThatThrownBy(() -> dictDataService.createOption("bom_part", " 袋盖 ", null, "部位"))
+                .isInstanceOf(BizException.class).hasMessage("部位「袋盖」已经有了");
+        verify(dictDataMapper, never()).insert(any(DictData.class));
+    }
+
+    @Test
+    void createOptionGeneratesValueAppendsSortAndEvictsCache() {
+        DictType type = new DictType(); type.setStatus(1);
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        DictData old = new DictData();
+        old.setValue("OLD"); old.setLabel("原部位"); old.setSort(7);
+        when(dictDataMapper.selectList(any())).thenReturn(List.of(old));
+
+        DictOption result = dictDataService.createOption("bom_part", " 袋盖 ", null, "部位");
+
+        assertThat(result.value()).startsWith("CUSTOM_");
+        assertThat(result.label()).isEqualTo("袋盖");
+        ArgumentCaptor<DictData> added = ArgumentCaptor.forClass(DictData.class);
+        verify(dictDataMapper).insert(added.capture());
+        assertThat(added.getValue().getSort()).isEqualTo(8);
+        verify(dictCache).evictAfterCommit("bom_part");
+    }
+
+    @Test
+    void updateOptionAllowsBuiltinRenameAndEvictsCache() {
+        DictType type = new DictType(); type.setStatus(1);
+        when(dictTypeMapper.selectOne(any())).thenReturn(type);
+        DictData old = new DictData();
+        old.setValue("BODY"); old.setLabel("大身"); old.setBuiltin(true);
+        when(dictDataMapper.selectList(any())).thenReturn(List.of(old));
+
+        dictDataService.updateOption("bom_part", "BODY", " 衣身 ", 2, "部位");
+
+        verify(dictDataMapper).update(any(DictData.class), any(com.baomidou.mybatisplus.core.conditions.Wrapper.class));
+        verify(dictCache).evictAfterCommit("bom_part");
+    }
+
     /** 规则：字典类型不存在，不能往它下面加数据 */
     @Test
     void create_typeNotExists_throwsAndNotInsert() {

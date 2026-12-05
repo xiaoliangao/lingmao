@@ -40,6 +40,18 @@ public interface DictDataService {
 
     DictOption findOrCreateOption(String typeCode, String label);
 
+    /** 全部选项（含停用、内置标记），按 sort、value 排序；资料页管理部位用。 */
+    List<DictData> listOptions(String typeCode);
+
+    /** 按显示名称新建选项；自动编值，sort 为空排最后，同名（含停用）报 1000。 */
+    DictOption createOption(String typeCode, String label, Integer sort, String what);
+
+    /** 只改名称和排序；允许内置项改名，同类型去首尾空格后名称唯一。 */
+    void updateOption(String typeCode, String value, String label, int sort, String what);
+
+    /** 启停选项，不改其存储值；旧业务数据仍能按原值显示。 */
+    void setOptionStatus(String typeCode, String value, int status);
+
     Long create(DictDataSaveReq req);
 
     /** value、类型建好不改；内置项不能停用（RFC 003 §4.2） */

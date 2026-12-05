@@ -134,6 +134,74 @@ public class DictDataServiceImpl implements DictDataService {
     }
 
     @Override
+    public List<DictData> listOptions(String typeCode) {
+        return dictDataMapper.selectList(new LambdaQueryWrapper<DictData>()
+                .eq(DictData::getTypeCode, typeCode).orderByAsc(DictData::getSort, DictData::getValue));
+    }
+
+    @Override
+    @Transactional
+    public DictOption createOption(String typeCode, String name, Integer sort, String what) {
+        lockType(typeCode);
+        String label = name.strip();
+        List<DictData> options = listOptions(typeCode);
+        ensureLabelUnique(options, label, null, what);
+        DictDataSaveReq req = new DictDataSaveReq();
+        req.setTypeCode(typeCode);
+        req.setLabel(label);
+        req.setValue("CUSTOM_" + java.util.UUID.randomUUID().toString().replace("-", ""));
+        req.setSort(sort == null ? options.stream().mapToInt(DictData::getSort).max().orElse(0) + 1 : sort);
+        create(req);
+        return new DictOption(label, req.getValue(), 1);
+    }
+
+    @Override
+    @Transactional
+    public void updateOption(String typeCode, String value, String name, int sort, String what) {
+        lockType(typeCode);
+        String label = name.strip();
+        List<DictData> options = listOptions(typeCode);
+        option(options, value);
+        ensureLabelUnique(options, label, value, what);
+        dictDataMapper.update(new DictData(), new LambdaUpdateWrapper<DictData>()
+                .eq(DictData::getTypeCode, typeCode).eq(DictData::getValue, value)
+                .set(DictData::getLabel, label).set(DictData::getSort, sort));
+        dictCache.evictAfterCommit(typeCode);
+    }
+
+    @Override
+    @Transactional
+    public void setOptionStatus(String typeCode, String value, int status) {
+        lockType(typeCode);
+        DictData item = option(listOptions(typeCode), value);
+        if (Boolean.TRUE.equals(item.getBuiltin()) && status == 0) {
+            throw new BizException("「" + item.getLabel() + "」是内置项，不能停用");
+        }
+        dictDataMapper.update(new DictData(), new LambdaUpdateWrapper<DictData>()
+                .eq(DictData::getTypeCode, typeCode).eq(DictData::getValue, value)
+                .set(DictData::getStatus, status));
+        dictCache.evictAfterCommit(typeCode);
+    }
+
+    /** 和 findOrCreateOption 锁同一行：同类型新增、改名串行，避免两个请求同时建出同名部位。 */
+    private void lockType(String typeCode) {
+        DictType type = dictTypeMapper.selectOne(new LambdaQueryWrapper<DictType>()
+                .eq(DictType::getCode, typeCode).last("FOR UPDATE"));
+        if (type == null || type.getStatus() != 1) throw new BizException(400, "字典类型不存在或已停用");
+    }
+
+    private static DictData option(List<DictData> options, String value) {
+        return options.stream().filter(o -> o.getValue().equals(value)).findFirst()
+                .orElseThrow(() -> new BizException(404, "字典项不存在: " + value));
+    }
+
+    private static void ensureLabelUnique(List<DictData> options, String label, String excludeValue, String what) {
+        if (options.stream().anyMatch(o -> !o.getValue().equals(excludeValue) && label.equals(o.getLabel().strip()))) {
+            throw new BizException(what + "「" + label + "」已经有了");
+        }
+    }
+
+    @Override
     @Transactional
     public Long create(DictDataSaveReq req) {
         DictType type = typeOf(req.getTypeCode());
