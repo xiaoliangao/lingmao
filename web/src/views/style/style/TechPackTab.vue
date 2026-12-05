@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import ThumbImage from '@/components/ThumbImage.vue'
-import { computed, h, reactive, ref, watch } from 'vue'
+import { computed, h, nextTick, reactive, ref, watch } from 'vue'
 import { useRoute } from 'vue-router'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { techPackApi } from '@/api/techpack'
@@ -28,6 +28,7 @@ import {
   type CostMode,
   type CostRow,
   type PackFileForm,
+  type PublishProblem,
   type TechPackAction,
   type TechPackBrief,
   type TechPackCost,
@@ -58,6 +59,8 @@ import TechPackFiles from './TechPackFiles.vue'
  * - 参考单价、单件成本、加工费、核价都按 techpack:cost:query 控制；无权保存省略财务字段
  * - 核价按上次保存的算（01 §6），改了没保存时提示一句
  * - 工艺单是上传的文件（RFC 011）：TechPackFiles；物料清单能从甲方的 BOM 表导入：BomImportDialog
+ * - 生效前检查（RFC 026 §1）：能生效的人看草稿时，版本信息下面一条"生效前还差 N 处"，按上次保存的内容查（打开、保存后重查）；
+ *   点物料清单的那一条跳到那一行、闪一下。改了没保存时只列不跳（行号可能已经变了）
  */
 const props = defineProps<{
   styleId: string
@@ -188,6 +191,48 @@ async function loadCost(packId: string, colorId?: string) {
 
 const packRequest = useLatestRequest()
 let loadedPackRead: ReturnType<typeof packRequest.begin> | undefined
+// ---------- 生效前检查（RFC 026 §1） ----------
+/** null = 不查（不是草稿、不能生效、还没查回来） */
+const publishCheck = ref<PublishProblem[] | null>(null)
+const PROBLEMS_SHOWN = 5
+const showAllProblems = ref(false)
+let checkSeq = 0
+async function loadPublishCheck(d: TechPackDetail) {
+  const seq = ++checkSeq
+  publishCheck.value = null
+  showAllProblems.value = false
+  if (d.status !== 'DRAFT' || !d.actions.includes('publish')) return
+  try {
+    const problems = await techPackApi.publishCheck(d.id, { silent: true })
+    if (seq === checkSeq && detail.value?.id === d.id) publishCheck.value = problems
+  } catch {
+    // 只是提前提醒，查不到就不出；点生效时后端照样查
+  }
+}
+const shownProblems = computed(() => (showAllProblems.value ? publishCheck.value ?? [] : (publishCheck.value ?? []).slice(0, PROBLEMS_SHOWN)))
+/** 改了没保存：行号可能和页面上的对不上，只列不跳 */
+const problemRowItem = (p: PublishProblem) => (p.row > 0 && !guard.dirty.value ? bomOrdered.value[p.row - 1] : undefined)
+function problemText(p: PublishProblem) {
+  if (p.row <= 0) return p.message
+  const item = problemRowItem(p)
+  return item ? `第 ${p.row} 行 ${item.materialName}：${p.message}` : `第 ${p.row} 行：${p.message}`
+}
+const tpRoot = ref<HTMLElement>()
+const flashBomId = ref<string | null>(null)
+let flashTimer: ReturnType<typeof setTimeout> | undefined
+async function gotoProblem(p: PublishProblem) {
+  const item = problemRowItem(p)
+  if (!item) return
+  subTab.value = 'bom'
+  bomView.value = 'bom'
+  flashBomId.value = item.id
+  await nextTick()
+  tpRoot.value?.querySelector(`.bom-row-${CSS.escape(item.id)}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
+  clearTimeout(flashTimer)
+  flashTimer = setTimeout(() => { flashBomId.value = null }, 2400)
+}
+const bomRowClass = ({ row }: { row: BomItem }) => `bom-row-${row.id}${row.id === flashBomId.value ? ' bom-flash' : ''}`
+
 async function loadPack(packId: string) {
   const read = packRequest.begin()
   costRequest.cancel()
@@ -208,6 +253,7 @@ async function loadPack(packId: string) {
     loadedPackRead = read
     viewColorId.value = d.colors[0]?.id
     hydrateDraft(d)
+    void loadPublishCheck(d)
     void loadCost(packId, costColorId.value && d.colors.some((c) => c.id === costColorId.value) ? costColorId.value : d.colors[0]?.id)
   } catch (e) {
     if (!read.current()) return
@@ -425,6 +471,7 @@ async function publishPack() {
   } catch (e) {
     if (!(e instanceof ApiError)) throw e
     showSilentError(e)
+    if (Array.isArray(e.data) && e.data.every((p) => typeof (p as PublishProblem).message === 'string')) publishCheck.value = e.data as PublishProblem[]
     reloadOnConflict(e, () => loadPack(d.id))
   } finally {
     saving.value = false
@@ -865,7 +912,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
 </script>
 
 <template>
-  <div v-loading="loading" class="tp-wrap">
+  <div ref="tpRoot" v-loading="loading" class="tp-wrap">
     <BlankState v-if="overview && !overview.packs.length" title="还没有资料包：生产 BOM 生效后才能下订单">
       <el-button v-if="canCreate" type="primary" @click="createPack">建生产 BOM</el-button>
     </BlankState>
@@ -926,6 +973,24 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
           <span v-else-if="activeBrief?.versionNote" class="dim">说明：{{ activeBrief.versionNote }}</span>
         </div>
 
+        <div v-if="publishCheck && publishCheck.length" class="publish-check" data-testid="publish-check">
+          <div class="pc-head">
+            <strong>生效前还差 {{ publishCheck.length }} 处</strong>
+            <span v-if="guard.dirty.value" class="dim">按上次保存的内容查的，改了的保存后再查</span>
+            <span v-else class="dim">点物料清单的那一条跳过去</span>
+          </div>
+          <ul class="pc-list">
+            <li v-for="(p, i) in shownProblems" :key="i">
+              <button v-if="problemRowItem(p)" type="button" class="link-btn" @click="gotoProblem(p)">{{ problemText(p) }}</button>
+              <span v-else>{{ problemText(p) }}</span>
+            </li>
+          </ul>
+          <button v-if="publishCheck.length > PROBLEMS_SHOWN" type="button" class="link-btn pc-more" @click="showAllProblems = !showAllProblems">
+            {{ showAllProblems ? '收起' : `还有 ${publishCheck.length - PROBLEMS_SHOWN} 处，展开` }}
+          </button>
+        </div>
+        <p v-else-if="publishCheck" class="publish-ok" data-testid="publish-ok">生效前检查都过了<template v-if="guard.dirty.value">（按上次保存的内容）</template></p>
+
         <el-tabs v-model="subTab" :inert="saving || loading">
           <!-- 物料清单 -->
           <el-tab-pane :label="`物料清单（${draft.bomItems.length}）`" name="bom">
@@ -964,7 +1029,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
             <template v-if="bomView === 'bom'">
             <section v-for="blk in bomBlocks" :key="blk.owner" class="bom-block" :data-testid="`bom-block-${blk.owner}`">
             <h4 class="bom-block-title">{{ blk.title }} <span class="dim">{{ blk.rows.length }} 行<template v-if="editable && !blk.editable"> · 你没有这一块的权限，只能看</template></span></h4>
-            <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
+            <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" :row-class-name="bomRowClass" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
               <el-table-column v-if="blk.editable" type="selection" width="36" />
               <el-table-column type="expand" width="32">
                 <template #default="{ row }">
@@ -1333,6 +1398,55 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
   display: flex;
   flex-wrap: wrap;
   gap: 6px;
+}
+
+.publish-check {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--lm-pending-text);
+  background: var(--lm-pending-bg);
+  border: 1px solid var(--lm-pending-line);
+  border-radius: var(--lm-radius);
+}
+
+.publish-check .pc-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+
+.publish-check .pc-head .dim {
+  color: var(--lm-ink-2);
+}
+
+.publish-check .pc-list {
+  margin: 6px 0 0;
+  padding-left: 18px;
+  color: var(--lm-ink);
+}
+
+.publish-check .pc-list li + li {
+  margin-top: 2px;
+}
+
+.publish-check .link-btn {
+  text-align: left;
+}
+
+.publish-check .pc-more {
+  margin-top: 4px;
+}
+
+.publish-ok {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--lm-done-text);
+}
+
+:deep(.el-table__row.bom-flash > td.el-table__cell) {
+  background: var(--lm-pending-bg) !important;
+  transition: background 0.3s;
 }
 
 .pack-meta {

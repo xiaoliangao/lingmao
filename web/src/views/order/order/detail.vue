@@ -49,6 +49,7 @@ const orderChangeApi = bindCompanyApi(orderChangeApiBase, () => detail.value?.co
  * - 状态动作都走 runDocAction：1002 时重新取详情（拿新 version），作废不要原因
  * - 齐料、变更单列表是另取的：取不到只是那一块空着，详情照常
  * - ?tab= 跟着地址变（只认自己这一页）；排单成功切到"下游单据"
+ * - 能提交、又有款的资料包还没生效（RFC 026 §2）：顶上一条提醒，款号链到它的资料包页签；回到这个页签时重新取，生效了就没了
  */
 const route = useRoute()
 const router = useRouter()
@@ -165,6 +166,9 @@ async function refresh() {
   logRef.value?.reload()
   refsRef.value?.reload()
 }
+
+/** 资料包还没生效的款（RFC 026 §2）：草稿、驳回的单提交前提醒；审过的单锁了版本，不看 */
+const packMissing = computed(() => (detail.value?.styles ?? []).filter((st) => st.techPackVersion == null && st.currentPackVersion == null))
 
 // ---------- 标题下一行 ----------
 const approved = computed(() => !!detail.value && ['APPROVED', 'RUNNING', 'DONE', 'CLOSED'].includes(detail.value.status))
@@ -343,6 +347,12 @@ function openKitting() {
           <el-button v-if="canViewChanges" size="small" @click="router.push(`/order-changes/${detail.pendingChange.id}`)">去看</el-button>
         </div>
 
+        <div v-if="can('submit') && packMissing.length" class="pack-bar" data-testid="order-pack-missing">
+          {{ packMissing.length }} 个款的资料包还没生效，现在提交会被拦：
+          <router-link v-for="st in packMissing" :key="st.styleId" :to="`/styles/${st.styleId}?tab=techpack`" class="code">{{ st.styleCode }}</router-link>
+          <span class="dim">（生效以后回来，这里自动刷新）</span>
+        </div>
+
         <p class="sub num">
           {{ formatQty(detail.totalQty) }} 件<template v-if="canSeeOrderPrice"> · {{ detail.currency }} {{ formatMoney(detail.totalAmount) }}</template> ·
           {{ approved && detail.commitDate ? '承诺交期' : '要求交期' }} {{ formatDate(dueDate) }}
@@ -362,7 +372,7 @@ function openKitting() {
                   <strong>{{ st.styleName }}</strong>
                   <StatusTag v-if="st.techPackVersion != null" tone="progress">V{{ st.techPackVersion }} 已锁定</StatusTag>
                   <span v-else-if="st.currentPackVersion != null" class="dim">资料包 V{{ st.currentPackVersion }}</span>
-                  <span v-else class="danger">资料包未生效</span>
+                  <span v-else class="danger">资料包未生效<router-link :to="`/styles/${st.styleId}?tab=techpack`" class="pack-link">去资料包</router-link></span>
                 </span>
                 <span class="st-sum num"><template v-if="canSeeOrderPrice">{{ priceText(st) }} · </template>{{ formatQty(st.qty) }} 件<template v-if="canSeeOrderPrice && st.amount != null"> · {{ formatMoney(st.amount) }}</template></span>
               </div>
@@ -561,6 +571,30 @@ function openKitting() {
 
 .warn {
   color: var(--lm-pending-text);
+}
+
+.pack-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 10px;
+  align-items: baseline;
+  padding: 8px 12px;
+  margin-bottom: 12px;
+  font-size: 13px;
+  color: var(--lm-pending-text);
+  background: var(--lm-pending-bg);
+  border: 1px solid var(--lm-pending-line);
+  border-radius: var(--lm-radius);
+}
+
+.pack-bar .dim {
+  color: var(--lm-ink-2);
+}
+
+.pack-link {
+  margin-left: 8px;
+  font-size: 12px;
+  color: var(--lm-accent);
 }
 
 .danger {

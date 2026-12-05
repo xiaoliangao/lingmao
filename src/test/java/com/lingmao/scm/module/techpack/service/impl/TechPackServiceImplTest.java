@@ -9,6 +9,7 @@ import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.style.service.StyleService;
 import com.lingmao.scm.module.techpack.dto.TechPackCostForm;
 import com.lingmao.scm.module.techpack.dto.TechPackSaveReq;
+import com.lingmao.scm.module.techpack.dto.PublishProblem;
 import com.lingmao.scm.module.techpack.entity.PackStage;
 import com.lingmao.scm.module.techpack.entity.PackStatus;
 import com.lingmao.scm.module.techpack.entity.TechPack;
@@ -156,5 +157,32 @@ class TechPackServiceImplTest {
                     .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.STATE_CHANGED));
         }
         verify(packContent, never()).clear(any(Long.class), any(Boolean.class));
+    }
+
+    /** 规则（RFC 026 §1）：生效前检查照生效的规则查已保存的内容、一次列全，不改什么；不是草稿返回空清单，不去读物料清单 */
+    @Test
+    void publishCheck_listsDraftProblems_andSkipsOtherStatuses() {
+        TechPack draft = new TechPack();
+        draft.setId(9L);
+        draft.setStyleId(100L);
+        draft.setStatus(PackStatus.DRAFT);
+        draft.setStage(PackStage.PROD);
+        draft.setVersion(2);
+        when(techPackMapper.selectById(9L)).thenReturn(draft);
+        when(packOwners.context(draft)).thenReturn(PackFixtures.ctx());
+        when(packContent.loadBom(9L)).thenReturn(List.of());
+
+        assertThat(service.publishCheck(9L)).extracting(PublishProblem::message)
+                .containsExactly("V2 起要写本版说明", "物料清单是空的");
+        verify(techPackMapper, never()).updateById(any(TechPack.class));
+
+        TechPack effective = new TechPack();
+        effective.setId(10L);
+        effective.setStyleId(100L);
+        effective.setStatus(PackStatus.EFFECTIVE);
+        when(techPackMapper.selectById(10L)).thenReturn(effective);
+
+        assertThat(service.publishCheck(10L)).isEmpty();
+        verify(packContent, never()).loadBom(10L);
     }
 }

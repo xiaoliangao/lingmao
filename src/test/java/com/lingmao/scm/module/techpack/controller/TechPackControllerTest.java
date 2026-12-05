@@ -5,6 +5,7 @@ import com.lingmao.scm.module.system.dto.DictOption;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.PermissionService;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
+import com.lingmao.scm.module.techpack.dto.PublishProblem;
 import com.lingmao.scm.module.techpack.dto.TechPackCostVO;
 import com.lingmao.scm.module.techpack.service.TechPackCostService;
 import com.lingmao.scm.module.techpack.service.TechPackService;
@@ -92,6 +93,20 @@ class TechPackControllerTest {
                         .contentType(MediaType.APPLICATION_JSON).content("{\"versionLock\": 3}"))
                 .andExpect(jsonPath("$.code").value(403));
         verify(techPackService, never()).publish(anyLong(), anyInt());
+    }
+
+    /** 规则（RFC 026 §1）：生效前检查能看资料包的人就能查，原样返回问题清单；没有查看权限 403 */
+    @Test
+    void publishCheck_needsListPermission() throws Exception {
+        mockMvc.perform(get("/api/tech-packs/7/publish-check").with(loginAs("style:style:list")))
+                .andExpect(jsonPath("$.code").value(403));
+        verify(techPackService, never()).publishCheck(anyLong());
+
+        when(techPackService.publishCheck(7L)).thenReturn(List.of(new PublishProblem(3, "黑色还没配料")));
+        mockMvc.perform(get("/api/tech-packs/7/publish-check").with(loginAs("techpack:pack:list")))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].row").value(3))
+                .andExpect(jsonPath("$.data[0].message").value("黑色还没配料"));
     }
 
     /**

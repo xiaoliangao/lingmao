@@ -1,9 +1,9 @@
 <script setup lang="ts">
 import ThumbImage from '@/components/ThumbImage.vue'
 import { routeId } from '@/utils/entityId'
-import { computed, onMounted, reactive, ref, watch } from 'vue'
+import { computed, h, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { orderApi as orderApiBase } from '@/api/order'
 import BlankState from '@/components/BlankState.vue'
 import DataPick, { type PickedRows } from '@/components/DataPick.vue'
@@ -41,6 +41,8 @@ const orderApi = bindCompanyApi(orderApiBase, () => savedCompanyId.value ?? head
  *   顶上提示是哪几个。存的时候带 sourceOrderId。地址里就有原单，keep-alive 和本地草稿都按地址分，不会和别的新建串
  * - 存草稿 / 提交审核：新建成功后不管提交过没过，这张草稿已经有了——提交没过就转到它的编辑页再弹原因，
  *   不留在"新建"上（不然再点一次又建一张）。编辑页保存后记下新的 version，提交没过留在页上接着改
+ * - 有款不能下（资料包没生效、草稿款，RFC 026 §2）：那一块标红处带「去资料包」「去款式」（新页签打开，这张表单留着）；
+ *   点提交时先说哪几个款会被拦，给"存草稿"——提交了也是被后端拦下
  */
 const route = useRoute()
 const router = useRouter()
@@ -387,8 +389,36 @@ async function submit(orderId: string, ver: number): Promise<boolean> {
   }
 }
 
+/** 款不能下的地方去哪改：启用的款缺资料包去资料包页签，草稿款去款式；停用的没处去 */
+function problemLink(opt: OrderStyleOption) {
+  if (opt.status === 'ENABLED') return { to: `/styles/${opt.styleId}?tab=techpack`, label: '去资料包' }
+  if (opt.status === 'DRAFT') return { to: `/styles/${opt.styleId}`, label: '去款式' }
+  return null
+}
+
+/** 提交前：有款不能下就先说，给"存草稿"（提交了也是被拦）。返回 null = 不存了 */
+async function checkBeforeSubmit(): Promise<boolean | null> {
+  const bad = blocks.value.filter((b) => b.opt.problem)
+  if (!bad.length) return true
+  try {
+    await ElMessageBox.confirm(
+      h('div', [...bad.map((b) => h('p', `${b.opt.code}：${b.opt.problem}`)), h('p', { class: 'dim' }, '可以先存成草稿，改好以后再提交。')]),
+      `${bad.length} 个款现在不能下，提交会被拦`,
+      { confirmButtonText: '存草稿', cancelButtonText: '先不存', distinguishCancelAndClose: true },
+    )
+    return false
+  } catch {
+    return null
+  }
+}
+
 async function save(andSubmit: boolean) {
   if (!(await guard.waitForUploads())) return
+  if (andSubmit) {
+    const ok = await checkBeforeSubmit()
+    if (ok === null) return
+    andSubmit = ok
+  }
   const form = buildForm()
   if (!form) return
   saving.value = true
@@ -501,7 +531,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
             <ThumbImage v-if="b.opt.image" :src="b.opt.image.thumbUrl" alt="" class="thumb" />
             <span class="code">{{ b.opt.code }}</span>
             <strong>{{ b.opt.name }}</strong>
-            <span v-if="b.opt.problem" class="problem">{{ b.opt.problem }}</span>
+            <span v-if="b.opt.problem" class="problem">{{ b.opt.problem }}<router-link v-if="problemLink(b.opt)" :to="problemLink(b.opt)!.to" class="problem-link">{{ problemLink(b.opt)!.label }}</router-link></span>
             <span v-else-if="b.opt.currentPackVersion != null" class="dim">资料包 V{{ b.opt.currentPackVersion }}</span>
           </span>
           <span class="st-acts num">
@@ -646,6 +676,11 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
   font-size: 12px;
   font-weight: 400;
   color: var(--lm-danger-text);
+}
+
+.problem-link {
+  margin-left: 8px;
+  color: var(--lm-accent);
 }
 
 .line-controls {

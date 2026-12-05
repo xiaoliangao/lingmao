@@ -297,6 +297,16 @@ public class TechPackServiceImpl implements TechPackService {
     // ---------------------------------------------------------------- 动作
 
     @Override
+    public List<PublishProblem> publishCheck(long id) {
+        TechPack pack = getEntity(id);
+        if (pack.getStatus() != DRAFT) {
+            return List.of();
+        }
+        List<BomRow> bom = packContent.loadBom(id);
+        return PublishChecks.check(pack, packOwners.context(pack), bom, materials(bom), skus(bom));
+    }
+
+    @Override
     @Transactional
     public void publish(long id, int versionLock) {
         TechPack pack = lock(id);

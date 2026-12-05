@@ -40,7 +40,8 @@ export const mrpApi = {
   /** 备注：没关闭时随时能改 */
   updateRemark: (id: string, data: { version: number; remark: string | null }) => http.put<void>(`${mrpBase}/${id}/remark`, data),
   /** 确认：用最新的数再算一遍可用量，变了回 1000"可用量已变化，请重新计算" */
-  confirm: (id: string, body: DocActionReq) => http.post<void>(`${mrpBase}/${id}/confirm`, body),
+  /** 确认。可用量变了回 1000"可用量已变化"，详情页传 { silent: true } 自己弹窗（RFC 026 §4） */
+  confirm: (id: string, body: DocActionReq, options?: RequestOptions) => http.post<void>(`${mrpBase}/${id}/confirm`, body, options),
   /** 关闭：占用释放，不能再生成采购单；reason 选填 */
   close: (id: string, body: DocActionReq) => http.post<void>(`${mrpBase}/${id}/close`, body),
   /** 重新算料：草稿就地重算（返回的还是这张）；已确认的另算一张草稿新单（返回新单），新单确认时这张才关闭 */

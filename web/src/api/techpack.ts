@@ -3,7 +3,7 @@ import type { DictOption, FileVO, PageResult } from '@/types/system'
 import type { OcrTask } from '@/types/ocr'
 import type { DocLog } from '@/types/biz'
 import type {
-  BomDefault, BomDefaultReq, BomImport, ExcelBook, PackFile, StyleCostQuery, StyleCostRow,
+  BomDefault, BomDefaultReq, BomImport, ExcelBook, PackFile, PublishProblem, StyleCostQuery, StyleCostRow,
   TechPackCost, TechPackDetail, TechPackOverview, TechPackSaveForm,
 } from '@/types/techpack'
 import type { PageParams } from './system'
@@ -35,6 +35,8 @@ export const techPackApi = {
    * 出错自己用 showBizError 弹清单（照供应商"申请准入"的写法）
    */
   publish: (id: string, versionLock: number, options?: RequestOptions) => http.post<void>(`${base}/${id}/publish`, { versionLock }, options),
+  /** 生效前检查（RFC 026 §1）：照生效的规则查已保存的内容，返回还要改的地方；不是草稿返回 [] */
+  publishCheck: (id: string, options?: RequestOptions) => http.get<PublishProblem[]>(`${base}/${id}/publish-check`, undefined, options),
   /** 修订：复制出下一版草稿，返回新 id */
   revise: (id: string) => http.post<string>(`${base}/${id}/revise`),
   /** 几行 BOM 的默认值（供应商、损耗、来源、参考单价……），按请求的顺序返回 */

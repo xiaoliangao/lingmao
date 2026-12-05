@@ -17,6 +17,7 @@ import com.lingmao.scm.module.techpack.dto.BomImportTableReq;
 import com.lingmao.scm.module.techpack.dto.BomImportVO;
 import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
+import com.lingmao.scm.module.techpack.dto.PublishProblem;
 import com.lingmao.scm.module.techpack.dto.TechPackCostVO;
 import com.lingmao.scm.module.techpack.dto.TechPackCreateReq;
 import com.lingmao.scm.module.techpack.dto.TechPackDetailVO;
@@ -114,6 +115,13 @@ public class TechPackController extends IdempotencyReplayGuard {
     public R<Void> delete(@PathVariable("id") long id) {
         techPackService.delete(id);
         return R.ok();
+    }
+
+    @Operation(summary = "生效前检查：照生效的规则查这一版已保存的内容，返回还要改的地方（row 是物料清单第几行，0 是整版）；不是草稿返回空清单")
+    @GetMapping("/{id:\\d+}/publish-check")
+    @PreAuthorize("hasAuthority('techpack:pack:list')")
+    public R<List<PublishProblem>> publishCheck(@PathVariable("id") long id) {
+        return R.ok(techPackService.publishCheck(id));
     }
 
     @Operation(summary = "生效（检查没通过 1000，data 是问题清单；旧的已生效版作废）")

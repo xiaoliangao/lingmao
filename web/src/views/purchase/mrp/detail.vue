@@ -15,7 +15,7 @@ import { useUserStore } from '@/stores/user'
 import DocNoticesBanner from '@/components/doc/DocNoticesBanner.vue'
 import DocRefs from '@/components/doc/DocRefs.vue'
 import MoreActions, { type MoreItem } from '@/components/doc/MoreActions.vue'
-import { isItem, reloadOnConflict } from '@/components/doc/docUtils'
+import { isItem, reloadOnConflict, showSilentError } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useTabsStore } from '@/stores/tabs'
 import type { FileVO } from '@/types/system'
@@ -34,7 +34,8 @@ const purchaseApi = bindCompanyApi(purchaseApiBase, () => detail.value?.companyI
  * 算料单详情（/mrp/:id，docs/api/03 §1.4、§3.2、§4）。
  * - 页头：确认、生成采购单（对勾的行）；重新算料、关闭、删除在"更多"里
  * - 草稿里改格子：失焦调 updateItem，用返回的整张换掉（version 也换）；已确认的只有供应商能换（这一行还没转完）
- * - 确认（或生成采购单时自动确认）回 1000"可用量已变化"：出黄条，给"重新算料"按钮
+ * - 确认（或生成采购单时自动确认）回 1000"可用量已变化"（RFC 026 §4）：弹窗说为什么、给"重新算料"；黄条留着，
+ *   黄条在时"确认""生成采购单"灰掉（再点也是同一个错，12-04 试用时连点了 5 次）
  * - 生成采购单前先在前端拦：勾的行里没选供应商、供应商不是合作中的，标红这几行
  * - "本次用在途""赶不上的在途"点了展开那一行，看用的是哪几张采购单
  * - 1002（别人刚改过、有了重新算料的草稿）：重新取详情
@@ -105,11 +106,34 @@ onActivated(() => {
 /** 别的动作出错：1002 重新取，别的照常抛（消息 request.ts 弹过了） */
 function onActionError(e: unknown) {
   if (reloadOnConflict(e, refresh)) return
-  if (e instanceof ApiError && e.code === ErrorCode.BIZ && e.message.includes('可用量已变化')) {
-    staleAvail.value = true
+  throw e
+}
+
+const isStale = (e: unknown) => e instanceof ApiError && e.code === ErrorCode.BIZ && e.message.includes('可用量已变化')
+const STALE_TEXT = '算好以后，库存、在途或别的算料单变了（比如有新的采购单审核了），这张的数已经不准，要按现在的数重新算一遍，才能确认、生成采购单。'
+
+/** 确认、生成采购单静默调的出错：可用量变了弹窗问要不要重新算料，别的照常弹消息、1002 重新取 */
+async function onSilentActionError(e: unknown) {
+  if (!(e instanceof ApiError)) throw e
+  if (!isStale(e)) {
+    showSilentError(e)
+    reloadOnConflict(e, refresh)
     return
   }
-  throw e
+  staleAvail.value = true
+  if (!can('recalc')) {
+    await ElMessageBox.alert(`${STALE_TEXT}你没有重新算料的权限，请有权限的人来算。`, '可用量变了', { confirmButtonText: '知道了' }).catch(() => undefined)
+    return
+  }
+  try {
+    await ElMessageBox.confirm(h('div', [h('p', STALE_TEXT), h('p', '重新算料以后，手改过的格子都按新算的来。')]), '可用量变了，要重新算料', {
+      confirmButtonText: '重新算料',
+      cancelButtonText: '先不算',
+    })
+  } catch {
+    return
+  }
+  await recalc({ confirmed: true })
 }
 
 // ---------- 改格子、删行、备注 ----------
@@ -168,21 +192,23 @@ async function confirmCalc() {
   if (!d) return
   working.value = true
   try {
-    await mrpApi.confirm(id, { version: d.version })
+    await mrpApi.confirm(id, { version: d.version }, { silent: true })
     staleAvail.value = false
     ElMessage.success(`${d.no} 确认了：用的库存、在途算占着了`)
     await refresh()
   } catch (e) {
-    onActionError(e)
+    working.value = false
+    await onSilentActionError(e)
   } finally {
     working.value = false
   }
 }
 
-async function recalc() {
+/** confirmed：可用量变了的弹窗里已经问过了，不再问一遍 */
+async function recalc(opts?: { confirmed?: boolean }) {
   const d = detail.value
   if (!d) return
-  if (d.status === 'DRAFT') {
+  if (d.status === 'DRAFT' && !opts?.confirmed) {
     try {
       await ElMessageBox.confirm('按现在的订单、库存、在途重算这一张，手改过的数都不要了。', `重新算料 ${d.no}`, {
         confirmButtonText: '重新算料',
@@ -273,7 +299,7 @@ async function toPurchase() {
   }
   working.value = true
   try {
-    const created = await purchaseApi.fromMrp({ calcId: id, itemIds: selected.value.map((r) => r.id), version: d.version })
+    const created = await purchaseApi.fromMrp({ calcId: id, itemIds: selected.value.map((r) => r.id), version: d.version }, { silent: true })
     tableRef.value?.clearSelection()
     ElMessage.success({
       message: h('span', [
@@ -288,7 +314,8 @@ async function toPurchase() {
     bottomTab.value = 'refs'
     await refresh()
   } catch (e) {
-    onActionError(e)
+    working.value = false
+    await onSilentActionError(e)
   } finally {
     working.value = false
   }
@@ -323,8 +350,8 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
         <span v-if="detail.closeReason" class="dim small">{{ MRP_CLOSE_REASON_LABEL[detail.closeReason] }}</span>
       </template>
       <template v-if="detail" #actions>
-        <el-button v-if="can('confirm')" :loading="working" @click="confirmCalc">确认</el-button>
-        <el-button v-if="can('toPurchase')" type="primary" :loading="working" :disabled="!selected.length" @click="toPurchase">
+        <el-button v-if="can('confirm')" :loading="working" :disabled="staleAvail" @click="confirmCalc">确认</el-button>
+        <el-button v-if="can('toPurchase')" type="primary" :loading="working" :disabled="!selected.length || staleAvail" @click="toPurchase">
           生成采购单{{ selected.length ? `（${selected.length}）` : '' }}
         </el-button>
         <MoreActions :items="moreItems" @command="onMore" />
@@ -339,13 +366,13 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
       <div class="body">
         <DocNoticesBanner :pending-count="detail.pendingNotices" :load="loadNotices" :handle="handleNotice" @handled="refresh">
           <template #actions>
-            <el-button v-if="can('recalc')" size="small" :loading="working" @click="recalc">重新算料</el-button>
+            <el-button v-if="can('recalc')" size="small" :loading="working" @click="recalc()">重新算料</el-button>
           </template>
         </DocNoticesBanner>
 
         <div v-if="staleAvail" class="warn-bar">
-          <span>可用量已变化（别人刚确认了一张算料单，或库存、在途变了），要重新算料</span>
-          <el-button v-if="can('recalc')" size="small" :loading="working" @click="recalc">重新算料</el-button>
+          <span>可用量变了（有采购单审核、别的算料单确认，或库存变了），这张的数不准了：重新算料以后才能确认、生成采购单</span>
+          <el-button v-if="can('recalc')" size="small" :loading="working" @click="recalc()">重新算料</el-button>
         </div>
         <div v-if="detail.nextCalcId" class="warn-bar">
           <span>已经重新算料成 <router-link :to="`/mrp/${detail.nextCalcId}`" class="code">{{ detail.nextCalcNo }}</router-link>（草稿），那张确认后这张自动关闭</span>

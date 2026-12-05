@@ -28,6 +28,7 @@ import { sizeGroupLabel } from './sizeGroupLabel'
 /**
  * 新建、编辑款式（/styles/new、/styles/:id/edit，RFC 005 §9）：字段多，整页表单，照原型 StyleForm 的分组。
  * - 款号：新建时选"自动编号"（大类 + 今天 + 设计师编号 + 2 位流水，保存时才取号，这里只是预览）或"手填"；建好不改
+ *   预览编不出来（没选设计师、设计师没编号、品类没填编码……）时保存前就拦在款号上，旁边给「改成手填」（RFC 026 §3；样衣转款也走这里）
  * - 大类进了款号，建好不改；已经生成 SKU 的不能换尺码组（后端也拦）
  * - 新建时带颜色（每个颜色一张图，RFC 023 §12）和一组价格（RFC 023 §14）：按 颜色 × 尺码组 当场生成 SKU，都带上这组价格。
  *   编辑时颜色、图片、价格在详情页改。主力面料、吊牌品名、设计附件、款式上的价格去掉了（RFC 023 §8–10、§14）
@@ -279,7 +280,12 @@ const MANUAL_CODE = /^[A-Z0-9-]{3,20}$/
 const rules: FormRules = {
   code: [{
     validator: (_rule, _value, callback) => {
-      if (editing || form.codeMode !== 'MANUAL') return callback()
+      if (editing) return callback()
+      if (form.codeMode === 'AUTO') {
+        // 编不出款号（没选设计师、设计师没编号、品类没填编码……）：保存前就拦在这里，不用点了保存才报（RFC 026 §3）。还在算的不拦，后端照样查
+        if (form.styleClass && !preview.loading && preview.error) return callback(new Error('自动编不出款号：照上面说的改，或者改成手填'))
+        return callback()
+      }
       const code = (form.code ?? '').trim().toUpperCase()
       if (!code) return callback(new Error('请填款号，或者改成自动编号'))
       if (!MANUAL_CODE.test(code)) return callback(new Error('款号只能是 3-20 位的字母、数字和横杠'))
@@ -295,6 +301,9 @@ const rules: FormRules = {
   season: [{ required: true, message: '请选择季节', trigger: 'change' }],
   sizeGroupId: [{ required: true, message: '请选择尺码组', trigger: 'change' }],
 }
+
+// 预览变了、改成手填了：款号上那条"编不出款号"作废，下次保存再查
+watch([() => preview.error, () => form.codeMode], () => formRef.value?.clearValidate('code'))
 
 const saving = ref(false)
 
@@ -373,7 +382,7 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
     </BlankState>
 
     <div v-else class="page">
-      <el-form ref="formRef" v-loading="!loaded" :model="form" :rules="rules" label-position="top" class="style-form">
+      <el-form ref="formRef" v-loading="!loaded" :model="form" :rules="rules" label-position="top" scroll-to-error :scroll-into-view-options="{ block: 'center' }" class="style-form">
         <h3 class="sec">基本</h3>
         <div class="grid">
           <el-form-item label="款号" prop="code" class="code-item">
@@ -396,7 +405,10 @@ const title = computed(() => (editing ? `编辑款式 ${names.code}` : copyFrom 
                 <template v-if="preview.code">
                   保存时编号，大概是 <span class="code">{{ preview.code }}</span>（同时有人建就往后排）
                 </template>
-                <span v-else-if="preview.error" class="warn">{{ preview.error }}</span>
+                <template v-else-if="preview.error">
+                  <span class="warn">{{ preview.error }}</span>
+                  <el-button v-if="form.styleClass" link type="primary" size="small" class="to-manual" @click="form.codeMode = 'MANUAL'">改成手填</el-button>
+                </template>
                 <template v-else>正在算款号……</template>
               </p>
             </template>

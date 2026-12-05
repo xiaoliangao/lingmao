@@ -16,6 +16,7 @@ import com.lingmao.scm.module.techpack.dto.PackBrief;
 import com.lingmao.scm.module.techpack.dto.PackDraftVO;
 import com.lingmao.scm.module.techpack.dto.PackFileVO;
 import com.lingmao.scm.module.techpack.dto.PackRequirement;
+import com.lingmao.scm.module.techpack.dto.PublishProblem;
 import com.lingmao.scm.module.techpack.dto.TechPackDetailVO;
 import com.lingmao.scm.module.techpack.dto.TechPackOverviewVO;
 import com.lingmao.scm.module.techpack.dto.TechPackSaveReq;
@@ -55,6 +56,12 @@ public interface TechPackService {
      * versionLock 对不上、不是草稿 → 1002；款式停用 → 1000
      */
     void publish(long id, int versionLock);
+
+    /**
+     * 生效前检查（RFC 026 §1）：照生效的规则查这一版已保存的内容，返回还要改的地方，什么都不改。
+     * 不是草稿返回空清单；款式停用这种整版不能生效的不在这里报（生效时照样拦）
+     */
+    List<PublishProblem> publishCheck(long id);
 
     /** 修订：已生效版复制成下一版草稿，返回新 id。不是已生效 → 1002；已有草稿、款式停用 → 1000 */
     long revise(long id);
