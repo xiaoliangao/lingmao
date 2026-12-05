@@ -15,8 +15,9 @@ import type { BatchAction, BatchResult, BatchTable } from './batchBar'
  *   </el-table>
  *   <el-pagination … />
  *   <BatchBar :rows="selected" :table="tableRef" :actions="batchActions" @done="load">
- *     <el-button size="small" @click="exportSelected">导出选中</el-button>     插槽：不是逐条调的操作
+ *     <el-button size="small" @click="exportSelected">导出选中</el-button>     插槽：不是逐条调的操作（排在按钮后面）
  *   </BatchBar>
+ *   排在按钮前面的放 #before 插槽（款式 SKU 的"设价"，RFC 024 §10）
  *
  *   const tableRef = ref<TableInstance>()                          import type { TableInstance } from 'element-plus'
  *   const selected = ref<Material[]>([])
@@ -154,6 +155,7 @@ defineExpose({ run })
       <template v-else>已选 <b>{{ rows.length }}</b> {{ unit }}</template>
     </span>
     <span class="sep" />
+    <slot name="before" :rows="rows" :running="!!running" />
     <el-button v-for="action in shown" :key="action.label" size="small" :disabled="!!running" @click="run(action)">
       {{ action.label }}
     </el-button>

@@ -130,7 +130,8 @@ export const styleApi = {
   /** 批量设价：这几个 SKU 一起改，prices 里有的键才改（RFC 023 §13）；返回改了几个 */
   setSkuPrices: (id: string, skuIds: string[], prices: SkuPricePatch) =>
     http.put<number>(`${base}/${id}/skus/prices`, { skuIds, prices }),
-  removeSku: (id: string, skuId: string) => http.delete<void>(`${base}/${id}/skus/${skuId}`),
-  enableSku: (id: string, skuId: string) => http.post<void>(`${base}/${id}/skus/${skuId}/enable`),
-  disableSku: (id: string, skuId: string) => http.post<void>(`${base}/${id}/skus/${skuId}/disable`),
+  /** options：批量条逐条调时传 { silent: true }，失败由批量条汇总 */
+  removeSku: (id: string, skuId: string, options?: RequestOptions) => http.delete<void>(`${base}/${id}/skus/${skuId}`, options),
+  enableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/skus/${skuId}/enable`, undefined, options),
+  disableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/skus/${skuId}/disable`, undefined, options),
 }

@@ -5,6 +5,8 @@ import { styleApi, type SkuPricePatch } from '@/api/style'
 import { SKU_PRICES, type SkuPrices, type StyleColor, type StyleDetail, type StyleSku } from '@/types/style'
 import type { FileVO } from '@/types/system'
 import ImageUpload from '@/components/ImageUpload.vue'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction } from '@/components/batchBar'
 import StatusTag from '@/components/StatusTag.vue'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { formatPrice } from '@/utils/format'
@@ -16,8 +18,10 @@ import SkuPriceFields from './SkuPriceFields.vue'
  * 款式详情的"颜色尺码"页签（RFC 005 §9，RFC 023 §12–§14）。
  * - 颜色：每个颜色一张图（同一颜色的 SKU 共用，主图取第一个有图的颜色），能换不能删；加颜色时一起传图。
  * - 上面两排块：颜色、尺码。点亮几个 = 筛 SKU 表，"生成 SKU"只补点亮的颜色 × 尺码里还没有的；都不点 = 全部。
- * - SKU 表：7 种价格（成本价看权限）；条码在格子里改，价格点"改"。按块、SKU 码筛好以后"批量设价"改筛出来的全部，
- *   勾了几行就只改勾的（用户 12-04 定：甲方说的"一键同步价格"就是这个）。
+ * - SKU 表：7 种价格（成本价看权限）；条码在格子里改，价格点"改"。按块、SKU 码筛好以后"批量设价"改筛出来的全部
+ *   （用户 12-04 定：甲方说的"一键同步价格"就是这个）。
+ * - 勾了几行，底下出批量条（RFC 024 §10）：设价、启用、停用、删除，只改勾的；只做能做的（停用的才启用……），
+ *   没成功的列原因、留着勾。要整个尺码、整个颜色一起停用：点亮它，表头勾全部，点"停用"。
  *
  *   <StyleSkusTab :style-id="id" :detail="s" :skus="skus" :can-edit :can-remove @changed="refresh" />
  */
@@ -145,9 +149,23 @@ async function generate() {
   }
 }
 
-// ---------- 勾选、批量设价 ----------
+// ---------- 勾选、批量设价、批量启用停用删除 ----------
 const checked = ref<StyleSku[]>([])
 const tableRef = ref()
+/** 批量条上逐条调单条接口的（设价是一个批量接口，放插槽里） */
+const batchActions = computed<BatchAction<StyleSku>[]>(() => [
+  ...(props.canEdit ? [
+    { label: '启用', can: (k: StyleSku) => k.status !== 1, run: (k: StyleSku, o) => styleApi.enableSku(props.styleId, k.id, o) },
+    {
+      label: '停用', can: (k: StyleSku) => k.status === 1, run: (k: StyleSku, o) => styleApi.disableSku(props.styleId, k.id, o),
+      confirm: '停用后订单里选不到这些 SKU，已有的订单照常生产；随时可以启用。',
+    },
+  ] satisfies BatchAction<StyleSku>[] : []),
+  ...(props.canRemove ? [{
+    label: '删除', danger: true, run: (k: StyleSku, o) => styleApi.removeSku(props.styleId, k.id, o),
+    confirm: '删除以后找不回来，可以再点「生成 SKU」补上。已经下过订单、录过价格的删不掉，会列出来，请改成停用。',
+  }] satisfies BatchAction<StyleSku>[] : []),
+])
 const targets = computed(() => (checked.value.length ? checked.value : filtered.value))
 const emptyPrices = (): SkuPrices => ({ tagPrice: null, listPrice: null, costPrice: null, agentPrice: null, barePrice: null, baseSalePrice: null, guidePrice: null })
 const batch = reactive({ open: false, prices: emptyPrices(), clear: [] as (keyof SkuPrices)[] })
@@ -303,7 +321,7 @@ const emptyText = computed(() => (props.skus.length ? '没有符合条件的 SKU
       </div>
     </div>
 
-    <h4 class="sec">SKU<span class="dim">点亮颜色、尺码 = 筛下面的表；生成、批量设价都按筛出来的</span></h4>
+    <h4 class="sec">SKU<span class="dim">点亮颜色、尺码 = 筛下面的表，生成、批量设价都按筛出来的；勾上几行，底下出批量操作</span></h4>
     <div class="chips-row">
       <span class="chips-label">颜色</span>
       <button v-for="c in enabledColors" :key="c.colorId" type="button" class="chip" :class="{ on: litColors.includes(c.colorId) }" @click="toggle('color', c.colorId)">
@@ -324,14 +342,14 @@ const emptyText = computed(() => (props.skus.length ? '没有符合条件的 SKU
         :title="litColors.length || litSizes.length ? '点亮的颜色 × 尺码里还没有的' : '启用的颜色 × 尺码组里还没有的'" @click="generate">
         {{ toGenerate ? `生成 SKU（新增 ${toGenerate} 个）` : 'SKU 都有了' }}
       </el-button>
-      <el-button v-if="canEdit" size="small" type="primary" :disabled="!targets.length" @click="openBatch">
-        批量设价（{{ checked.length ? `勾选的 ${checked.length} 个` : filtering ? `筛出的 ${filtered.length} 个` : `全部 ${skus.length} 个` }}）
+      <el-button v-if="canEdit && !checked.length" size="small" type="primary" :disabled="!targets.length" @click="openBatch">
+        批量设价（{{ filtering ? `筛出的 ${filtered.length} 个` : `全部 ${skus.length} 个` }}）
       </el-button>
     </div>
 
     <el-table ref="tableRef" :data="filtered" row-key="id" scrollbar-always-on :row-class-name="({ row }) => (row.status === 1 ? '' : 'off')"
       :empty-text="emptyText" @selection-change="(rows: StyleSku[]) => (checked = rows)">
-      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" />
+      <el-table-column v-if="canEdit || canRemove" type="selection" width="40" fixed="left" />
       <el-table-column label="SKU" width="180" class-name="code" prop="code" fixed="left" />
       <el-table-column label="颜色" min-width="100">
         <template #default="{ row }">
@@ -362,6 +380,12 @@ const emptyText = computed(() => (props.skus.length ? '没有符合条件的 SKU
         </template>
       </el-table-column>
     </el-table>
+
+    <BatchBar :rows="checked" :table="tableRef" :actions="batchActions" unit="个" @done="changed">
+      <template #before="{ running }">
+        <el-button v-if="canEdit" size="small" :disabled="running" @click="openBatch">设价</el-button>
+      </template>
+    </BatchBar>
 
     <el-dialog v-model="batch.open" :title="`批量设价 · ${targets.length} 个 SKU`" width="min(640px, 96vw)" append-to-body>
       <p class="dim small">填了的价格改成这个数，空着的不动；要把某种价格清掉，勾下面的"清空"。</p>
