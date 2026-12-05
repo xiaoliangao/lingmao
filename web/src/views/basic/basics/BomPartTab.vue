@@ -11,7 +11,7 @@ import { STATUS_OPTIONS, toggleStatus, type StatusFilter } from '../common'
 
 /**
  * 基础 › 部位（RFC 024 §7）：物料清单的部位（字典 bom_part）。物料清单里输入新部位也加到这里。
- * 能新增、改名（连同排序）、启用、停用；没有删除：BOM 行存的是部位的值，停用了下拉里不出，老的行照旧显示。
+ * 能新增、改名（连同排序）、启用、停用（内置的不能停用）；没有删除：BOM 行存的是部位的值，停用了下拉里不出，老的行照旧显示。
  * 部位不多（几十个），一次取全、页面上筛，不分页
  */
 const all = ref<BomPart[]>([])
@@ -95,7 +95,7 @@ async function toggle(row: BomPart) {
     <el-table-column prop="label" label="部位" min-width="160" />
     <el-table-column prop="sort" label="排序" width="90" class-name="num" />
     <el-table-column label="来源" width="100">
-      <template #default="{ row }">{{ row.builtin ? '系统预置' : '自己加的' }}</template>
+      <template #default="{ row }">{{ row.builtin ? '内置' : '自己加的' }}</template>
     </el-table-column>
     <el-table-column label="状态" width="90">
       <template #default="{ row }">
@@ -105,7 +105,7 @@ async function toggle(row: BomPart) {
     <el-table-column label="操作" width="140" align="right">
       <template #default="{ row }">
         <el-button v-perm="'basic:basics:edit'" link @click="openEdit(row as BomPart)">编辑</el-button>
-        <el-button v-perm="'basic:basics:edit'" link @click="toggle(row as BomPart)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
+        <el-button v-if="!(row.builtin && row.status === 1)" v-perm="'basic:basics:edit'" link @click="toggle(row as BomPart)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
       </template>
     </el-table-column>
   </el-table>

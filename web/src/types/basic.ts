@@ -283,7 +283,7 @@ export interface BomPart {
   sort: number
   /** 1 启用 0 停用：停用的下拉里不出，老的 BOM 行照旧显示 */
   status: EnableStatus
-  /** 系统预置的；也能改名、停用 */
+  /** 内置的（程序要用到的）：能改名，不能停用 */
   builtin: boolean
 }
 
