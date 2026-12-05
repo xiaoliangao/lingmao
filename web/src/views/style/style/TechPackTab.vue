@@ -1150,7 +1150,8 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
         <div class="pack-meta">
           <StatusTag :tone="PACK_STATUS[detail.status].tone">{{ PACK_STATUS[detail.status].label }}</StatusTag>
           <span v-if="detail.publishTime" class="dim">{{ detail.publishByName }} {{ formatDateTime(detail.publishTime) }} 生效</span>
-          <span v-if="canSeeCost && detail.unitCost != null" class="num">单件成本 <strong>¥{{ formatMoney(detail.unitCost) }}</strong></span>
+          <!-- 保存后的单件成本。物料清单页签不写：那一页顶上的成本卡按没保存的草稿算，两个数会对不上（RFC 031 §3） -->
+          <span v-if="canSeeCost && detail.unitCost != null && subTab !== 'bom'" class="num">单件成本 <strong>¥{{ formatMoney(detail.unitCost) }}</strong></span>
           <label class="inline-field">
             <span class="dim">排版利用率 %</span>
             <el-input-number v-if="editable" v-model="draft.utilPct" size="small" :min="0" :max="100" :precision="1" :controls="false" />
@@ -1238,8 +1239,9 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               </span>
             </div>
             <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" :row-class-name="bomRowClass" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
-              <el-table-column v-if="blk.editable" type="selection" width="36" />
-              <el-table-column type="expand" width="32">
+              <!-- 勾选、展开、#、部位、物料钉在左边，操作钉在右边：列多了横着滚时总看得到是哪一行（RFC 031 §3） -->
+              <el-table-column v-if="blk.editable" type="selection" width="36" fixed="left" />
+              <el-table-column type="expand" width="32" fixed="left">
                 <template #default="{ row }">
                   <div class="expand">
                     <div class="mini-scroll">
@@ -1272,22 +1274,18 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="#" width="48" class-name="num">
+              <el-table-column label="#" width="44" class-name="num" fixed="left">
                 <template #default="{ $index }">{{ bomStart(blk.owner) + $index + 1 }}</template>
               </el-table-column>
-              <el-table-column label="" width="48">
-                <template #default="{ row }">
-                  <ThumbImage v-if="row.image" :src="row.image.thumbUrl" alt="" class="thumb" />
-                </template>
-              </el-table-column>
-              <el-table-column label="部位" width="110">
+              <el-table-column label="部位" width="110" fixed="left">
                 <template #default="{ row }">
                   <BomPartSelect v-if="blk.editable" v-model="row.part" size="small" placeholder="选或输入部位" :class="{ missing: !row.part }" />
                   <span v-else>{{ bomParts.labelOf(row.part) }}</span>
                 </template>
               </el-table-column>
-              <el-table-column label="物料" min-width="170">
+              <el-table-column label="物料" width="210" fixed="left">
                 <template #default="{ row }">
+                  <ThumbImage v-if="row.image" :src="row.image.thumbUrl" alt="" class="thumb inline" />
                   <button type="button" data-testid="bom-row" class="link-btn code" :class="{ danger: row.materialStatus === 0 }" @mouseenter="inspectedBomId = row.id" @focus="inspectedBomId = row.id" @click="inspectedBomId = row.id">{{ row.materialCode }}</button>
                   {{ row.materialName }}
                 </template>
@@ -1363,11 +1361,10 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                   />
                 </template>
               </el-table-column>
-              <el-table-column label="来源" width="74">
-                <template #default="{ row }">{{ MATERIAL_SOURCE_LABEL[(row as BomItem).source] }}</template>
-              </el-table-column>
-              <el-table-column label="供应商" min-width="100">
-                <template #default="{ row }">{{ row.supplierName ?? '—' }}</template>
+              <el-table-column label="来源 / 供应商" min-width="150">
+                <template #default="{ row }">
+                  {{ MATERIAL_SOURCE_LABEL[(row as BomItem).source] }}<template v-if="row.supplierName"><span class="dim"> · </span>{{ row.supplierName }}</template>
+                </template>
               </el-table-column>
               <el-table-column v-if="canSeeCost" label="参考单价" width="94" class-name="num" align="right" :show-overflow-tooltip="false">
                 <template #default="{ row }">
@@ -1881,6 +1878,14 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
   object-fit: cover;
   border: 1px solid var(--lm-line-soft);
   border-radius: 4px;
+}
+
+/* 物料格里编码前面的小图 */
+.thumb.inline {
+  width: 22px;
+  height: 22px;
+  margin-right: 6px;
+  vertical-align: middle;
 }
 
 .missing :deep(.el-select__wrapper) {

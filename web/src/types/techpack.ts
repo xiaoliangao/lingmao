@@ -148,6 +148,9 @@ export interface BomSku {
   skuCode: string
   /** 物料 SKU 自己的颜色、规格，和物料名拼成"220g 斜纹棉-卡其" */
   skuColorName: string | null
+  /** 物料 SKU 自己的颜色 id、色值（RFC 031：款色一列按它分组、画色块）；不分颜色的料是 null。后端 2026.12.05-8 起才有，老草稿里可能没有 */
+  skuColorId?: string | null
+  skuColorHex?: string | null
   skuSpec: string | null
   /** 物料 SKU 停用了：页面标红，生效时会被拦 */
   skuStatus: EnableStatus
