@@ -124,6 +124,7 @@ class TechPackServiceImplIT {
     @Test
     void prodFlow() {
         Fixture f = fixture();
+        jdbcTemplate.update("UPDATE bas_color SET hex = '#C3B091' WHERE id = ?", f.colorA);
         long prod = techPackService.create(f.style);
         TechPackDetailVO draft = techPackService.detail(prod);
         assertThat(draft.getStatus()).isEqualTo(PackStatus.DRAFT);
@@ -139,6 +140,8 @@ class TechPackServiceImplIT {
         TechPackDetailVO saved = techPackService.detail(prod);
         assertThat(saved.getBomItems()).hasSize(1);
         assertThat(saved.getBomItems().getFirst().getSkus()).hasSize(2);
+        assertThat(saved.getBomItems().getFirst().getSkus().getFirst().getSkuColorId()).isEqualTo(f.colorA);
+        assertThat(saved.getBomItems().getFirst().getSkus().getFirst().getSkuColorHex()).isEqualTo("#C3B091");
         assertThat(saved.getBomItems().getFirst().getUnit()).isEqualTo("METER");
         // 单件成本 = 1.5 ×（1 + 3%）× 18.5 = 28.58
         assertThat(saved.getBomItems().getFirst().getUnitCost()).isEqualByComparingTo("28.58");
@@ -492,6 +495,7 @@ class TechPackServiceImplIT {
     @Test
     void bomImport_matchesAndPicks() {
         Fixture f = fixture();
+        jdbcTemplate.update("UPDATE bas_color SET hex = '#C3B091' WHERE id = ?", f.colorA);
         long id = techPackService.create(f.style);
         String code = styleCode(f.style);
         String colorA = jdbcTemplate.queryForObject("SELECT name FROM bas_color WHERE id = ?", String.class, f.colorA);
@@ -530,6 +534,8 @@ class TechPackServiceImplIT {
         assertThat(fabric.item().getPart()).isEqualTo("BODY");
         assertThat(fabric.item().getSkuMode()).isEqualTo(BomSkuMode.BY_COLOR);
         assertThat(fabric.item().getSkus()).extracting(s -> s.getMaterialSkuId()).containsExactly(f.skuA, f.skuB);
+        assertThat(fabric.item().getSkus()).extracting(s -> s.getSkuColorId()).containsExactly(f.colorA, f.colorB);
+        assertThat(fabric.item().getSkus()).extracting(s -> s.getSkuColorHex()).containsExactly("#C3B091", null);
         assertThat(fabric.item().getLossPct()).isEqualByComparingTo("3");
         assertThat(fabric.item().getUsageQty()).isEqualByComparingTo("1.2");
         assertThat(fabric.item().getRefPrice()).isEqualByComparingTo("20");

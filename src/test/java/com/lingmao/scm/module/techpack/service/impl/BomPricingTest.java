@@ -101,7 +101,7 @@ class BomPricingTest {
 
     private static MaterialSkuRef sku(long id, String price) {
         BigDecimal p = price == null ? null : new BigDecimal(price);
-        return new MaterialSkuRef(id, "WL1-" + id, FABRIC, null, null, null, null, null, p, p, 1);
+        return new MaterialSkuRef(id, "WL1-" + id, FABRIC, null, null, null, null, null, null, p, p, 1);
     }
 
     private static PriceRef archive(long id, String price) {

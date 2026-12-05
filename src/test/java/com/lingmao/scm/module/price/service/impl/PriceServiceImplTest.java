@@ -272,7 +272,7 @@ class PriceServiceImplTest {
     }
 
     private static MaterialSkuRef sku(long id, MaterialRef material, int status) {
-        return new MaterialSkuRef(id, "ML0012-KQ", material, 3L, "KQ", "卡其", null, null, null, null, status);
+        return new MaterialSkuRef(id, "ML0012-KQ", material, 3L, "KQ", "卡其", null, null, null, null, null, status);
     }
 
     private static Price price(String value, LocalDate date, Long skuId) {

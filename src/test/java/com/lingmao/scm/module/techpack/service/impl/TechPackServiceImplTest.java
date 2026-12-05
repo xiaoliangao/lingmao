@@ -5,6 +5,11 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lingmao.scm.module.basic.dto.MaterialSkuRef;
+import com.lingmao.scm.module.basic.entity.Color;
+import com.lingmao.scm.module.basic.entity.MaterialSku;
+import com.lingmao.scm.module.basic.entity.MaterialSource;
+import com.lingmao.scm.module.basic.service.ColorService;
 import com.lingmao.scm.module.basic.service.MaterialService;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.techpack.dto.MaterialStyleQuery;
@@ -12,10 +17,12 @@ import com.lingmao.scm.module.techpack.dto.MaterialStyleVO;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.style.service.StyleService;
+import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.module.techpack.dto.TechPackCostForm;
 import com.lingmao.scm.module.techpack.dto.TechPackSaveReq;
 import com.lingmao.scm.module.techpack.dto.PublishProblem;
 import com.lingmao.scm.module.techpack.entity.PackStage;
+import com.lingmao.scm.module.techpack.entity.BomSkuMode;
 import com.lingmao.scm.module.techpack.entity.PackStatus;
 import com.lingmao.scm.module.techpack.entity.TechPack;
 import com.lingmao.scm.module.techpack.mapper.TechPackMapper;
@@ -59,6 +66,8 @@ class TechPackServiceImplTest {
     @Mock private TechPackFiles techPackFiles;
     @Mock private StyleService styleService;
     @Mock private MaterialService materialService;
+    @Mock private ColorService colorService;
+    @Mock private UserService userService;
     @Mock private PackForms packForms;
     @Mock private PackBomAccess packBomAccess;
     @Mock private AttachmentService attachmentService;
@@ -76,6 +85,50 @@ class TechPackServiceImplTest {
 
     /** 款式都在我的品类线里（RFC 013 §2 的 404 另有集成测试） */
     @BeforeEach void styleVisible() { lenient().when(styleService.visible(anyLong())).thenReturn(true); }
+
+    /** RFC 031 §2：物料颜色来自 SKU，和配料对应的款色无关；无颜色 SKU 的 id、色值都是 null */
+    @Test
+    void detail_includesMaterialSkuColorAndHex() {
+        TechPack pack = new TechPack();
+        pack.setId(3L);
+        pack.setStyleId(100L);
+        pack.setStatus(PackStatus.EFFECTIVE);
+        when(techPackMapper.selectById(3L)).thenReturn(pack);
+        when(packOwners.context(pack)).thenReturn(PackFixtures.ctx());
+        var material = PackFixtures.material(5L, "FABRIC", "1", "1", null);
+        var item = PackFixtures.item(5L, BomSkuMode.BY_COLOR, "1", "0", "1", MaterialSource.PURCHASE);
+        var row = PackFixtures.row(item, List.of(PackFixtures.sku(PackFixtures.KHAKI, null, 51L, null),
+                PackFixtures.sku(PackFixtures.BLACK, null, 52L, null)), List.of());
+        when(packContent.load(3L)).thenReturn(new PackContent.Content(List.of(row), List.of()));
+        when(materialService.materialRefs(any())).thenReturn(List.of(material));
+        Color materialColor = new Color();
+        materialColor.setId(31L);
+        materialColor.setCode("WH");
+        materialColor.setName("本白");
+        materialColor.setHex("#F5F5DC");
+        MaterialSku colored = new MaterialSku();
+        colored.setId(51L);
+        colored.setColorId(31L);
+        MaterialSku uncolored = new MaterialSku();
+        uncolored.setId(52L);
+        when(materialService.skuRefs(any())).thenReturn(List.of(MaterialSkuRef.of(colored, material, materialColor),
+                MaterialSkuRef.of(uncolored, material, null)));
+        Color styleColor = new Color();
+        styleColor.setHex("#C3B091");
+        when(colorService.byIds(any())).thenReturn(Map.of(PackFixtures.KHAKI, styleColor));
+
+        var skus = service.detail(3L).getBomItems().getFirst().getSkus();
+
+        assertThat(skus).hasSize(2);
+        assertThat(skus.getFirst().getColorId()).isEqualTo(PackFixtures.KHAKI);
+        assertThat(skus.getFirst().getColorHex()).isEqualTo("#C3B091");
+        assertThat(skus.getFirst().getSkuColorId()).isEqualTo(31L);
+        assertThat(skus.getFirst().getSkuColorName()).isEqualTo("本白");
+        assertThat(skus.getFirst().getSkuColorHex()).isEqualTo("#F5F5DC");
+        assertThat(skus.get(1).getColorId()).isEqualTo(PackFixtures.BLACK);
+        assertThat(skus.get(1).getSkuColorId()).isNull();
+        assertThat(skus.get(1).getSkuColorHex()).isNull();
+    }
 
     @Test
     void materialStyles_usesStyleScopeAndSignedMainImages() {

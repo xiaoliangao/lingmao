@@ -81,6 +81,6 @@ class PublishChecksTest {
     }
 
     private static MaterialSkuRef skuRef(long id, int status) {
-        return new MaterialSkuRef(id, "WL5-" + id, FABRIC, null, null, null, null, null, null, null, status);
+        return new MaterialSkuRef(id, "WL5-" + id, FABRIC, null, null, null, null, null, null, null, null, status);
     }
 }

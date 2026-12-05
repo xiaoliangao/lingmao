@@ -32,7 +32,6 @@ import java.util.List;
 import java.util.Map;
 
 import static com.lingmao.scm.module.techpack.service.impl.BomSheetReaderTest.cells;
-import static com.lingmao.scm.module.techpack.service.impl.PackFixtures.KHAKI;
 import static com.lingmao.scm.module.techpack.service.impl.PackFixtures.ctx;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -85,7 +84,7 @@ class BomImporterTest {
         lookups();
         MaterialRef zipper = material(5L, "YKK 拉链");
         when(materialService.enabledSkusByNames(anyCollection())).thenReturn(Map.of("ykk 拉链", List.of(
-                sku(51L, zipper, KHAKI, "卡其", null), sku(52L, zipper, 2L, "黑色", null))));
+                sku(51L, zipper, 3L, "卡其", "#C3B091", null), sku(52L, zipper, 2L, "黑色", "#000000", null))));
         when(bomPricing.defaults(anyList())).thenReturn(List.of(defaults(5L)));
 
         BomImportVO vo = parse(row -> cells(row, "辅料", "辅料", "YKK 拉链", "", "卡其色", 0.2, "厘米", 120, 3, 24, "", ""));
@@ -99,7 +98,12 @@ class BomImporterTest {
         assertThat(item.getLossPct()).isEqualByComparingTo("3");
         assertThat(item.getPart()).isEqualTo("ZIPPER");
         assertThat(item.getSkuMode()).isEqualTo(BomSkuMode.FIXED);
-        assertThat(item.getSkus()).singleElement().satisfies(s -> assertThat(s.getMaterialSkuId()).isEqualTo(51L));
+        assertThat(item.getSkus()).singleElement().satisfies(s -> {
+            assertThat(s.getMaterialSkuId()).isEqualTo(51L);
+            assertThat(s.getColorId()).isNull();
+            assertThat(s.getSkuColorId()).isEqualTo(3L);
+            assertThat(s.getSkuColorHex()).isEqualTo("#C3B091");
+        });
     }
 
     /**
@@ -113,7 +117,7 @@ class BomImporterTest {
         MaterialRef narrow = material(6L, "罗纹");
         MaterialRef wide = material(7L, "罗纹");
         when(materialService.enabledSkusByNames(anyCollection())).thenReturn(Map.of("罗纹", List.of(
-                sku(61L, narrow, null, null, "2cm"), sku(71L, wide, null, null, "5cm"))));
+                sku(61L, narrow, null, null, null, "2cm"), sku(71L, wide, null, null, null, "5cm"))));
         when(bomPricing.defaults(anyList())).thenReturn(List.of(defaults(7L)));
 
         BomImportVO vo = parse(
@@ -123,6 +127,10 @@ class BomImporterTest {
 
         assertThat(vo.rows().getFirst().item().getMaterialId()).isEqualTo(7L);
         assertThat(vo.rows().getFirst().item().getRefPrice()).isNull();
+        assertThat(vo.rows().getFirst().item().getSkus()).singleElement().satisfies(s -> {
+            assertThat(s.getSkuColorId()).isNull();
+            assertThat(s.getSkuColorHex()).isNull();
+        });
         assertThat(vo.rows().getFirst().source().price()).isNull();
         assertThat(vo.rows().get(1).status()).isEqualTo(BomImporter.UNMATCHED);
         assertThat(vo.rows().get(1).item()).isNull();
@@ -172,8 +180,8 @@ class BomImporterTest {
                 new BigDecimal("2"), null, null, 1);
     }
 
-    private static MaterialSkuRef sku(long id, MaterialRef material, Long colorId, String colorName, String spec) {
-        return new MaterialSkuRef(id, material.code() + "-" + id, material, colorId, null, colorName, spec, null,
+    private static MaterialSkuRef sku(long id, MaterialRef material, Long colorId, String colorName, String colorHex, String spec) {
+        return new MaterialSkuRef(id, material.code() + "-" + id, material, colorId, null, colorName, colorHex, spec, null,
                 BigDecimal.ONE, null, 1);
     }
 

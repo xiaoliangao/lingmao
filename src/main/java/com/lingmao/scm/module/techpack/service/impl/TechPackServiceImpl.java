@@ -783,7 +783,9 @@ public class TechPackServiceImpl implements TechPackService {
         vo.setMaterialSkuId(s.getMaterialSkuId());
         if (sku != null) {
             vo.setSkuCode(sku.code());
+            vo.setSkuColorId(sku.colorId());
             vo.setSkuColorName(sku.colorName());
+            vo.setSkuColorHex(sku.colorHex());
             vo.setSkuSpec(sku.spec());
             vo.setSkuStatus(sku.status());
         }

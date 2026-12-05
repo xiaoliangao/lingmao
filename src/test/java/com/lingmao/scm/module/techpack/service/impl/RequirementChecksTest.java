@@ -31,7 +31,7 @@ class RequirementChecksTest {
 
     private List<String> check(TechPack p, StyleOrderInfo.Sku sku, PackContent.BomRow row, int enabled, boolean strict) {
         var m = material(2, "FABRIC", "5", "1", null);
-        var ms = new MaterialSkuRef(21L, "MAT-M", m, null, null, null, null, null, BigDecimal.ONE, null, enabled);
+        var ms = new MaterialSkuRef(21L, "MAT-M", m, null, null, null, null, null, null, BigDecimal.ONE, null, enabled);
         return RequirementChecks.check(p, style, sku, List.of(row), Map.of(2L, m), Map.of(21L, ms), strict);
     }
 

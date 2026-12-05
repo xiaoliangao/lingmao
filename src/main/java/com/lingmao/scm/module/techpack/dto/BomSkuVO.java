@@ -17,8 +17,13 @@ public class BomSkuVO {
     private String sizeCode;
     private Long materialSkuId;
     private String skuCode;
-    /** 物料 SKU 自己的颜色、规格 */
+    /** 物料 SKU 自己的颜色 id；不分颜色时为 null */
+    private Long skuColorId;
+    /** 物料 SKU 自己的颜色名 */
     private String skuColorName;
+    /** 物料 SKU 自己的颜色色值；不分颜色时为 null */
+    private String skuColorHex;
+    /** 物料 SKU 自己的规格 */
     private String skuSpec;
     /** 物料 SKU 停用了（0）：页面标红，生效时会被拦 */
     private Integer skuStatus;

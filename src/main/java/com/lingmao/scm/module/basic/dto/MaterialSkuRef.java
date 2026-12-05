@@ -11,11 +11,12 @@ import java.math.BigDecimal;
  * 单价都按采购单位。能不能选进新单据要物料和 SKU 都启用
  */
 public record MaterialSkuRef(Long id, String code, MaterialRef material, Long colorId, String colorCode, String colorName,
-                             String spec, String specCode, BigDecimal price, BigDecimal skuPrice, Integer status) {
+                             String colorHex, String spec, String specCode, BigDecimal price, BigDecimal skuPrice, Integer status) {
 
     public static MaterialSkuRef of(MaterialSku sku, MaterialRef material, Color color) {
         return new MaterialSkuRef(sku.getId(), sku.getCode(), material, sku.getColorId(),
                 color == null ? null : color.getCode(), color == null ? null : color.getName(),
+                color == null ? null : color.getHex(),
                 sku.getSpec(), sku.getSpecCode(), sku.getPrice() != null ? sku.getPrice() : material.refPrice(), sku.getPrice(),
                 sku.getStatus());
     }

@@ -479,7 +479,9 @@ class BomImporter {
         }
         vo.setMaterialSkuId(sku.id());
         vo.setSkuCode(sku.code());
+        vo.setSkuColorId(sku.colorId());
         vo.setSkuColorName(sku.colorName());
+        vo.setSkuColorHex(sku.colorHex());
         vo.setSkuSpec(sku.spec());
         vo.setSkuStatus(sku.status());
         return vo;
