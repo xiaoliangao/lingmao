@@ -26,6 +26,15 @@ class ColorControllerTest {
     @MockitoBean
     private ColorService colorService;
 
+    @Test
+    void recentUsesDefaultLimitAndReturnsOptions() throws Exception {
+        when(colorService.recent(12)).thenReturn(java.util.List.of(
+                new com.lingmao.scm.module.basic.dto.ColorOption(3L, "KQ", "卡其", "#C3B091")));
+        mockMvc.perform(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get("/api/colors/recent"))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data[0].code").value("KQ"));
+    }
+
     /** 规则：颜色编码 2-3 位字母数字（进 SKU 码；新建只收 2 位字母在 Service 里查），色块是 #RRGGBB；不对在入口返回 400 */
     @Test
     void create_badCodeOrHex_returns400() throws Exception {

@@ -20,6 +20,8 @@ import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.PutMapping;
 import org.springframework.web.bind.annotation.RequestBody;
 import org.springframework.web.bind.annotation.RequestMapping;
+import org.springframework.web.bind.annotation.RequestParam;
+import io.swagger.v3.oas.annotations.Parameter;
 import org.springframework.web.bind.annotation.RestController;
 
 import java.util.List;
@@ -43,6 +45,13 @@ public class ColorController {
     @GetMapping("/options")
     public R<List<ColorOption>> options() {
         return R.ok(colorService.options());
+    }
+
+    @Operation(summary = "最近新建样衣、款式用过的启用颜色（登录即可）")
+    @GetMapping("/recent")
+    public R<List<ColorOption>> recent(@Parameter(description = "数量，默认 12，最少 1、最多 30")
+                                       @RequestParam(defaultValue = "12") int limit) {
+        return R.ok(colorService.recent(limit));
     }
 
     @Operation(summary = "详情")

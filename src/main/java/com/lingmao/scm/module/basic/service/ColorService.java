@@ -20,6 +20,9 @@ public interface ColorService {
     /** 下拉、选色：启用的，按编码排 */
     List<ColorOption> options();
 
+    /** 最近新建样衣、款式用过的启用颜色；全公司统计，最多 30 个。 */
+    List<ColorOption> recent(int limit);
+
     Long create(ColorSaveReq req);
 
     void update(long id, ColorSaveReq req);

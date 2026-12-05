@@ -37,6 +37,20 @@ class ColorServiceImplTest {
 
     private ColorServiceImpl colorService;
 
+    @Test
+    void recentClampsLimitToThirty() {
+        colorService = new ColorServiceImpl(colorMapper, new DictChecks(dictDataService));
+        colorService.recent(200);
+        verify(colorMapper).selectRecent(30);
+    }
+
+    @Test
+    void recentClampsNonPositiveLimitToOne() {
+        colorService = new ColorServiceImpl(colorMapper, new DictChecks(dictDataService));
+        colorService.recent(0);
+        verify(colorMapper).selectRecent(1);
+    }
+
     @BeforeAll
     static void initTableInfo() {
         TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), Color.class);

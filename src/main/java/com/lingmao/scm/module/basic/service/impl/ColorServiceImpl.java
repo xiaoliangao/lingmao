@@ -60,6 +60,11 @@ public class ColorServiceImpl implements ColorService {
     }
 
     @Override
+    public List<ColorOption> recent(int limit) {
+        return colorMapper.selectRecent(Math.clamp(limit, 1, 30));
+    }
+
+    @Override
     @Transactional
     public Long create(ColorSaveReq req) {
         String code = Texts.upper(req.getCode());
