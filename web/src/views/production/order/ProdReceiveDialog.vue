@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import ThumbImage from '@/components/ThumbImage.vue'
 import { isFutureBusinessDay } from '@/utils/businessDate'
-import { computed, reactive, ref, shallowRef, toRaw, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { warehouseApi } from '@/api/basic'
 import { productionApi as productionApiBase } from '@/api/production'
@@ -169,7 +169,7 @@ async function submitReceipt() {
     warehouseId: form.warehouseId,
     logisticsNo: orNull(form.logisticsNo),
     remark: orNull(form.remark),
-    photos: structuredClone(toRaw(form.photos)),
+    photos: form.photos.map(({ url, thumbUrl, name, size }) => ({ url, thumbUrl, name, size })),
     items,
   })
   pendingAction.value = request
@@ -386,25 +386,6 @@ async function voidCurrentReceipt() {
   display: flex;
   align-items: center;
   gap: 10px;
-}
-
-.hdr-btn {
-  padding: 0;
-  font: inherit;
-  font-size: 12px;
-  color: var(--lm-muted);
-  cursor: pointer;
-  background: none;
-  border: 0;
-}
-
-.hdr-btn:hover {
-  color: var(--lm-ink);
-  text-decoration: underline;
-}
-
-.hdr-btn.primary {
-  color: var(--lm-accent);
 }
 
 .mt-12 {

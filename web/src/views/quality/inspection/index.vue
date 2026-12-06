@@ -90,7 +90,7 @@ function onRecordRemoved() {
       <el-tab-pane label="供应商质量" name="stats" />
     </el-tabs>
 
-    <QcPendingList v-show="tab === 'pending'" ref="pendingRef" @inspect="inspect" />
+    <QcPendingList v-show="tab === 'pending'" ref="pendingRef" @inspect="inspect" @batch-done="reloadAll" />
     <QcReworkList v-show="tab === 'rework'" ref="reworkRef" @done="onReworkDone" @reworked="recordsRef?.reload()" />
     <QcRecordList v-show="tab === 'records'" ref="recordsRef" @edit="edit" @removed="onRecordRemoved" />
     <QcSupplierStats v-if="tab === 'stats'" ref="statsRef" />

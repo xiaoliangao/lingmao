@@ -102,8 +102,21 @@ watch(
 )
 
 onMounted(async () => {
-  warehouses.value = await warehouseApi.options()
+  warehouses.value = (await warehouseApi.options()).filter((w) => w.type !== 'PRODUCT')
 })
+
+/** 待我审核只查草稿，选了非草稿状态时互斥清掉，避免组合条件返空 */
+watch(
+  () => query.statusTab,
+  (st) => {
+    if (query.auditForMe && st && st !== 'DRAFT') query.auditForMe = false
+  },
+)
+
+function onAuditForMeChange() {
+  if (query.auditForMe && query.statusTab && query.statusTab !== 'DRAFT') query.statusTab = ''
+  search()
+}
 
 let activated = false
 onActivated(() => {
@@ -184,7 +197,7 @@ defineExpose({ reload: load, exportAll, exporting })
         <SupplierSelect v-model="query.partnerId" v-model:label="partnerName" usage="BULK" clearable placeholder="全部往来单位" />
       </FilterItem>
       <template #right>
-        <el-checkbox v-perm="'inventory:doc:audit'" v-model="query.auditForMe" @change="search">待我审核</el-checkbox>
+        <el-checkbox v-perm="'inventory:doc:audit'" v-model="query.auditForMe" @change="onAuditForMeChange">待我审核</el-checkbox>
         <el-segmented v-if="userScope.canSeeAll" :disabled="query.auditForMe" v-model="query.mine" :options="[{ label: '我的', value: true }, { label: '全部', value: false }]" @change="search" />
       </template>
     </FilterBar>

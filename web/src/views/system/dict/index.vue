@@ -8,7 +8,7 @@ import BlankState from '@/components/BlankState.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { useDict } from '@/composables/useDict'
+import { reloadDict, useDict } from '@/composables/useDict'
 import DictSelect from '@/components/DictSelect.vue'
 
 // ---------- 左边：字典类型 ----------
@@ -27,6 +27,11 @@ async function loadTypes() {
     types.value = result.list
     typeTotal.value = result.total
   } catch (error) { if (read.current()) throw error }
+}
+
+function searchTypes() {
+  typeQuery.page = 1
+  void loadTypes()
 }
 
 function selectType(row: DictType | null) {
@@ -49,12 +54,15 @@ function openTypeForm(row?: DictType) {
 }
 
 async function saveType() {
+  const prevCode = typeEditingId.value !== null ? types.value.find((t) => t.id === typeEditingId.value)?.code : null
   const data = { ...typeForm, remark: typeForm.remark || null, numLabel: typeForm.numLabel.trim() || null }
   if (typeEditingId.value === null) {
     await dictApi.createType(data)
   } else {
     await dictApi.updateType(typeEditingId.value, data)
   }
+  if (prevCode && prevCode !== data.code) void reloadDict(prevCode)
+  if (data.code) void reloadDict(data.code)
   ElMessage.success('已保存')
   typeDialog.value = false
   await loadTypes()
@@ -70,6 +78,7 @@ async function removeType(row: DictType) {
     confirmButtonClass: 'el-button--danger',
   })
   await dictApi.removeType(row.id)
+  void reloadDict(row.code)
   ElMessage.success('已删除')
   if (currentType.value?.id === row.id) selectType(null)
   loadTypes()
@@ -117,12 +126,14 @@ function openDataForm(row?: DictData) {
 }
 
 async function saveData() {
-  const data = { ...dataForm, typeCode: currentType.value!.code, remark: dataForm.remark || null, numValue: dataForm.numValue ?? null, textValue: dataForm.textValue.trim() || null }
+  const typeCode = currentType.value!.code
+  const data = { ...dataForm, typeCode, remark: dataForm.remark || null, numValue: dataForm.numValue ?? null, textValue: dataForm.textValue.trim() || null }
   if (dataEditingId.value === null) {
     await dictApi.createData(data)
   } else {
     await dictApi.updateData(dataEditingId.value, data)
   }
+  void reloadDict(typeCode)
   ElMessage.success('已保存')
   dataDialog.value = false
   loadData()
@@ -135,6 +146,7 @@ async function removeData(row: DictData) {
     confirmButtonClass: 'el-button--danger',
   })
   await dictApi.removeData(row.id)
+  if (currentType.value?.code) void reloadDict(currentType.value.code)
   ElMessage.success('已删除')
   loadData()
 }
@@ -156,8 +168,8 @@ onMounted(loadTypes)
             placeholder="按名称找"
             prefix-icon="Search"
             aria-label="按名称找字典类型"
-            @keyup.enter="loadTypes"
-            @clear="loadTypes"
+            @keyup.enter="searchTypes"
+            @clear="searchTypes"
           />
           <span class="acts">
             <el-button v-perm="'system:dict:add'" icon="Plus" @click="openTypeForm()">新增类型</el-button>

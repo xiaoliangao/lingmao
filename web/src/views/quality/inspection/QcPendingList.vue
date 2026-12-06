@@ -1,23 +1,82 @@
 <script setup lang="ts">
-import { computed, onActivated } from 'vue'
+import { computed, onActivated, reactive, ref } from 'vue'
+import { ElMessage, type TableInstance } from 'element-plus'
 import { qcApi } from '@/api/quality'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction, BatchResult } from '@/components/batchBar'
 import FilterBar from '@/components/FilterBar.vue'
+import { todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
 import { QC_KIND, type QcKind, type QcPendingRow } from '@/types/quality'
+import { isFutureBusinessDay } from '@/utils/businessDate'
 import { formatDate, formatQty } from '@/utils/format'
+import { buildBatchPassQcForm, canBatchPassQcRow } from './qcBatch'
 import { orderLink, sourceLink } from './qcLinks'
 
 /**
  * 质检页的"待检"页签：最近 30 天已审核还没验的采购入库、回货，加上返修完成等再验的回货（排在最前）。
  *
- *   <QcPendingList ref="pendingRef" @inspect="(kind, sourceId) => …" />
+ *   <QcPendingList ref="pendingRef" @inspect="(kind, sourceId) => …" @batch-done="reloadAll" />
  */
-const emit = defineEmits<{ inspect: [kind: QcKind, sourceId: string] }>()
+const emit = defineEmits<{
+  inspect: [kind: QcKind, sourceId: string]
+  batchDone: []
+}>()
 const user = useUserStore()
 const canEdit = computed(() => user.hasPerm('quality:inspection:edit'))
 const unitLabel = useDict('unit').labelOf
+
+const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<QcPendingRow>) => Promise<void> }>()
+const selected = ref<QcPendingRow[]>([])
+const batchVisible = ref(false)
+const batchForm = reactive({ inspectDate: todayStr() })
+
+const canBatchPass = canBatchPassQcRow
+const passableCount = computed(() => selected.value.filter(canBatchPass).length)
+const skippedCount = computed(() => selected.value.length - passableCount.value)
+
+function openBatchPass() {
+  if (!passableCount.value) {
+    ElMessage.warning('勾的都是复检，点「验货」一条条看')
+    return
+  }
+  batchForm.inspectDate = todayStr()
+  batchVisible.value = true
+}
+
+function confirmBatchPass() {
+  if (!batchForm.inspectDate) {
+    ElMessage.warning('请选检验日期')
+    return
+  }
+  const inspectDate = batchForm.inspectDate
+  batchVisible.value = false
+  void batchRef.value?.run({
+    label: '批量合格',
+    perm: 'quality:inspection:edit',
+    can: canBatchPass,
+    skipConfirm: true,
+    run: async (row, options) => {
+      const source = await qcApi.source(row.kind, row.sourceId, options)
+      if (source.attemptNo > 1) {
+        throw new Error('复检的要点「验货」一条条看')
+      }
+      const form = buildBatchPassQcForm(source, inspectDate)
+      if (!form) {
+        throw new Error('几种单位混着，没有建议抽检数，点「验货」填')
+      }
+      await qcApi.create(form, source.companyId, options)
+    },
+  })
+}
+
+function onBatchDone(result: BatchResult<QcPendingRow>) {
+  if (result.succeeded.length > 0) emit('batchDone')
+  else void load()
+}
 
 const KIND_OPTIONS = [
   { label: '全部', value: '' },
@@ -54,7 +113,16 @@ defineExpose({ reload: load })
       </template>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" :row-key="(r: QcPendingRow) => `${r.kind}-${r.sourceId}`" scrollbar-always-on :empty-text="emptyText">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      :row-key="(r: QcPendingRow) => `${r.kind}-${r.sourceId}`"
+      scrollbar-always-on
+      :empty-text="emptyText"
+      @selection-change="selected = $event"
+    >
+      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canBatchPass" />
       <el-table-column label="来源单" width="170" fixed="left">
         <template #default="{ row }">
           <router-link v-if="sourceLink(row as QcPendingRow)" class="code link" :to="sourceLink(row as QcPendingRow)!">{{ row.sourceNo }}</router-link>
@@ -95,6 +163,42 @@ defineExpose({ reload: load })
 
     <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
+
+    <BatchBar
+      v-if="canEdit"
+      ref="batchRef"
+      :rows="selected"
+      :table="tableRef"
+      unit="条"
+      :row-name="(r: QcPendingRow) => r.sourceNo"
+      @done="onBatchDone"
+    >
+      <template #default="{ running }">
+        <el-button type="primary" size="small" :disabled="running" @click="openBatchPass">批量合格</el-button>
+      </template>
+    </BatchBar>
+
+    <el-dialog v-model="batchVisible" :title="`批量合格（${passableCount} 条）`" width="min(420px, 94vw)" append-to-body>
+      <p class="dim batch-desc">
+        逐条按 AQL 2.5 建议抽检数、不合格数 0、结论「合格」登记检验记录。{{ skippedCount ? `另外 ${skippedCount} 条是复检，不在里面。` : '' }}
+      </p>
+      <el-form label-position="top">
+        <el-form-item label="检验日期" required>
+          <el-date-picker
+            v-model="batchForm.inspectDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled-date="isFutureBusinessDay"
+            :clearable="false"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmBatchPass">确定合格</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
@@ -111,5 +215,11 @@ defineExpose({ reload: load })
   background: var(--lm-pending-bg);
   color: var(--lm-pending-text);
   font-size: 12px;
+}
+
+.batch-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

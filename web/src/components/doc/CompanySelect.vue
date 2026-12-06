@@ -1,20 +1,34 @@
 <script lang="ts">
+import { ref as vueRef } from 'vue'
 import { companyApi } from '@/api/basic'
 import type { CompanyOption } from '@/types/basic'
+import { sessionEpoch } from '@/utils/token'
 
-/** 模块级：同一次打开的页面共用一份；取失败清掉，下次再取 */
+/** 模块级：同一次会话共用一份；主体维护调 invalidateCompanyOptions 或切换账号（sessionEpoch 变化）时自动重取 */
 let cache: Promise<CompanyOption[]> | null = null
+let cachedEpoch = ''
+const cacheVersion = vueRef(0)
+
 function loadOptions() {
-  cache ??= companyApi.options().catch((e: unknown) => {
-    cache = null
-    throw e
-  })
+  const epoch = sessionEpoch()
+  if (!cache || cachedEpoch !== epoch) {
+    cachedEpoch = epoch
+    cache = companyApi.options().catch((e: unknown) => {
+      if (cachedEpoch === epoch) cache = null
+      throw e
+    })
+  }
   return cache
+}
+
+export function invalidateCompanyOptions() {
+  cache = null
+  cacheVersion.value++
 }
 </script>
 
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { onMounted, ref, watch } from 'vue'
 
 /**
  * 选主体（我方公司）：启用的主体，能搜。订单、采购单、出入库、盘点的单头用。v-model 是主体 id。
@@ -28,13 +42,16 @@ const model = defineModel<string | null>()
 
 const options = ref<CompanyOption[]>([])
 
-onMounted(async () => {
+async function refreshOptions() {
   try {
     options.value = await loadOptions()
   } catch {
     // 消息拦截器已经弹过了；下拉空着，保存时提示先选主体
   }
-})
+}
+
+onMounted(refreshOptions)
+watch(cacheVersion, refreshOptions)
 </script>
 
 <template>

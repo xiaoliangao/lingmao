@@ -9,9 +9,12 @@ export function clientActionUuid(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`
 }
 
-/** 未知结果的重试使用调用方保留的完整请求；不会读取此后的表单变化。 */
+/**
+ * 未知结果的重试使用调用方保留的完整请求；不会读取此后的表单变化。
+ * 用 JSON 深拷而不用 structuredClone：表单里可能混入 Vue 响应式代理对象（如续传后的图片数组元素），structuredClone 会抛 DataCloneError。
+ */
 export function newClientAction<T extends object>(payload: T, uuid: string = clientActionUuid()): T & { clientActionId: string } {
-  return { ...structuredClone(payload), clientActionId: uuid }
+  return { ...(JSON.parse(JSON.stringify(payload)) as T), clientActionId: uuid }
 }
 /** 网络失败/服务端失败可能发生在提交之后；业务校验错误表示本次未成功。 */
 export function unknownActionResult(code: number | undefined): boolean {

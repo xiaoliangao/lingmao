@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { routeId } from '@/utils/entityId'
-import { computed, onActivated, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onActivated, onMounted, reactive, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { countApi as countApiBase } from '@/api/inventory'
@@ -32,10 +32,19 @@ import {
 } from '@/types/inventory'
 import type { FileVO } from '@/types/system'
 import { formatDate, formatDateTime, formatQty } from '@/utils/format'
+import { isComposing } from '@/utils/ime'
 import { ApiError } from '@/utils/request'
 import { confirmRemove, orNull } from '@/views/basic/common'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { restoreDraftValue } from '@/utils/draft'
+import {
+  adjacentCountSkuId,
+  fillVisibleUnfilledWithBook,
+  filterCountItems,
+  hasCountDiff,
+  liveCountDiff,
+  type CountLineFilter,
+} from './countHelpers'
 const countApi = bindCompanyApi(countApiBase, () => detail.value?.companyId)
 
 /**
@@ -59,8 +68,11 @@ const detail = ref<CountDetail | null>(null)
 const notFound = ref(false)
 const loadError = ref<string | null>(null)
 const saving = ref(false)
-const lineFilter = ref<'ALL' | 'UNFILLED' | 'DIFF'>('ALL')
+const lineFilter = ref<CountLineFilter>('ALL')
 const keyword = ref('')
+/** "没填实盘"页签里本轮刚填过的行先留着（方便紧接着写备注或回车跳下一行），切页签或保存后再收 */
+const pinnedUnfilledIds = reactive(new Set<string>())
+const qtyInputEls = new Map<string, HTMLInputElement>()
 const skuPicking = ref(false)
 const importVisible = ref(false)
 const logRef = ref<InstanceType<typeof DocLogList>>()
@@ -95,7 +107,41 @@ function syncFromDetail(d: CountDetail) {
   draftHead.counterName = d.counterName
   draftHead.remark = d.remark ?? ''
   draftItems.value = structuredClone(d.items)
+  pinnedUnfilledIds.clear()
   guard.markSaved()
+}
+
+watch(lineFilter, () => {
+  pinnedUnfilledIds.clear()
+})
+
+function setQtyInputRef(skuId: string, el: unknown) {
+  if (!el) {
+    qtyInputEls.delete(skuId)
+    return
+  }
+  const root = (el as { $el?: HTMLElement }).$el ?? (el as HTMLElement)
+  const input = root?.querySelector?.('input')
+  if (input) qtyInputEls.set(skuId, input)
+}
+
+function onCountedChange(row: CountItem, val?: number | null) {
+  if (lineFilter.value === 'UNFILLED' && (val != null || row.countedQty != null)) {
+    pinnedUnfilledIds.add(row.materialSkuId)
+  }
+}
+
+function onQtyEnter(event: KeyboardEvent, skuId: string) {
+  if (isComposing(event)) return
+  if (lineFilter.value === 'UNFILLED') pinnedUnfilledIds.add(skuId)
+  const nextId = adjacentCountSkuId(filteredItems.value, skuId, event.shiftKey ? -1 : 1)
+  if (!nextId) return
+  void nextTick(() => {
+    const input = qtyInputEls.get(nextId)
+    if (!input) return
+    input.focus()
+    input.select()
+  })
 }
 
 const detailRequest = useLatestRequest()
@@ -129,36 +175,16 @@ async function refresh() {
   logRef.value?.reload()
 }
 
-function liveDiff(row: CountItem): number | null {
-  if (row.countedQty == null) return null
-  return Number((row.countedQty - row.bookQty).toFixed(3))
-}
-
-const hasDiff = (i: CountItem) => {
-  const d = liveDiff(i)
-  return d !== null && Math.abs(d) > 1e-6
-}
+const liveDiff = liveCountDiff
+const hasDiff = hasCountDiff
 const unfilledCount = computed(() => draftItems.value.filter((i) => i.countedQty === null).length)
 const filterOptions = computed(() => [
   { label: `全部 ${draftItems.value.length}`, value: 'ALL' },
   { label: `没填实盘 ${unfilledCount.value}`, value: 'UNFILLED' },
   { label: `有差异 ${draftItems.value.filter(hasDiff).length}`, value: 'DIFF' },
 ])
-const filteredItems = computed(() => {
-  let base = draftItems.value
-  if (lineFilter.value === 'UNFILLED') base = base.filter((i) => i.countedQty === null)
-  else if (lineFilter.value === 'DIFF') base = base.filter(hasDiff)
-  const words = keyword.value.trim().toUpperCase().split(/[\s,，、]+/).filter(Boolean)
-  if (!words.length) return base
-  return base.filter((i) =>
-    words.every(
-      (w) =>
-        i.skuCode.toUpperCase().includes(w) ||
-        i.materialName.toUpperCase().includes(w) ||
-        (i.colorName ?? '').toUpperCase().includes(w),
-    ),
-  )
-})
+const filteredItems = computed(() => filterCountItems(draftItems.value, lineFilter.value, keyword.value, pinnedUnfilledIds))
+const visibleUnfilledItems = computed(() => filteredItems.value.filter((i) => i.countedQty === null))
 const emptyText = computed(() => {
   if (keyword.value.trim()) return '没有符合条件的物料，请调整搜索词或清空筛选'
   return lineFilter.value === 'ALL'
@@ -175,14 +201,13 @@ function removeLine(row: CountItem) {
 }
 
 function fillUnfilledWithBook() {
-  let n = 0
-  for (const row of draftItems.value) {
-    if (row.countedQty == null) {
-      row.countedQty = row.bookQty
-      n++
-    }
+  const filledIds = fillVisibleUnfilledWithBook(filteredItems.value)
+  if (lineFilter.value === 'UNFILLED') {
+    for (const skuId of filledIds) pinnedUnfilledIds.add(skuId)
   }
-  ElMessage.success(n ? `${n} 行按账面数填了，点「保存」才生效` : '实盘数都填了')
+  const rest = unfilledCount.value
+  const tail = rest > 0 ? `（没显示的 ${rest} 行没填）` : ''
+  ElMessage.success(filledIds.length ? `${filledIds.length} 行按账面数填了${tail}，点「保存」才生效` : '显示的行实盘数都填了')
 }
 
 async function saveDraft(silent = false): Promise<boolean> {
@@ -377,11 +402,11 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
             size="small"
             clearable
             prefix-icon="Search"
-            placeholder="SKU 码、名称、颜色"
+            placeholder="SKU 码、名称、颜色、规格"
             class="kw"
           />
-          <el-button v-if="editable && unfilledCount > 0" size="small" class="fill-btn" @click="fillUnfilledWithBook">
-            没填的按账面数填
+          <el-button v-if="editable && visibleUnfilledItems.length > 0" size="small" class="fill-btn" @click="fillUnfilledWithBook">
+            没填的按账面数填（{{ visibleUnfilledItems.length }} 行）
           </el-button>
         </div>
 
@@ -390,7 +415,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
             <el-table-column label="物料" min-width="200">
               <template #default="{ row }">
                 <span class="code">{{ row.skuCode }}</span>
-                <div class="dim small">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template></div>
+                <div class="dim small">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template><template v-if="row.spec"> · {{ row.spec }}</template></div>
               </template>
             </el-table-column>
             <el-table-column label="单位" width="60">
@@ -403,6 +428,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
               <template #default="{ row }">
                 <el-input-number
                   v-if="editable"
+                  :ref="(el: unknown) => setQtyInputRef((row as CountItem).materialSkuId, el)"
                   v-model="row.countedQty"
                   size="small"
                   :min="0"
@@ -410,6 +436,8 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
                   :controls="false"
                   :value-on-clear="null"
                   placeholder="未填"
+                  @update:model-value="(v: number | null | undefined) => onCountedChange(row as CountItem, v)"
+                  @keydown.enter.prevent="onQtyEnter($event, (row as CountItem).materialSkuId)"
                 />
                 <span v-else>{{ row.countedQty == null ? '—' : formatQty(row.countedQty) }}</span>
               </template>

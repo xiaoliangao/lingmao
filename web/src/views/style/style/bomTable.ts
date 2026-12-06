@@ -1024,3 +1024,20 @@ export function applySpecSwapToRow(params: {
     message: summary.text,
   }
 }
+
+/**
+ * 从 BOM 导入对话框的结果转成草稿里的物料清单行。
+ * 用 cloneData 深拷（不走 structuredClone），防止页面响应式代理抛出 DataCloneError。
+ */
+export function buildImportedBomRows(
+  items: readonly Omit<BomItem, 'id' | 'seq' | 'unitCost' | 'image'>[],
+  nextId: () => string,
+): BomItem[] {
+  return items.map((item) => ({
+    ...cloneData(item),
+    id: nextId(),
+    seq: 0,
+    unitCost: null,
+    image: null,
+  }))
+}

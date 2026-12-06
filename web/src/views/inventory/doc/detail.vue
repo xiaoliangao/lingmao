@@ -179,7 +179,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(INV_DOC_STATUS).map(([k, 
           <el-table-column label="物料" min-width="200">
             <template #default="{ row }">
               <span class="code">{{ row.skuCode }}</span>
-              <div class="dim small">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template></div>
+              <div class="dim small">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template><template v-if="row.spec"> · {{ row.spec }}</template></div>
             </template>
           </el-table-column>
           <el-table-column v-if="showStock" label="出仓库存" width="110" class-name="num" align="right">

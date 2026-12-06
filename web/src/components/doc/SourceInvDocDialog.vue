@@ -22,9 +22,11 @@ import { newClientAction, unknownActionResult } from '@/utils/clientAction'
 import { ApiError } from '@/utils/request'
 import { orNull } from '@/views/basic/common'
 import { showSilentError, todayStr } from './docUtils'
+import { planIssuableQtys, remainingLotQty, sourceActionBucketKey } from './invFill'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { restoreDraftValue } from '@/utils/draft'
 import { useFieldAccess } from '@/composables/useFieldAccess'
+import { inList, useLastChoices } from '@/utils/lastChoices'
 const { canSeeCost } = useFieldAccess()
 const invDocApi = bindCompanyApi(invDocApiBase, () => sourceCompanyId.value)
 
@@ -74,7 +76,9 @@ interface DraftRow extends InvDocDraftItem {
   stockQty: number | null
 }
 
-const actionKey = computed(() => `${props.sourceKind}:${props.sourceId}:${props.docType}`)
+const actionKey = computed(() => sourceActionBucketKey(props.sourceKind, props.sourceId, props.docType, props.itemIds))
+/** 领料（出仓）、退料（入仓）记住上次选的仓库 */
+const lastWh = useLastChoices(() => `inv-doc:${props.docType}`)
 const pendingActions = ref<Record<string, InvDocFromSourceReq>>({})
 const uncertainKeys = ref<Record<string, boolean>>({})
 const pendingAction = computed(() => pendingActions.value[actionKey.value])
@@ -217,7 +221,7 @@ function splitLot(row: DraftRow) {
   rows.value.splice(idx + 1, 0, {
     ...row,
     uid: nextRowUid(),
-    thisQty: 0,
+    thisQty: remainingLotQty(limitOf(row), groupTotalQty(row)),
     dyeLotInput: '',
     rollsInput: null,
     overReasonInput: '',
@@ -235,7 +239,16 @@ function clearAllQty() {
   for (const row of rows.value) row.thisQty = 0
 }
 
-function fillSuggestQty() {
+async function confirmOverwriteQty(label: string): Promise<boolean> {
+  if (!rows.value.some((r) => r.thisQty > 0)) return true
+  return ElMessageBox.confirm(`格子里已有数量，确定${label}并覆盖？`, label, {
+    confirmButtonText: '覆盖填入',
+    cancelButtonText: '取消',
+  }).then(() => true, () => false)
+}
+
+async function fillSuggestQty() {
+  if (!(await confirmOverwriteQty(FILL_LABEL[props.docType]))) return
   const seen = new Set<string>()
   for (const row of rows.value) {
     const key = sourceKey(row)
@@ -246,6 +259,14 @@ function fillSuggestQty() {
       row.thisQty = limitOf(row) ?? 0
     }
   }
+}
+
+async function fillIssuableQty() {
+  if (!(await confirmOverwriteQty('按可领数填'))) return
+  const planned = planIssuableQtys(rows.value)
+  rows.value.forEach((row, i) => {
+    row.thisQty = planned[i] ?? 0
+  })
 }
 
 let initSeq = 0
@@ -260,21 +281,36 @@ async function init() {
   loading.value = true
   loadError.value = null
   try {
-    const [whs, d] = await read.run(() => Promise.all([warehouseApi.options(), prefill(sourceId)]))
+    // 领料出库：先取启用仓库并恢复上次选的出仓，再带着出仓去 prefill（还差按出仓算）
+    const whs = await read.run(() => warehouseApi.options())
     if (!read.current()) return
     if (seq !== initSeq || key !== actionKey.value || !visible.value) return
     warehouses.value = whs
+
+    let preferredFromWh: string | undefined
+    if (props.docType === 'ISSUE_OUT' && !pendingAction.value) {
+      const remembered = { fromWarehouseId: null as string | null }
+      await lastWh.restore(remembered, { fromWarehouseId: inList(() => fromOptions.value.map((w) => w.id)) })
+      if (remembered.fromWarehouseId) preferredFromWh = remembered.fromWarehouseId
+    }
+
+    const d = await read.run(() => prefill(sourceId, preferredFromWh))
+    if (!read.current()) return
+    if (seq !== initSeq || key !== actionKey.value || !visible.value) return
     sourceCompanyId.value = d.companyId
     draft.value = d
     Object.assign(head, {
       docDate: todayStr(),
-      fromWarehouseId: d.fromWarehouseId,
+      fromWarehouseId: preferredFromWh ?? d.fromWarehouseId,
       toWarehouseId: d.toWarehouseId,
       supplierDeliveryNo: '',
       logisticsNo: '',
       reason: '',
       remark: '',
     })
+    if (props.docType === 'RETURN_IN' && !pendingAction.value) {
+      await lastWh.restore(head, { toWarehouseId: inList(() => toOptions.value.map((w) => w.id)) })
+    }
     rows.value = toRows(d)
     const original = pendingAction.value
     if (original) {
@@ -478,6 +514,8 @@ async function sendOriginal(req: InvDocFromSourceReq) {
         : await invDocApi.fromProduction(sourceId, req, { silent: true })
     delete pendingActions.value[key]
     delete uncertainKeys.value[key]
+    if (props.docType === 'ISSUE_OUT') lastWh.save(req, ['fromWarehouseId'])
+    else if (props.docType === 'RETURN_IN') lastWh.save(req, ['toWarehouseId'])
     if (key === actionKey.value) { guard.markSaved(); visible.value = false }
     notifyDraft(res.id, res.no)
     emit('created', { id: res.id, no: res.no })
@@ -540,8 +578,11 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
         </el-form-item>
       </el-form>
 
+      <div v-if="rows.length" class="tbl-bar dim">
+        <span>共 {{ rows.length }} 行，本次填了 {{ activeRows.length }} 行</span>
+      </div>
       <!-- 列加起来比对话框宽时横着滚，滚动条一直在（走查 T-33e438：原来右边的备注被切掉） -->
-      <el-table :data="rows" row-key="uid" scrollbar-always-on :empty-text="`这张单上没有要${verb}的物料`">
+      <el-table :data="rows" row-key="uid" max-height="420" scrollbar-always-on :empty-text="`这张单上没有要${verb}的物料`">
         <el-table-column label="物料" min-width="190" fixed="left">
           <template #default="{ row }">
             <div class="sku-cell">
@@ -578,13 +619,14 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
           <template #default="{ row }">{{ row.price == null ? '—' : formatPrice(row.price) }}</template>
         </el-table-column>
 
-        <el-table-column width="186" align="right" :show-overflow-tooltip="false">
+        <el-table-column width="196" align="right" :show-overflow-tooltip="false">
           <template #header>
             <div class="qty-head">
               <span>本次</span>
               <span v-if="rows.length" class="qty-acts">
-                <button type="button" class="hdr-btn" @click="clearAllQty">全部清空</button>
-                <button type="button" class="hdr-btn primary" @click="fillSuggestQty">{{ FILL_LABEL[docType] }}</button>
+                <button type="button" class="hdr-btn" @click="clearAllQty">清空</button>
+                <button v-if="docType !== 'ISSUE_OUT'" type="button" class="hdr-btn primary" @click="fillSuggestQty">{{ FILL_LABEL[docType] }}</button>
+                <button v-if="docType === 'ISSUE_OUT'" type="button" class="hdr-btn primary" @click="fillIssuableQty">按可领数填</button>
               </span>
             </div>
           </template>
@@ -664,6 +706,13 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
   color: var(--lm-muted);
 }
 
+.tbl-bar {
+  display: flex;
+  justify-content: flex-end;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
 .qty-box {
   display: inline-flex;
   align-items: center;
@@ -686,25 +735,6 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
   display: inline-flex;
   align-items: center;
   gap: 6px;
-}
-
-.hdr-btn {
-  padding: 0;
-  font: inherit;
-  font-size: 11.5px;
-  color: var(--lm-muted);
-  cursor: pointer;
-  background: none;
-  border: 0;
-}
-
-.hdr-btn:hover {
-  color: var(--lm-ink);
-  text-decoration: underline;
-}
-
-.hdr-btn.primary {
-  color: var(--lm-accent);
 }
 
 .qty-box :deep(.el-input-number) {
@@ -766,5 +796,9 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
   .head-grid .span-2 {
     grid-column: auto;
   }
+}
+/* 表头里的小一号 */
+.hdr-btn {
+  font-size: 11.5px;
 }
 </style>

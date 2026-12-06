@@ -9,7 +9,7 @@ import ExcelPreviewDialog from '@/components/ExcelPreviewDialog.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import DocAttachments from '@/components/doc/DocAttachments.vue'
-import { promptReason, todayStr } from '@/components/doc/docUtils'
+import { promptReason, reloadOnConflict, todayStr } from '@/components/doc/docUtils'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import type { DocLog } from '@/types/biz'
@@ -90,6 +90,7 @@ function openSign() {
 }
 
 async function sign() {
+  if (!(await signGuard.waitForUploads())) return
   if (!signForm.value.files.length) {
     ElMessage.warning('先传签回件')
     return
@@ -98,8 +99,11 @@ async function sign() {
   try {
     await contractApi.sign(id, { version: detail.value!.version, files: signForm.value.files, signedDate: signForm.value.signedDate || undefined })
     ElMessage.success(detail.value!.status === 'WAIT_SIGN' ? '合同已签回' : '签回件换好了')
+    signGuard.markSaved()
     signVisible.value = false
     await load()
+  } catch (e) {
+    if (!reloadOnConflict(e, () => { signGuard.markSaved(); signVisible.value = false; void load() })) throw e
   } finally {
     signing.value = false
   }

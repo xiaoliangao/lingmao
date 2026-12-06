@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { scheduleApi as scheduleApiBase } from '@/api/order'
 import { capacityApi } from '@/api/production'
 import DictSelect from '@/components/DictSelect.vue'
@@ -11,7 +11,8 @@ import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { PROCESS_MODE_FULL, type ScheduleBlock, type SchedulePrefill, type ScheduleQuote, type ScheduleStyle } from '@/types/order'
 import type { CapacityPreview } from '@/types/production'
-import { formatMoney, formatPrice } from '@/utils/format'
+import { formatDate, formatMoney, formatPrice } from '@/utils/format'
+import { computeScheduleRemainQtys } from '@/utils/orderSku'
 import { orNull } from '@/views/basic/common'
 import { formatCapacityHint } from '@/views/production/capacity/hint'
 import { bindCompanyApi } from '@/utils/companyScope'
@@ -188,7 +189,7 @@ watch(visible, async (on) => {
 const sameStyleCount = (b: BlockDraft) => blocks.value.filter((x) => x.style.styleId === b.style.styleId).length
 const hasMultiStyles = computed(() => new Set(blocks.value.map((b) => b.style.styleId)).size > 1)
 
-/** 把首块的加工厂、加工方式、生产跟单套用到其余尚未选择加工厂的款式，并按各款档案重新取价 */
+/** 把首块的加工厂、加工方式、交期、生产跟单套用到其余尚未选择加工厂的款式，并按各款档案重新取价 */
 async function applyToOtherStyles(src: BlockDraft) {
   if (!src.factoryId) {
     ElMessage.warning('请先为首款选择加工厂')
@@ -204,6 +205,7 @@ async function applyToOtherStyles(src: BlockDraft) {
     t.factoryId = src.factoryId
     t.factoryName = src.factoryName
     if (src.processMode) t.processMode = src.processMode
+    if (src.dueDate) t.dueDate = src.dueDate
     t.merchId = src.merchId
     t.merchName = src.merchName
   }
@@ -222,7 +224,26 @@ function addFactory(b: BlockDraft) {
   const extra = makeBlock(b.style, prefill.value, false)
   extra.factoryId = null
   extra.factoryName = null
+  extra.dueDate = b.dueDate || prefill.value.defaultDueDate
+  extra.merchId = b.merchId
+  extra.merchName = b.merchName
   blocks.value.splice(idx + 1, 0, extra)
+}
+
+function clearBlockQtys(b: BlockDraft) {
+  b.qtys = Object.fromEntries(b.style.skus.map((s) => [s.orderItemId, 0]))
+}
+
+async function fillRemainForBlock(b: BlockDraft) {
+  if (blockQty(b) > 0) {
+    const ok = await ElMessageBox.confirm('这块已有件数，确定按余量覆盖？', '填余量', {
+      confirmButtonText: '覆盖填入',
+      cancelButtonText: '取消',
+    }).then(() => true, () => false)
+    if (!ok) return
+  }
+  const others = blocks.value.filter((x) => x !== b && x.style.styleId === b.style.styleId).map((x) => x.qtys)
+  b.qtys = computeScheduleRemainQtys(b.style.skus, others)
 }
 
 // ---------- 矩阵：格子 id 是订单行 id ----------
@@ -332,6 +353,9 @@ async function submit() {
   <el-dialog v-model="visible" :title="`排单 ${prefill?.orderNo ?? ''}`" width="840px" :before-close="guard.beforeClose">
     <el-alert v-if="!canSeeProductionPrice" title="排单需要确认加工价，请由有生产价格权限的人员办理" type="info" :closable="false" />
     <div v-loading="loading" class="blocks">
+      <p v-if="prefill" class="order-due-line dim num">
+        订单要求交期 {{ formatDate(prefill.requiredDate) }}<template v-if="prefill.commitDate"> · 承诺交期 {{ formatDate(prefill.commitDate) }}</template> · 生产默认交期 {{ formatDate(prefill.defaultDueDate) }}
+      </p>
       <p v-if="!loading && prefill && !blocks.length" class="dim">每个款都排完了</p>
       <section v-for="(b, idx) in blocks" :key="b.uid" class="block">
         <div class="block-head">
@@ -389,6 +413,13 @@ async function submit() {
           </el-form-item>
         </el-form>
 
+        <div class="matrix-bar num">
+          <span class="dim">本次排 {{ blockQty(b) }} 件</span>
+          <div class="matrix-acts">
+            <button type="button" class="hdr-btn" @click="clearBlockQtys(b)">清空</button>
+            <button type="button" class="hdr-btn primary" @click="fillRemainForBlock(b)">填余量</button>
+          </div>
+        </div>
         <SkuMatrix v-model="b.qtys" :sizes="b.style.sizes" :colors="b.style.colors" :skus="cellsOf(b.style)" :max="maxOf" :error="crossBlockError" :sub="remainSub" />
       </section>
     </div>
@@ -407,6 +438,26 @@ async function submit() {
   flex-direction: column;
   gap: 14px;
   min-height: 80px;
+}
+
+.order-due-line {
+  margin: 0;
+  font-size: 12.5px;
+}
+
+.matrix-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  margin-bottom: 6px;
+  font-size: 12px;
+}
+
+.matrix-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
 }
 
 .block {

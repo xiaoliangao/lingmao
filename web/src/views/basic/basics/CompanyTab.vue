@@ -5,6 +5,7 @@ import { companyApi } from '@/api/basic'
 import type { Company } from '@/types/basic'
 import FilterBar from '@/components/FilterBar.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import { invalidateCompanyOptions } from '@/components/doc/CompanySelect.vue'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { confirmRemove, orNull, toggleStatus } from '../common'
 
@@ -66,6 +67,7 @@ async function save() {
   } else {
     await companyApi.create(data)
   }
+  invalidateCompanyOptions()
   ElMessage.success(editing.value ? '已保存' : `加了主体 ${data.shortName}`)
   visible.value = false
   load()
@@ -73,12 +75,16 @@ async function save() {
 
 async function toggle(row: Company) {
   const consequence = '停用后新建单据选不到这个主体，已有的单据不受影响。至少要留一个启用的主体。'
-  if (await toggleStatus(row, `主体 ${row.shortName}`, companyApi, row.id, consequence)) load()
+  if (await toggleStatus(row, `主体 ${row.shortName}`, companyApi, row.id, consequence)) {
+    invalidateCompanyOptions()
+    load()
+  }
 }
 
 async function remove(row: Company) {
   await confirmRemove(`删除主体 ${row.shortName}`, '删除以后找不回来。已经有单据、用户用了它的删不掉，请改成停用。')
   await companyApi.remove(row.id)
+  invalidateCompanyOptions()
   ElMessage.success('已删除')
   load()
 }

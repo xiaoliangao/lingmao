@@ -94,6 +94,26 @@ kbd {
   color: var(--lm-faint);
 }
 
+/* 表头、矩阵上方的小文字按钮：清空、按 X 填（RFC 027、032） */
+.hdr-btn {
+  padding: 0;
+  font: inherit;
+  font-size: 12px;
+  color: var(--lm-muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+}
+
+.hdr-btn:hover {
+  color: var(--lm-ink);
+  text-decoration: underline;
+}
+
+.hdr-btn.primary {
+  color: var(--lm-accent);
+}
+
 /* 键盘操作时能看清焦点在哪 */
 :focus-visible {
   outline: 2px solid var(--lm-accent);

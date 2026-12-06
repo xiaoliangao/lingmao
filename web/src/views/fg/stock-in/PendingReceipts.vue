@@ -1,7 +1,7 @@
 <script setup lang="ts">
-import { computed, onActivated, ref } from 'vue'
-import { useRouter } from 'vue-router'
+import { computed, onActivated, reactive, ref } from 'vue'
 import type { TableInstance } from 'element-plus'
+import { warehouseApi } from '@/api/basic'
 import { fgDocApi } from '@/api/fg'
 import BatchBar from '@/components/BatchBar.vue'
 import type { BatchAction } from '@/components/batchBar'
@@ -13,8 +13,10 @@ import ThumbImage from '@/components/ThumbImage.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useTable } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
+import type { WarehouseOption } from '@/types/basic'
 import type { FgPendingReceiptRow } from '@/types/fg'
 import { PRODUCTION_KIND } from '@/types/production'
+import { isFutureBusinessDay } from '@/utils/businessDate'
 import { newClientAction } from '@/utils/clientAction'
 import { formatDate, formatDateRange, formatQty } from '@/utils/format'
 import ReceiveDialog from './ReceiveDialog.vue'
@@ -33,7 +35,6 @@ const emit = defineEmits<{
   received: []
 }>()
 
-const router = useRouter()
 const user = useUserStore()
 
 const cols = useColumns('fg-in-pending', [
@@ -52,6 +53,7 @@ const cols = useColumns('fg-in-pending', [
 const dateRange = ref<[string, string] | null>(null)
 const factoryName = ref<string | null>(null)
 const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<FgPendingReceiptRow>) => Promise<void> }>()
 const selected = ref<FgPendingReceiptRow[]>([])
 
 const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
@@ -91,21 +93,44 @@ function openReceive(row: FgPendingReceiptRow) {
   receiveVisible.value = true
 }
 
-function onCreated(id: string) {
+function onCreated() {
   emit('received')
   void load()
-  void router.push(`/fg-in/${id}`)
 }
 
-const batchActions: BatchAction<FgPendingReceiptRow>[] = [
-  {
+// ---------- 批量入库（可选统一入仓和日期，默认留空按回货单默认值建草稿） ----------
+const batchVisible = ref(false)
+const warehouses = ref<WarehouseOption[]>([])
+const batchForm = reactive({
+  warehouseId: null as string | null,
+  docDate: null as string | null,
+})
+
+async function openBatchReceive() {
+  batchForm.warehouseId = null
+  batchForm.docDate = null
+  batchVisible.value = true
+  if (!warehouses.value.length) {
+    try {
+      warehouses.value = await warehouseApi.options('PRODUCT')
+    } catch {
+      warehouses.value = []
+    }
+  }
+}
+
+function confirmBatchReceive() {
+  const warehouseId = batchForm.warehouseId || null
+  const docDate = batchForm.docDate || null
+  batchVisible.value = false
+  void batchRef.value?.run({
     label: '入库',
     perm: 'fg:doc:add',
-    confirm: '每张回货单还没入的良品全入，入仓用回货单的收货仓（不是成品仓的用第一个成品仓），存成草稿，要别人审核过账才加库存。',
+    skipConfirm: true,
     run: (r, o) =>
-      fgDocApi.fromReceipt(r.receiptId, newClientAction({ post: false, docDate: null, warehouseId: null, remark: null, items: null }), o),
-  },
-]
+      fgDocApi.fromReceipt(r.receiptId, newClientAction({ post: false, docDate, warehouseId, remark: null, items: null }), o),
+  })
+}
 
 function onBatchDone() {
   emit('received')
@@ -192,7 +217,39 @@ const canAdd = computed(() => user.hasPerm('fg:doc:add'))
       :total="total"
     />
 
-    <BatchBar :rows="selected" :table="tableRef" unit="张" :actions="batchActions" @done="onBatchDone" />
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" unit="张" :row-name="(r: FgPendingReceiptRow) => r.receiptNo" @done="onBatchDone">
+      <template #default="{ running }">
+        <el-button v-perm="'fg:doc:add'" type="primary" size="small" :disabled="running" @click="openBatchReceive">入库</el-button>
+      </template>
+    </BatchBar>
+
+    <el-dialog v-model="batchVisible" :title="`批量入库（${selected.length} 张回货单）`" width="min(460px, 94vw)" append-to-body>
+      <p class="dim batch-desc">
+        每张回货单还没入的良品全入，存成草稿，别人审核过账后才加库存。
+      </p>
+      <el-form label-position="top">
+        <el-form-item label="统一入仓（选填）">
+          <el-select v-model="batchForm.warehouseId" filterable clearable placeholder="默认用回货单的收货仓" style="width: 100%">
+            <el-option v-for="w in warehouses" :key="w.id" :label="w.name" :value="w.id" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="入库日期（选填）">
+          <el-date-picker
+            v-model="batchForm.docDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled-date="isFutureBusinessDay"
+            clearable
+            placeholder="默认今天"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchVisible = false">取消</el-button>
+        <el-button type="primary" @click="confirmBatchReceive">确认入库</el-button>
+      </template>
+    </el-dialog>
 
     <ReceiveDialog v-model="receiveVisible" :receipt-id="receiveId" @created="onCreated" />
   </div>
@@ -228,5 +285,11 @@ const canAdd = computed(() => user.hasPerm('fg:doc:add'))
 
 .small {
   font-size: 11.5px;
+}
+
+.batch-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 </style>

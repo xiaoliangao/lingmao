@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { warehouseApi } from '@/api/basic'
 import { fgDocApi as fgDocApiBase, fgStockApi } from '@/api/fg'
 import DataPick, { type PickedRows } from '@/components/DataPick.vue'
@@ -8,7 +8,7 @@ import DictSelect from '@/components/DictSelect.vue'
 import SkuMatrix, { type MatrixCell } from '@/components/SkuMatrix.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
 import CompanySelect from '@/components/doc/CompanySelect.vue'
-import { todayStr } from '@/components/doc/docUtils'
+import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
 import type { WarehouseOption } from '@/types/basic'
@@ -17,8 +17,9 @@ import type { StylePickRow } from '@/types/style'
 import { isFutureBusinessDay } from '@/utils/businessDate'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { formatQty } from '@/utils/format'
+import { inList, useLastChoices } from '@/utils/lastChoices'
 import { orNull } from '@/views/basic/common'
-import { fgCells, fgColors, fgSizes } from './fgMatrix'
+import { buildFillQtys, fgCells, fgColors, fgSizes, hasPositiveQty, shippableQty } from './fgMatrix'
 
 /**
  * 手工新建、改草稿的成品单据对话框（docs/api/07 §1.3、§3.2）：其他入库、其他出库、发货出库。回货入库走 ReceiveDialog。
@@ -67,6 +68,8 @@ const guard = useUnsavedChanges(() => ({ head, qtys: blocks.value.map((b) => b.q
 const fgDocApi = bindCompanyApi(fgDocApiBase, () => head.companyId)
 
 const activeType = computed(() => (props.editingDoc?.docType ?? props.docType) as Exclude<FgDocType, 'RECEIPT_IN'>)
+/** 新建时记住上次选的成品仓（按单据类型分，恢复时校验仓库仍在启用列表里） */
+const last = useLastChoices(() => `fg-doc:${activeType.value}`)
 const meta = computed(() => FG_DOC_TYPE[activeType.value])
 const isShip = computed(() => activeType.value === 'SHIP_OUT')
 const isOut = computed(() => meta.value.kind === 'OUT')
@@ -105,6 +108,37 @@ function subOf(id: string): string | null {
 }
 
 const blockTotal = (b: Block) => Object.values(b.qtys).reduce((s, q) => s + (q > 0 ? q : 0), 0)
+
+async function confirmOverwrite(label: string): Promise<boolean> {
+  if (!hasPositiveQty(blocks.value.map((b) => b.qtys))) return true
+  return ElMessageBox.confirm(`格子里已有数量，确定${label}并覆盖？`, label, {
+    confirmButtonText: '覆盖填入',
+    cancelButtonText: '取消',
+  }).then(() => true, () => false)
+}
+
+async function fillShippable() {
+  if (!blocks.value.length) return
+  if (!(await confirmOverwrite('按可发数填'))) return
+  for (const b of blocks.value) {
+    b.qtys = buildFillQtys(b.cells.map((c) => c.id), (id) => {
+      const l = shipLines.value.get(id)
+      return l ? shippableQty(l) : 0
+    })
+  }
+}
+
+async function fillByStock() {
+  if (!blocks.value.length) return
+  if (!(await confirmOverwrite('按库存填'))) return
+  for (const b of blocks.value) {
+    b.qtys = buildFillQtys(b.cells.map((c) => c.id), (id) => stocks.value.get(id) ?? 0)
+  }
+}
+
+function clearAllQtys() {
+  for (const b of blocks.value) b.qtys = {}
+}
 
 // ---------- 打开 ----------
 watch(visible, (on) => {
@@ -155,6 +189,7 @@ async function init() {
         logisticsNo: '',
         remark: '',
       })
+      await last.restore(head, { warehouseId: inList(() => warehouses.value.map((w) => w.id)) })
       if (isShip.value) void searchOrders('')
     }
     guard.markSaved()
@@ -299,11 +334,14 @@ async function save() {
       emit('saved', d.id)
     } else {
       const created = await fgDocApi.create({ ...body, companyId: head.companyId, docType: activeType.value, orderId: isShip.value ? head.orderId : null })
+      last.save(head, ['warehouseId'])
       ElMessage.success(`${created.no} 草稿存好了（${formatQty(total.value)} 件），核对后审核过账`)
       guard.markSaved()
       visible.value = false
       emit('saved', created.id)
     }
+  } catch (e) {
+    if (!reloadOnConflict(e, () => { guard.markSaved(); visible.value = false; if (props.editingDoc) emit('saved', props.editingDoc.id) })) throw e
   } finally {
     saving.value = false
   }
@@ -370,7 +408,14 @@ async function save() {
           共 {{ formatQty(total) }} 件
           <template v-if="isShip">；最多发订单数的 103%，也不能超过仓里的库存</template>
         </span>
-        <el-button v-if="!isShip" size="small" icon="Plus" @click="picking = true">选款式</el-button>
+        <div class="line-acts">
+          <template v-if="blocks.length">
+            <button type="button" class="hdr-btn" @click="clearAllQtys">清空</button>
+            <button v-if="isShip" type="button" class="hdr-btn primary" @click="fillShippable">按可发数填</button>
+            <button v-else-if="isOut" type="button" class="hdr-btn primary" @click="fillByStock">按库存填</button>
+          </template>
+          <el-button v-if="!isShip" size="small" icon="Plus" @click="picking = true">选款式</el-button>
+        </div>
       </div>
 
       <div v-for="(b, i) in blocks" :key="b.style.styleId" class="block">
@@ -422,8 +467,15 @@ async function save() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin: 4px 0 10px;
   font-size: 12.5px;
+}
+
+.line-acts {
+  display: flex;
+  align-items: center;
+  gap: 12px;
 }
 
 .block {

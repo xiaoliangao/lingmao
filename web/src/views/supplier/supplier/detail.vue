@@ -60,6 +60,7 @@ async function load() {
     if (!read.current()) return
     if (current !== seq) return
     supplier.value = detail
+    fullAccount.value = null
     notFound.value = false
     tabs.rename(path, `供应商 ${detail.shortName}`)
   } catch (error) {

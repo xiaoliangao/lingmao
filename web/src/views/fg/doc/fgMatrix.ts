@@ -23,3 +23,24 @@ export function fgSizes(style: FgStyleOption, cells: MatrixCell[]): string[] {
   const used = new Set(cells.map((c) => c.sizeCode))
   return style.sizes.filter((s) => used.has(s))
 }
+
+/** 发货出库单格可发数：按订单 100% 未发数和现库存取小（不按 103% 超发），且不超过后端上限 */
+export function shippableQty(line: { orderQty: number; shippedQty: number; maxQty: number; stockQty: number }): number {
+  const remain = Math.max(0, line.orderQty - line.shippedQty)
+  return Math.max(0, Math.min(remain, line.maxQty, Math.max(0, line.stockQty)))
+}
+
+/** 按格子列表生成填数映射（> 0 的保留，0 留空与 SkuMatrix 约定一致） */
+export function buildFillQtys(ids: readonly string[], valueOf: (id: string) => number): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const id of ids) {
+    const v = Math.floor(valueOf(id))
+    if (v > 0) out[id] = v
+  }
+  return out
+}
+
+/** 是否已有至少一格填了正数 */
+export function hasPositiveQty(maps: readonly Record<string, number>[]): boolean {
+  return maps.some((m) => Object.values(m).some((q) => q > 0))
+}

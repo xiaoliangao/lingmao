@@ -1,13 +1,14 @@
 <script setup lang="ts">
 import { isFutureBusinessDay } from '@/utils/businessDate'
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { companyApi, warehouseApi } from '@/api/basic'
 import { invDocApi as invDocApiBase, stockApi } from '@/api/inventory'
 import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
+import { planStockFillQtys } from '@/components/doc/invFill'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
@@ -104,6 +105,9 @@ const activeType = computed<InvDocType>(() => props.editingDoc?.docType ?? props
 const last = useLastChoices(() => `inv-doc:${activeType.value}`)
 const meta = computed(() => INV_DOC_TYPE[activeType.value])
 const isSourceDoc = computed(() => Boolean(props.editingDoc?.source))
+const isProductionSourceDoc = computed(() => props.editingDoc?.source?.type === 'PRODUCTION_ORDER')
+const fromLocked = computed(() => isProductionSourceDoc.value && (activeType.value === 'RETURN_IN' || activeType.value === 'CONSUME_OUT'))
+const toLocked = computed(() => isProductionSourceDoc.value && activeType.value === 'ISSUE_OUT')
 const isPurchaseDoc = computed(() => activeType.value === 'PURCHASE_IN' || activeType.value === 'PURCHASE_RETURN')
 /** 退料入库新建时能挂源生产单（选了就走生成接口） */
 const canPickSource = computed(() => !props.editingDoc && meta.value.source === 'PRODUCTION_ORDER' && !meta.value.sourceRequired)
@@ -123,6 +127,24 @@ function clearAllQty() {
     if (isPurchaseDoc.value) row.purchaseQty = null
     else row.qty = null
   }
+}
+
+async function fillByStock() {
+  if (!lines.value.length) return
+  if (lines.value.some((r) => (r.qty ?? 0) > 0)) {
+    const ok = await ElMessageBox.confirm('格子里已有数量，确定按出仓库存覆盖？', '按库存填', {
+      confirmButtonText: '覆盖填入',
+      cancelButtonText: '取消',
+    }).then(() => true, () => false)
+    if (!ok) return
+  }
+  const planned = planStockFillQtys(lines.value)
+  let filled = 0
+  lines.value.forEach((row, i) => {
+    row.qty = planned[i] ?? null
+    if (row.qty != null && row.qty > 0) filled++
+  })
+  if (!filled) ElMessage.info('出仓没有可调拨库存')
 }
 
 function splitLot(row: LineRow) {
@@ -245,6 +267,9 @@ async function init() {
       ...(meta.value.from ? { fromWarehouseId: inList(() => fromOptions.value.map((w) => w.id)) } : {}),
       ...(meta.value.to ? { toWarehouseId: inList(() => toOptions.value.filter((w) => w.id !== head.fromWarehouseId).map((w) => w.id)) } : {}),
     })
+    if (activeType.value === 'TRANSFER' && head.toWarehouseId && !toOptions.value.some((w) => w.id === head.toWarehouseId)) {
+      head.toWarehouseId = toOptions.value[0]?.id ?? null
+    }
     lines.value = []
   }
   await refreshStocks()
@@ -373,7 +398,7 @@ async function save() {
   >
     <el-form label-position="top" class="head-grid">
       <el-form-item label="主体">
-        <el-select v-model="head.companyId" filterable>
+        <el-select v-model="head.companyId" filterable :disabled="isSourceDoc">
           <el-option v-for="c in companies" :key="c.id" :label="c.shortName" :value="c.id" />
         </el-select>
       </el-form-item>
@@ -381,12 +406,12 @@ async function save() {
         <el-date-picker v-model="head.docDate" type="date" value-format="YYYY-MM-DD" :disabled-date="disableFuture" :clearable="false" />
       </el-form-item>
       <el-form-item v-if="meta.from" label="出仓">
-        <el-select v-model="head.fromWarehouseId" filterable>
+        <el-select v-model="head.fromWarehouseId" filterable :disabled="fromLocked">
           <el-option v-for="w in fromOptions" :key="w.id" :label="w.name" :value="w.id" />
         </el-select>
       </el-form-item>
       <el-form-item v-if="meta.to" label="入仓">
-        <el-select v-model="head.toWarehouseId" filterable>
+        <el-select v-model="head.toWarehouseId" filterable :disabled="toLocked">
           <el-option v-for="w in toOptions" :key="w.id" :label="w.name" :value="w.id" />
         </el-select>
       </el-form-item>
@@ -422,7 +447,7 @@ async function save() {
       <el-button v-if="!isSourceDoc" size="small" icon="Plus" @click="skuPicking = true">从物料库选</el-button>
     </div>
 
-    <el-table :data="lines" row-key="uid" empty-text="还没有物料：点「从物料库选」">
+    <el-table :data="lines" row-key="uid" max-height="380" empty-text="还没有物料：点「从物料库选」">
       <el-table-column label="物料" min-width="200">
         <template #default="{ row }">
           <div class="sku-cell">
@@ -439,11 +464,12 @@ async function save() {
         </template>
       </el-table-column>
 
-      <el-table-column width="160" class-name="num" align="right" :show-overflow-tooltip="false">
+      <el-table-column :width="activeType === 'TRANSFER' ? 210 : 168" class-name="num" align="right" :show-overflow-tooltip="false">
         <template #header>
           <div class="qty-head">
             <span>数量</span>
-            <button v-if="lines.length" type="button" class="hdr-btn" @click="clearAllQty">全部清空</button>
+            <button v-if="lines.length" type="button" class="hdr-btn" @click="clearAllQty">清空</button>
+            <button v-if="activeType === 'TRANSFER' && lines.length" type="button" class="hdr-btn primary" @click="fillByStock">按库存填</button>
           </div>
         </template>
         <template #default="{ row }">
@@ -455,8 +481,9 @@ async function save() {
               :min="0.001"
               :precision="3"
               :controls="false"
+              :value-on-clear="null"
             />
-            <el-input-number v-else v-model="row.qty" size="small" :min="0.001" :precision="3" :controls="false" />
+            <el-input-number v-else v-model="row.qty" size="small" :min="0.001" :precision="3" :controls="false" :value-on-clear="null" />
             <span class="dim unit">{{ units.labelOf(isPurchaseDoc ? (row.purchaseUnit ?? row.stockUnit) : row.stockUnit) }}</span>
           </div>
         </template>
@@ -557,21 +584,6 @@ async function save() {
   white-space: nowrap;
 }
 
-.hdr-btn {
-  padding: 0;
-  font: inherit;
-  font-size: 11.5px;
-  color: var(--lm-muted);
-  cursor: pointer;
-  background: none;
-  border: 0;
-}
-
-.hdr-btn:hover {
-  color: var(--lm-ink);
-  text-decoration: underline;
-}
-
 .qty-box :deep(.el-input-number--small) {
   width: 88px;
 }
@@ -602,5 +614,9 @@ async function save() {
   .head-grid {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
+}
+/* 表头里的小一号 */
+.hdr-btn {
+  font-size: 11.5px;
 }
 </style>

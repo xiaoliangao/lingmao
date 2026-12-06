@@ -711,3 +711,17 @@ export function applyColorSwapToRow(params: ApplyColorSwapParams): RowColorSwapR
   }
   return { skuMode: 'BY_COLOR_SIZE', skus: nextSkus, updatedCount, collapsed: false, ok, message }
 }
+
+/** 换色弹层超过 8 个颜色时按颜色名或色号过滤（大小写不敏感） */
+export function filterMaterialColorOptions(
+  options: readonly MaterialColorOption[],
+  keyword: string,
+): MaterialColorOption[] {
+  const q = keyword.trim().toLowerCase()
+  if (!q) return [...options]
+  return options.filter(
+    (opt) =>
+      opt.colorName.toLowerCase().includes(q) ||
+      (opt.colorCode ? opt.colorCode.toLowerCase().includes(q) : false),
+  )
+}

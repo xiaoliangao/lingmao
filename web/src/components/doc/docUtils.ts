@@ -30,9 +30,9 @@ export function isItem<T>(item: T | false | null | undefined): item is T {
 }
 
 /** 弹框写原因（驳回、作废回货单这种必填的）。取消了返回 null */
-export async function promptReason(title: string, placeholder = '写一句原因', confirmText = '确定', danger = true): Promise<string | null> {
+export async function promptReason(title: string, placeholder = '写一句原因', confirmText = '确定', danger = true, message = ''): Promise<string | null> {
   try {
-    const res = await ElMessageBox.prompt('', title, {
+    const res = await ElMessageBox.prompt(message, title, {
       confirmButtonText: confirmText,
       cancelButtonText: '取消',
       confirmButtonClass: danger ? 'el-button--danger' : '',
@@ -90,15 +90,16 @@ export async function runDocAction(
   docLabel: string,
   version: number,
   exec: (act: DocAction, body: DocActionReq, options: RequestOptions) => Promise<unknown>,
-  options: { note?: string; confirmText?: string; reload?: () => unknown; approval?: ApprovalView | null } = {},
+  options: { note?: string; confirmText?: string; requireReason?: boolean; reasonPlaceholder?: string; reload?: () => unknown; approval?: ApprovalView | null } = {},
 ): Promise<boolean> {
   const label = DOC_ACTION_LABEL[action]
   // 先记下来：审完 approval 就变了
   const next = action === 'audit' ? nextApprover(options.approval) : null
   let reason: string | null = null
 
-  if (REASON_REQUIRED.includes(action)) {
-    reason = await promptReason(`${label} ${docLabel}`, '写一句原因，制单人在操作记录里看得到', label, true)
+  if (options.requireReason || REASON_REQUIRED.includes(action)) {
+    const placeholder = options.reasonPlaceholder ?? '写一句原因，制单人在操作记录里看得到'
+    reason = await promptReason(`${label} ${docLabel}`, placeholder, label, true, options.note ?? '')
     if (reason === null) return false
   } else {
     const confirm = DOC_ACTION_CONFIRM[action]

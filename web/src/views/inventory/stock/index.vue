@@ -492,7 +492,7 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         <el-table-column label="物料" min-width="240" fixed="left">
           <template #default="{ row }">
             <span class="code">{{ row.skuCode }}</span>
-            <div class="dim small">{{ (row as StockSummaryRow).materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template></div>
+            <div class="dim small">{{ (row as StockSummaryRow).materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template><template v-if="row.spec"> · {{ row.spec }}</template></div>
           </template>
         </el-table-column>
         <el-table-column v-if="summaryCols.show.materialType" label="物料类型" width="96">

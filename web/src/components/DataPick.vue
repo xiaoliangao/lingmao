@@ -159,9 +159,16 @@ const emptyText = computed(() =>
   query.keyword.trim() ? `没有匹配「${query.keyword.trim()}」的${source.value.noun}` : `这一类还没有启用的${source.value.noun}`,
 )
 const rowClass = ({ row }: { row: PickRow }) => (isLocked(row) ? 'is-had' : chosen.value.has(keyOf(row)) ? 'is-chosen' : '')
-/** 物料一行的颜色：最多 6 个色块，多了"等 n 个"；规格去重拼起来 */
+/** 物料一行的颜色：按 colorId 去重（多规格同色不重复画），最多 6 个色块，多了"等 n 个"；规格去重拼起来 */
 const SWATCHES = 6
-const colored = (row: MaterialGroupPickRow) => row.skus.filter((k) => k.colorId)
+const colored = (row: MaterialGroupPickRow) => {
+  const seen = new Set<string>()
+  return row.skus.filter((k) => {
+    if (!k.colorId || seen.has(k.colorId)) return false
+    seen.add(k.colorId)
+    return true
+  })
+}
 const specsOf = (row: MaterialGroupPickRow) => [...new Set(row.skus.map((k) => k.spec).filter(Boolean))].join('、')
 watch(visible, (on) => { if (!on) { cancel(); groupRequest.cancel() } })
 watch(() => props.kind, () => { if (visible.value) void onOpen() })

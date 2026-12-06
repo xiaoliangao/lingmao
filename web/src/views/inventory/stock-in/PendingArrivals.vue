@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { computed, nextTick, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
-import { useRoute } from 'vue-router'
+import { computed, h, nextTick, onActivated, onBeforeUnmount, onDeactivated, reactive, ref, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type InputInstance, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { invDocApi } from '@/api/inventory'
 import { pendingArrivalApi, purchaseApi } from '@/api/purchase'
@@ -13,6 +13,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import DaysLeftTag from '@/components/doc/DaysLeftTag.vue'
+import { buildBatchFollowPayload, sourceActionBucketKey } from '@/components/doc/invFill'
 import SourceInvDocDialog from '@/components/doc/SourceInvDocDialog.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -42,6 +43,7 @@ const emit = defineEmits<{
 }>()
 
 const route = useRoute()
+const router = useRouter()
 const units = useDict('unit')
 
 // 采购单号、勾选、入库按钮总在；采购类型、算料单、交货地点默认不显示，在"显示列"里勾
@@ -227,20 +229,48 @@ async function saveFollow() {
   }
 }
 
-// ---------- 单行入库 ----------
+// ---------- 单行入库 / 同采购单勾多行直接弹收货框 ----------
 const receiveVisible = ref(false)
 const receivePoId = ref<string | null>(null)
 const receiveItemIds = ref<string[]>([])
+const receiveSourceRows = ref<PendingArrivalRow[]>([])
 
 function receiveOne(row: PendingArrivalRow) {
   receivePoId.value = row.purchaseOrderId
   receiveItemIds.value = [row.purchaseItemId]
+  receiveSourceRows.value = [row]
   receiveVisible.value = true
 }
 
 function onCreated() {
+  for (const r of receiveSourceRows.value) tableRef.value?.toggleRowSelection(r, false)
+  receiveSourceRows.value = []
   void load()
   emit('received')
+}
+
+function notifyBatchCreated(created: { id: string; no: string }[]) {
+  const nodes: (string | ReturnType<typeof h>)[] = [`建了 ${created.length} 张入库单草稿：`]
+  let msgHandle: { close: () => void } | null = null
+  created.forEach((doc, idx) => {
+    if (idx > 0) nodes.push('、')
+    nodes.push(
+      h(
+        'a',
+        {
+          class: 'code',
+          style: 'color: var(--lm-accent); cursor: pointer',
+          onClick: () => {
+            msgHandle?.close()
+            void router.push(`/stock-in/${doc.id}`)
+          },
+        },
+        doc.no,
+      ),
+    )
+  })
+  nodes.push('（去改实收数、填缸号后审核）')
+  msgHandle = ElMessage.success({ duration: 8000, message: h('span', nodes) })
 }
 
 // ---------- 批量入库 ----------
@@ -253,13 +283,24 @@ async function receivePicked() {
   }
   const groups = new Map<string, PendingArrivalRow[]>()
   for (const r of rows) groups.set(r.purchaseOrderId, [...(groups.get(r.purchaseOrderId) ?? []), r])
+  // 勾的都是同一张采购单：直接打开收货框带上这几行，当场改实收、填缸号
+  if (groups.size === 1) {
+    const [[poId, groupRows]] = [...groups.entries()]
+    receivePoId.value = poId
+    receiveItemIds.value = groupRows.map((r) => r.purchaseItemId)
+    receiveSourceRows.value = groupRows
+    receiveVisible.value = true
+    return
+  }
   receiving.value = true
-  const created: string[] = []
+  const created: { id: string; no: string }[] = []
   const failed: { no: string; message: string }[] = []
   try {
     for (const [poId, groupRows] of groups) {
+      const itemIds = groupRows.map((r) => r.purchaseItemId)
+      const batchKey = sourceActionBucketKey('PURCHASE', poId, 'PURCHASE_IN', itemIds)
       try {
-        const req = pendingBatch.get(poId) ?? newClientAction({
+        const req = pendingBatch.get(batchKey) ?? newClientAction({
             docType: 'PURCHASE_IN',
             docDate: null,
             fromWarehouseId: null,
@@ -269,26 +310,26 @@ async function receivePicked() {
             reason: null,
             remark: null,
             items: null,
-            itemIds: groupRows.map((r) => r.purchaseItemId),
+            itemIds,
             post: false,
           } satisfies Omit<InvDocFromSourceReq, 'clientActionId'>)
-        pendingBatch.set(poId, req)
+        pendingBatch.set(batchKey, req)
         const res = await invDocApi.fromPurchase(poId, req, { silent: true })
-        pendingBatch.delete(poId)
-        created.push(res.no)
+        pendingBatch.delete(batchKey)
+        created.push({ id: res.id, no: res.no })
         // 这一组成了：取消勾；失败的组留着勾，处理好再点一次
         for (const r of groupRows) tableRef.value?.toggleRowSelection(r, false)
       } catch (e) {
         if (!(e instanceof ApiError)) throw e
-        if (!unknownActionResult(e.code)) pendingBatch.delete(poId)
-        failed.push({ no: groupRows[0]?.purchaseNo ?? String(poId), message: `${e.message}${pendingBatch.has(poId) ? '；结果未知，再点批量入库会重试此采购单的原登记' : ''}` })
+        if (!unknownActionResult(e.code)) pendingBatch.delete(batchKey)
+        failed.push({ no: groupRows[0]?.purchaseNo ?? String(poId), message: `${e.message}${pendingBatch.has(batchKey) ? '；结果未知，再点批量入库会重试此采购单的原登记' : ''}` })
       }
     }
   } finally {
     receiving.value = false
   }
   if (created.length) {
-    ElMessage.success(`建了 ${created.length} 张入库单草稿：去「入库单」页签里改实收数、填缸号后审核`)
+    notifyBatchCreated(created)
     void load()
     emit('received')
   }
@@ -299,9 +340,8 @@ async function receivePicked() {
   }
 }
 
-// ---------- 批量改预计到货、记跟进 ----------
+// ---------- 批量跟进（合并改预计到货与记跟进，两项选填至少填一项，做完留着勾） ----------
 const batchFollowVisible = ref(false)
-const batchFollowMode = ref<'expect' | 'note'>('expect')
 const batchFollowForm = reactive({
   expectDate: null as string | null,
   clearExpect: false,
@@ -310,19 +350,15 @@ const batchFollowForm = reactive({
 const batchFollowGuard = useUnsavedChanges(batchFollowForm, batchFollowVisible)
 const followableCount = computed(() => picked.value.filter(canFollow).length)
 const followSkippedCount = computed(() => picked.value.length - followableCount.value)
-const batchFollowReady = computed(() =>
-  batchFollowMode.value === 'expect'
-    ? batchFollowForm.clearExpect || !!batchFollowForm.expectDate
-    : !!batchFollowForm.followNote.trim(),
+const batchFollowReady = computed(
+  () => batchFollowForm.clearExpect || !!batchFollowForm.expectDate || !!batchFollowForm.followNote.trim(),
 )
 
-function openBatchFollow(mode: 'expect' | 'note') {
-  const label = mode === 'expect' ? '改预计到货' : '记跟进'
+function openBatchFollow() {
   if (!followableCount.value) {
-    ElMessage.warning(`选中的 ${picked.value.length} 行当前都不能${label}`)
+    ElMessage.warning(`选中的 ${picked.value.length} 行当前都不能跟进`)
     return
   }
-  batchFollowMode.value = mode
   batchFollowForm.expectDate = null
   batchFollowForm.clearExpect = false
   batchFollowForm.followNote = ''
@@ -332,25 +368,19 @@ function openBatchFollow(mode: 'expect' | 'note') {
 
 function confirmBatchFollow() {
   if (!batchFollowReady.value) return
-  const mode = batchFollowMode.value
-  const expectDate = batchFollowForm.clearExpect ? null : batchFollowForm.expectDate
-  const note = batchFollowForm.followNote.trim()
+  const snapshot = {
+    expectDate: batchFollowForm.expectDate,
+    clearExpect: batchFollowForm.clearExpect,
+    followNote: batchFollowForm.followNote,
+  }
   batchFollowGuard.markSaved()
   batchFollowVisible.value = false
-  if (mode === 'expect') {
-    void batchRef.value?.run({
-      label: '改预计到货',
-      can: canFollow,
-      skipConfirm: true,
-      run: (r, o) => purchaseApi.follow(r.purchaseOrderId, r.purchaseItemId, { expectDate, followNote: r.followNote }, o),
-    })
-    return
-  }
   void batchRef.value?.run({
-    label: '记跟进',
+    label: '批量跟进',
     can: canFollow,
     skipConfirm: true,
-    run: (r, o) => purchaseApi.follow(r.purchaseOrderId, r.purchaseItemId, { expectDate: r.expectDate, followNote: note }, o),
+    keepSelection: true,
+    run: (r, o) => purchaseApi.follow(r.purchaseOrderId, r.purchaseItemId, buildBatchFollowPayload(r, snapshot), o),
   })
 }
 
@@ -399,7 +429,7 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
       <el-table-column v-if="cols.show.material" label="物料" min-width="200">
         <template #default="{ row }">
           <span class="code">{{ row.skuCode }}</span>
-          <div class="dim small line">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template></div>
+          <div class="dim small line">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template><template v-if="row.spec"> · {{ row.spec }}</template></div>
         </template>
       </el-table-column>
       <el-table-column v-if="cols.show.source" label="订单 / 款" min-width="160">
@@ -511,60 +541,49 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
     >
       <template #default="{ running }">
         <el-button v-perm="'inventory:doc:add'" type="primary" size="small" :loading="receiving" :disabled="running" @click="receivePicked">入库</el-button>
-        <el-button v-perm="'purchase:order:edit'" size="small" :disabled="running || receiving" @click="openBatchFollow('expect')">改预计到货</el-button>
-        <el-button v-perm="'purchase:order:edit'" size="small" :disabled="running || receiving" @click="openBatchFollow('note')">记跟进</el-button>
+        <el-button v-perm="'purchase:order:edit'" size="small" :disabled="running || receiving" @click="openBatchFollow">批量跟进</el-button>
       </template>
     </BatchBar>
 
     <el-dialog
       v-model="batchFollowVisible"
-      :title="`${batchFollowMode === 'expect' ? '改预计到货' : '记跟进'}（${followableCount} 行）`"
-      width="min(440px, 94vw)"
+      :title="`批量跟进（${followableCount} 行）`"
+      width="min(460px, 94vw)"
       append-to-body
       :before-close="batchFollowGuard.beforeClose"
     >
       <p class="dim batch-desc">
-        <template v-if="batchFollowMode === 'expect'">
-          将所选 {{ followableCount }} 行的预计到货统一更新，原有跟进备注保持不变。
-        </template>
-        <template v-else>
-          为所选 {{ followableCount }} 行写入下列跟进备注，原有预计到货日期保持不变。
-        </template>
-        {{ followSkippedCount ? `另外 ${followSkippedCount} 行当前不能修改，将跳过。` : '' }}
+        留空的一项不改。{{ followSkippedCount ? `另外 ${followSkippedCount} 行当前不能修改，将跳过。` : '' }}
       </p>
       <el-form label-position="top" @submit.prevent="confirmBatchFollow">
-        <template v-if="batchFollowMode === 'expect'">
-          <el-form-item label="预计到货日期">
-            <el-date-picker
-              v-model="batchFollowForm.expectDate"
-              type="date"
-              value-format="YYYY-MM-DD"
-              :disabled="batchFollowForm.clearExpect"
-              clearable
-              placeholder="选择日期"
-              style="width: 100%"
-            />
-          </el-form-item>
-          <el-checkbox v-model="batchFollowForm.clearExpect" @change="batchFollowForm.clearExpect && (batchFollowForm.expectDate = null)">
+        <el-form-item label="预计到货日期（选填）">
+          <el-date-picker
+            v-model="batchFollowForm.expectDate"
+            type="date"
+            value-format="YYYY-MM-DD"
+            :disabled="batchFollowForm.clearExpect"
+            clearable
+            placeholder="留空保持原预计到货"
+            style="width: 100%"
+          />
+          <el-checkbox v-model="batchFollowForm.clearExpect" style="margin-top: 6px" @change="batchFollowForm.clearExpect && (batchFollowForm.expectDate = null)">
             清空预计到货（改按交期计算）
           </el-checkbox>
-        </template>
-        <el-form-item v-else label="跟进备注" required>
+        </el-form-item>
+        <el-form-item label="跟进备注（选填）">
           <el-input
             v-model="batchFollowForm.followNote"
             type="textarea"
             :rows="3"
             maxlength="100"
             show-word-limit
-            placeholder="填写催货或到料跟进记录"
+            placeholder="留空保持原跟进记录不变"
           />
         </el-form-item>
       </el-form>
       <template #footer>
         <el-button @click="batchFollowVisible = false">取消</el-button>
-        <el-button type="primary" :disabled="!batchFollowReady" @click="confirmBatchFollow">
-          {{ batchFollowMode === 'expect' ? '更新预计到货' : '保存跟进' }}
-        </el-button>
+        <el-button type="primary" :disabled="!batchFollowReady" @click="confirmBatchFollow">保存跟进</el-button>
       </template>
     </el-dialog>
 

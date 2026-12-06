@@ -1,13 +1,13 @@
 <script setup lang="ts">
 import { computed, reactive, ref, watch } from 'vue'
-import { ElMessage } from 'element-plus'
+import { ElMessage, ElMessageBox } from 'element-plus'
 import { productionApi as productionApiBase } from '@/api/production'
 import SkuMatrix from '@/components/SkuMatrix.vue'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import type { ProductionDetail } from '@/types/production'
 import { formatQty } from '@/utils/format'
 import { bindCompanyApi } from '@/utils/companyScope'
-import { useCutMatrix } from './cutMatrix'
+import { hasCutQty, useCutMatrix } from './cutMatrix'
 
 /**
  * 登记裁床数（docs/api/05 §3.6.3，RFC 013 §4，甲方 11-18 答 Q09）：
@@ -37,6 +37,27 @@ const guard = useUnsavedChanges(form, visible)
 const cut = useCutMatrix(() => props.doc.items)
 const total = computed(() => cut.total(form.qtys))
 
+async function fillByOrderQty() {
+  if (hasCutQty(form.qtys)) {
+    const ok = await ElMessageBox.confirm('格子里已有裁床数，确定按加工数覆盖？', '按加工数填', {
+      confirmButtonText: '覆盖填入',
+      cancelButtonText: '取消',
+    }).then(() => true, () => false)
+    if (!ok) return
+  }
+  form.qtys = cut.byOrderQty()
+}
+
+async function clearCutQtys() {
+  if (!hasCutQty(form.qtys)) return
+  const ok = await ElMessageBox.confirm('确定清空当前已填的全部裁床数？', '清空裁床数', {
+    confirmButtonText: '清空',
+    cancelButtonText: '取消',
+  }).then(() => true, () => false)
+  if (!ok) return
+  form.qtys = {}
+}
+
 watch(visible, (on) => {
   if (!on) return
   form.qtys = cut.initial()
@@ -65,8 +86,14 @@ async function submit() {
 <template>
   <el-dialog v-model="visible" :title="`登记裁床数 · ${doc.no}`" width="760px" :close-on-click-modal="false" :before-close="guard.beforeClose">
     <div class="sec-title num">
-      <strong>裁床数</strong>
-      <span class="dim">合计 {{ formatQty(total) }} 件 · 登记了的按裁床数算回货上限（多 5%）和回齐</span>
+      <div class="sec-left">
+        <strong>裁床数</strong>
+        <span class="dim">合计 {{ formatQty(total) }} 件 · 登记了的按裁床数算回货上限（多 5%）和回齐</span>
+      </div>
+      <div class="sec-acts">
+        <button type="button" class="hdr-btn" @click="clearCutQtys">清空</button>
+        <button type="button" class="hdr-btn primary" @click="fillByOrderQty">按加工数填</button>
+      </div>
     </div>
     <SkuMatrix v-model="form.qtys" :sizes="doc.sizes" :colors="cut.colors.value" :skus="cut.cells.value" :max="cut.maxOf" :error="cut.tooFew" :sub="cut.sub" />
     <template #footer>
@@ -81,7 +108,16 @@ async function submit() {
   display: flex;
   align-items: center;
   justify-content: space-between;
+  gap: 10px;
   margin-bottom: 6px;
   font-size: 12.5px;
 }
+
+.sec-left,
+.sec-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 </style>

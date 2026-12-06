@@ -23,11 +23,13 @@ export const qcApi = {
   supplierStats: (params: { dateFrom?: string; dateTo?: string; kind?: QcKind }) =>
     http.get<QcSupplierStat[]>(`${base}/supplier-stats`, params),
   /** 记质检前看来源单；现在不能验的回 1000（说为什么） */
-  source: (kind: QcKind, sourceId: string) => http.get<QcSource>(`${base}/source`, { kind, sourceId }),
+  source: (kind: QcKind, sourceId: string, options?: RequestOptions) =>
+    http.get<QcSource>(`${base}/source`, { kind, sourceId }, options),
   /** 记产前样、中检时选生产单（最多 20 张） */
   orderOptions: (keyword: string) => http.get<QcOrderOption[]>(`${base}/order-options`, { keyword }),
   get: (id: string) => http.get<QcRow>(`${base}/${id}`),
-  create: (data: QcForm, companyId: string) => http.post<QcCreated>(base, snapshotRequestBody(data), { companyId }),
+  create: (data: QcForm, companyId: string, options?: RequestOptions) =>
+    http.post<QcCreated>(base, snapshotRequestBody(data), { ...options, companyId }),
   /** 返回新的 version */
   update: (id: string, data: QcForm, companyId: string) => http.put<number>(`${base}/${id}`, snapshotRequestBody(data), { companyId }),
   remove: (id: string, companyId: string) => http.delete<void>(`${base}/${id}`, { companyId }),

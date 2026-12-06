@@ -6,6 +6,7 @@ import type { BomItem, BomSku, BomSkuMode } from '@/types/techpack'
 import {
   applyColorSwapToRow,
   colorCellDisplay,
+  filterMaterialColorOptions,
   formatMixedColorTooltip,
   materialColorOptions,
   splitRowByStyleColor,
@@ -41,6 +42,7 @@ const localSkus = ref<MaterialGroupPickSku[] | null>(null)
 const loading = ref(false)
 const loadFailed = ref(false)
 const popoverOpen = ref(false)
+const colorSearch = ref('')
 
 const merged = computed(() => props.styleColor == null)
 const display = computed(() =>
@@ -50,6 +52,8 @@ const materialSkus = computed(() => props.cachedSkus ?? localSkus.value)
 const colorOptions = computed(() =>
   materialColorOptions(materialSkus.value ?? [], props.styleColor),
 )
+const showColorSearch = computed(() => colorOptions.value.length > 8)
+const filteredColorOptions = computed(() => filterMaterialColorOptions(colorOptions.value, colorSearch.value))
 
 /** 能改的块、物料启用、且不是无色配料时可点开弹层 */
 const canOpen = computed(
@@ -84,11 +88,13 @@ async function ensureLoaded() {
 
 function onPopoverShow() {
   popoverOpen.value = true
+  colorSearch.value = ''
   void ensureLoaded()
 }
 
 function onPopoverAfterLeave() {
   popoverOpen.value = false
+  colorSearch.value = ''
 }
 
 function isCurrentOption(opt: MaterialColorOption): boolean {
@@ -266,9 +272,13 @@ function onAllSame() {
         <div v-else-if="loadFailed" class="color-pop-state danger">颜色加载失败，关闭后重试</div>
         <div v-else-if="!colorOptions.length" class="color-pop-state dim">这个料不分颜色</div>
         <template v-else>
-          <div class="color-pop-list" role="listbox" :aria-label="popTitle">
+          <div v-if="showColorSearch" class="color-pop-search">
+            <el-input v-model="colorSearch" size="small" clearable prefix-icon="Search" placeholder="搜索颜色名或色号" />
+          </div>
+          <div v-if="!filteredColorOptions.length" class="color-pop-state dim">没有匹配的颜色</div>
+          <div v-else class="color-pop-list" role="listbox" :aria-label="popTitle">
             <button
-              v-for="opt in colorOptions"
+              v-for="opt in filteredColorOptions"
               :key="opt.colorId"
               type="button"
               role="option"
@@ -477,6 +487,10 @@ function onAllSame() {
 .color-pop-state {
   padding: 10px 6px;
   font-size: 12.5px;
+}
+
+.color-pop-search {
+  padding: 6px 4px 2px;
 }
 
 .color-pop-list {

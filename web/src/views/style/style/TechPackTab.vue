@@ -10,12 +10,13 @@ import BlankState from '@/components/BlankState.vue'
 import DataPick, { type PickedRows } from '@/components/DataPick.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import SupplierSelect from '@/components/SupplierSelect.vue'
 import { reloadOnConflict, showSilentError } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
 import { materialApi } from '@/api/basic'
-import { MATERIAL_SOURCE_LABEL, type MaterialGroupPickRow, type MaterialGroupPickSku } from '@/types/basic'
+import { MATERIAL_SOURCE_LABEL, type MaterialGroupPickRow, type MaterialGroupPickSku, type MaterialSource } from '@/types/basic'
 import type { FileVO } from '@/types/system'
 import {
   COST_MODE,
@@ -53,6 +54,7 @@ import { colorColumnSpan, isMergedColorRow } from './bomColorway'
 import { BOM_OWNERS, BOM_OWNER_TITLE, useBomOwner, type BomOwner } from './bomOwner'
 import {
   bomCostSummary,
+  buildImportedBomRows,
   centsToYuan,
   cloneData,
   copyRowsFromPack,
@@ -186,7 +188,7 @@ const can = (act: TechPackAction) => detail.value?.actions.includes(act) ?? fals
 function hydrateDraft(d: TechPackDetail) {
   draft.versionNote = d.versionNote ?? ''
   draft.utilPct = d.utilPct
-  draft.bomItems = structuredClone(d.bomItems)
+  draft.bomItems = cloneData(d.bomItems)
   draft.files = d.files.map((f) => ({ ...f }))
   draft.costMode = 'OUTSOURCE'
   draft.buyPrice = null
@@ -681,6 +683,137 @@ async function fillBom(field: 'usage' | 'loss') {
   ElMessage.success(`${rows.length} 行的${usage ? '用量' : '损耗'}填好了，保存以后才算数`)
 }
 
+// ---------- 物料清单批量删除、批量改来源 / 供应商 ----------
+const BOM_SOURCE_OPTIONS = (Object.keys(MATERIAL_SOURCE_LABEL) as MaterialSource[]).filter((s) => s !== 'CUSTOMER_SUPPLIED')
+const batchSourceVisible = ref(false)
+const batchSourceSaving = ref(false)
+const batchSourceForm = reactive({
+  source: '' as MaterialSource | '',
+  supplierId: null as string | null,
+  supplierName: null as string | null,
+  clearSupplier: false,
+})
+const batchSourceGuard = useUnsavedChanges(batchSourceForm, batchSourceVisible)
+const editablePickedRows = computed(() => bomPicked.value.filter((r) => canFillBom(bomOwnerOf(r.materialType))))
+const skippedPickedCount = computed(() => bomPicked.value.length - editablePickedRows.value.length)
+const batchSourceReady = computed(
+  () => Boolean(batchSourceForm.source || batchSourceForm.supplierId || batchSourceForm.clearSupplier),
+)
+
+function openBatchSource() {
+  if (!editablePickedRows.value.length) {
+    ElMessage.warning('选中的行当前都不能修改')
+    return
+  }
+  batchSourceForm.source = ''
+  batchSourceForm.supplierId = null
+  batchSourceForm.supplierName = null
+  batchSourceForm.clearSupplier = false
+  batchSourceGuard.markSaved()
+  batchSourceVisible.value = true
+}
+
+async function confirmBatchSource() {
+  if (!batchSourceReady.value || batchSourceSaving.value) return
+  const d = detail.value
+  const read = loadedPackRead
+  const todo = editablePickedRows.value
+  const skipped = skippedPickedCount.value
+  if (!d || !todo.length) return
+
+  const nextSource = batchSourceForm.source || null
+  const clearSupplier = batchSourceForm.clearSupplier
+  const nextSupplierId = clearSupplier ? null : batchSourceForm.supplierId
+  const nextSupplierName = clearSupplier ? null : batchSourceForm.supplierName
+  const supplierChanged = clearSupplier || Boolean(nextSupplierId)
+
+  batchSourceSaving.value = true
+  try {
+    const needPriceRows: BomItem[] = []
+    for (const row of todo) {
+      if (nextSource) row.source = nextSource
+      if (supplierChanged) {
+        row.supplierId = nextSupplierId
+        row.supplierName = nextSupplierName
+      }
+      if (row.skus.length && (supplierChanged || (nextSource === 'PURCHASE' && row.refPrice == null))) {
+        needPriceRows.push(row)
+      }
+    }
+
+    let priceFetchFailed = false
+    if (needPriceRows.length && read?.current()) {
+      try {
+        const defaults = await read.run(() =>
+          techPackApi.bomDefaults(
+            d.id,
+            needPriceRows.map((row) => ({
+              materialId: row.materialId,
+              supplierId: row.supplierId,
+              skuIds: [...new Set(row.skus.map((k) => k.materialSkuId))],
+            })),
+          ),
+        )
+        if (read.current()) {
+          defaults.forEach((def, i) => {
+            const row = needPriceRows[i]
+            if (!row || !def) return
+            if (row.supplierId === def.supplierId && def.supplierName) row.supplierName = def.supplierName
+            Object.assign(row, {
+              refPrice: def.refPrice,
+              priceSourceId: def.priceSourceId,
+              priceTaxIncluded: def.priceTaxIncluded,
+              priceFreightIncluded: def.priceFreightIncluded,
+            })
+            const prices = new Map((def.skuPrices ?? []).map((p) => [p.materialSkuId, p.refPrice]))
+            row.skus.forEach((k) => (k.refPrice = prices.get(k.materialSkuId) ?? null))
+          })
+        }
+      } catch {
+        priceFetchFailed = true
+      }
+    }
+
+    batchSourceGuard.markSaved()
+    batchSourceVisible.value = false
+    clearBomSelection()
+    void flashRows(todo.map((r) => r.id))
+    const parts = [`已改 ${todo.length} 行`]
+    if (skipped) parts.push(`跳过 ${skipped} 行`)
+    if (priceFetchFailed) parts.push('单价没取到，原来的单价没动')
+    ElMessage.success(`${parts.join('，')}，点「保存」后生效`)
+  } finally {
+    batchSourceSaving.value = false
+  }
+}
+
+async function batchDeleteBom() {
+  const todo = editablePickedRows.value
+  const skipped = skippedPickedCount.value
+  if (!todo.length) {
+    ElMessage.warning('选中的行当前都不能删除')
+    return
+  }
+  try {
+    await ElMessageBox.confirm(
+      `删掉这 ${todo.length} 行物料，点「保存」后生效${skipped ? `；另外 ${skipped} 行不归你填，不删` : ''}。`,
+      `删除 ${todo.length} 行`,
+      {
+        confirmButtonText: '删除',
+        cancelButtonText: '取消',
+        confirmButtonClass: 'el-button--danger',
+      },
+    )
+  } catch {
+    return
+  }
+  const removeSet = new Set(todo)
+  draft.bomItems = draft.bomItems.filter((item) => !removeSet.has(item))
+  if (editingCell.value && todo.some((r) => r.id === editingCell.value?.rowId)) editingCell.value = null
+  clearBomSelection()
+  ElMessage.success(`已删除 ${todo.length} 行${skipped ? `，跳过 ${skipped} 行` : ''}，点「保存」后生效`)
+}
+
 
 // ---------- 物料清单 ----------
 const bomDialogVisible = ref(false)
@@ -966,7 +1099,7 @@ async function onCopyFromPack(payload: { styleId: string; styleCode: string; sty
  * 只改了页面上的表单，点"保存"才存
  */
 async function onImport(payload: BomImportApply) {
-  const rows: BomItem[] = payload.items.map((item) => ({ ...structuredClone(item), id: String(--tempId), seq: 0, unitCost: null, image: null }))
+  const rows: BomItem[] = buildImportedBomRows(payload.items, () => String(--tempId))
   // 替换只换自己能填的那块，另一块的行留着（RFC 012 §3.2）
   if (payload.mode === 'replace') draft.bomItems = [...draft.bomItems.filter((b) => !canFillBom(bomOwnerOf(b.materialType))), ...rows]
   else draft.bomItems.push(...rows)
@@ -1488,6 +1621,8 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
             <BatchBar v-if="editable" :rows="bomPicked" unit="行" :row-name="(r: BomItem) => r.materialName" @clear="clearBomSelection">
               <el-button size="small" @click="fillBom('usage')">填用量</el-button>
               <el-button size="small" @click="fillBom('loss')">填损耗</el-button>
+              <el-button size="small" @click="openBatchSource">改来源 / 供应商</el-button>
+              <el-button size="small" @click="batchDeleteBom">删除</el-button>
             </BatchBar>
             </template>
 
@@ -1698,12 +1833,58 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
     />
 
     <BomImportDialog v-if="detail" ref="importer" :pack-id="detail.id" :existing="draft.bomItems.filter((b) => canFillBom(bomOwnerOf(b.materialType))).length" :can-see-cost="canSeeCost" :recognizable="detail.bomRecognizable" @apply="onImport" />
+
+    <el-dialog
+      v-model="batchSourceVisible"
+      :title="`改来源 / 供应商（${editablePickedRows.length} 行）`"
+      width="min(460px, 94vw)"
+      append-to-body
+      :before-close="batchSourceGuard.beforeClose"
+    >
+      <p class="dim batch-source-desc">
+        留空的一项不改；换了供应商会重取单价。{{ skippedPickedCount ? `另外 ${skippedPickedCount} 行当前不能修改，将跳过。` : '' }}
+      </p>
+      <el-form label-position="top">
+        <el-form-item label="物料来源（选填）">
+          <el-select v-model="batchSourceForm.source" filterable clearable placeholder="不改来源" value-on-clear="" style="width: 100%">
+            <el-option v-for="s in BOM_SOURCE_OPTIONS" :key="s" :label="MATERIAL_SOURCE_LABEL[s]" :value="s" />
+          </el-select>
+        </el-form-item>
+        <el-form-item label="供应商（选填）">
+          <SupplierSelect
+            v-model="batchSourceForm.supplierId"
+            v-model:label="batchSourceForm.supplierName"
+            clearable
+            :disabled="batchSourceForm.clearSupplier"
+            placeholder="不改供应商"
+            style="width: 100%"
+          />
+          <el-checkbox
+            v-model="batchSourceForm.clearSupplier"
+            style="margin-top: 6px"
+            @change="batchSourceForm.clearSupplier && (batchSourceForm.supplierId = null, batchSourceForm.supplierName = null)"
+          >
+            清空供应商
+          </el-checkbox>
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="batchSourceVisible = false">取消</el-button>
+        <el-button type="primary" :loading="batchSourceSaving" :disabled="!batchSourceReady" @click="confirmBatchSource">确定修改</el-button>
+      </template>
+    </el-dialog>
   </div>
 </template>
 
 <style scoped>
 .pick-part-label {
   font-size: 13px;
+}
+
+.batch-source-desc {
+  margin: 0 0 12px;
+  font-size: 13px;
+  line-height: 1.6;
 }
 
 .pick-part {

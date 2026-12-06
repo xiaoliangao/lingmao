@@ -25,6 +25,55 @@ export function applySkuValues(values: Record<string, SkuValues>, ids: readonly 
   for (const id of ids) values[id] = { ...(values[id] ?? { price: null, lineDueDate: null, remark: null }), ...patch }
 }
 
+/** 这些 SKU 是否已有 2 个以上不同的非空单价（混合单价不自动覆盖，防止误改各格单独设的价） */
+export function hasMixedPrices(ids: readonly string[], values: Record<string, SkuValues>): boolean {
+  const distinct = new Set<number>()
+  for (const id of ids) {
+    const p = values[id]?.price
+    if (p != null) {
+      distinct.add(p)
+      if (distinct.size > 1) return true
+    }
+  }
+  return false
+}
+
+/**
+ * 修改整款或单尺码顶部单价时直接同步到对应 SKU：
+ * 若各格当前都是同一单价或均为空，直接生效；若各格已有不同单价，不覆盖（返回 false，需点「应用」）。
+ */
+export function syncUniformPrice(
+  values: Record<string, SkuValues>,
+  ids: readonly string[],
+  nextPrice: number | null,
+): boolean {
+  if (hasMixedPrices(ids, values)) return false
+  applySkuValues(values, ids, { price: nextPrice })
+  return true
+}
+
+/** 订单从 Excel 填数后的结果摘要 */
+export function formatExcelFillSummary(skuCount: number, addedStyles: number, updatedStyles: number): string {
+  const parts: string[] = []
+  if (addedStyles > 0) parts.push(`新增 ${addedStyles} 款`)
+  if (updatedStyles > 0) parts.push(`更新 ${updatedStyles} 款`)
+  if (!parts.length) return `填了 ${skuCount} 个 SKU`
+  return `${parts.join('、')}，共填了 ${skuCount} 个 SKU`
+}
+
+/** 排单单块「填余量」：每格取 max(0, 订单余量 - 同款其余工厂块已填数) */
+export function computeScheduleRemainQtys(
+  skus: readonly { orderItemId: string; remainQty: number }[],
+  otherBlocksQtys: readonly Record<string, number>[],
+): Record<string, number> {
+  const out: Record<string, number> = {}
+  for (const sku of skus) {
+    const used = otherBlocksQtys.reduce((sum, qtys) => sum + Math.max(0, qtys[sku.orderItemId] ?? 0), 0)
+    out[sku.orderItemId] = Math.max(0, sku.remainQty - used)
+  }
+  return out
+}
+
 /** JSON 容量以内，用整数分计算每行四位单价 × 件数后的 HALF_UP 两位金额。 */
 export function lineAmountCents(price: number, qty: number): bigint {
   const scaled = BigInt(Math.round(price * 10000))

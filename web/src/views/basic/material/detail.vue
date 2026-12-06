@@ -388,7 +388,7 @@ const LOG_ACTIONS = {
                 <template #default="{ row }">
                   <el-button v-perm="'basic:material:edit'" link @click="openSku(row as MaterialSku)">编辑</el-button>
                   <el-button v-perm="'basic:material:edit'" link @click="toggleSku(row as MaterialSku)">{{ row.status === 1 ? '停用' : '启用' }}</el-button>
-                  <el-button v-perm="'basic:material:edit'" link type="danger" @click="removeSku(row as MaterialSku)">删除</el-button>
+                  <el-button v-perm="'basic:material:remove'" link type="danger" @click="removeSku(row as MaterialSku)">删除</el-button>
                 </template>
               </el-table-column>
             </el-table>

@@ -13,7 +13,7 @@ import { formatDate, formatQty } from '@/utils/format'
 import { ApiError } from '@/utils/request'
 import { orNull } from '@/views/basic/common'
 import { bindCompanyApi } from '@/utils/companyScope'
-import { useCutMatrix } from './cutMatrix'
+import { hasCutQty, useCutMatrix } from './cutMatrix'
 const productionApi = bindCompanyApi(productionApiBase, () => props.companyId)
 
 /**
@@ -66,6 +66,27 @@ const reportGuard = useUnsavedChanges(reportForm, reportVisible)
 const cut = useCutMatrix(() => props.items)
 const isCut = computed(() => currentNode.value?.nodeCode === 'CUT')
 const cutTotal = computed(() => cut.total(reportForm.cutQtys))
+
+async function fillCutByOrderQty() {
+  if (hasCutQty(reportForm.cutQtys)) {
+    const ok = await ElMessageBox.confirm('格子里已有裁床数，确定按加工数覆盖？', '按加工数填', {
+      confirmButtonText: '覆盖填入',
+      cancelButtonText: '取消',
+    }).then(() => true, () => false)
+    if (!ok) return
+  }
+  reportForm.cutQtys = cut.byOrderQty()
+}
+
+async function clearCutQtys() {
+  if (!hasCutQty(reportForm.cutQtys)) return
+  const ok = await ElMessageBox.confirm('确定清空当前已填的全部裁床数？', '清空裁床数', {
+    confirmButtonText: '清空',
+    cancelButtonText: '取消',
+  }).then(() => true, () => false)
+  if (!ok) return
+  reportForm.cutQtys = {}
+}
 
 const currentNode = computed(() => props.nodes.find((n) => n.id === activeNodeId.value))
 const finished = computed(() => !!currentNode.value?.actualFinish)
@@ -252,9 +273,13 @@ async function savePlan() {
           />
         </el-form-item>
         <el-form-item v-if="isCut" class="span-all">
-          <template #label>
-            裁床数<span class="dim">（到现在为止每个颜色尺码裁了多少，合计 {{ formatQty(cutTotal) }} 件，就是这个节点的件数）</span>
-          </template>
+          <div class="cut-head num">
+            <span>裁床数<span class="dim">（到现在为止每个颜色尺码裁了多少，合计 {{ formatQty(cutTotal) }} 件，就是这个节点的件数）</span></span>
+            <span class="cut-acts">
+              <button type="button" class="hdr-btn" @click="clearCutQtys">清空</button>
+              <button type="button" class="hdr-btn primary" @click="fillCutByOrderQty">按加工数填</button>
+            </span>
+          </div>
           <SkuMatrix v-model="reportForm.cutQtys" :sizes="sizes" :colors="cut.colors.value" :skus="cut.cells.value" :max="cut.maxOf" :error="cut.tooFew" :sub="cut.sub" />
         </el-form-item>
         <el-form-item v-else label="完成数量">
@@ -382,4 +407,23 @@ async function savePlan() {
 .span-all {
   grid-column: 1 / -1;
 }
+
+.cut-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  margin-bottom: 6px;
+  font-size: 12.5px;
+  line-height: 1.4;
+}
+
+.cut-acts {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: 10px;
+}
+
 </style>

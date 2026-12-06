@@ -93,9 +93,11 @@ const blocks = computed(() =>
 function subOf(sku: string): string | null {
   const it = items.value.get(sku)
   if (!it || !isDraft.value) return null
-  if (it.stockQty != null) return `库存 ${formatQty(it.stockQty)}`
-  if (it.maxQty != null) return `最多 ${formatQty(it.maxQty)}`
-  return null
+  const parts = [
+    it.maxQty != null ? `最多 ${formatQty(it.maxQty)}` : '',
+    it.stockQty != null ? `库存 ${formatQty(it.stockQty)}` : '',
+  ].filter(Boolean)
+  return parts.length ? parts.join(' · ') : null
 }
 
 function errorOf(sku: string, qty: number): string | null {
@@ -151,7 +153,13 @@ const NOTES: Partial<Record<DocAction, string>> = {
 async function act(action: Extract<DocAction, 'audit' | 'unaudit' | 'void'>) {
   const d = detail.value
   if (!d) return
-  const ok = await runDocAction(action, d.no, d.version, (a, body, o) => fgDocApi.act(id, a, body, o), { note: NOTES[action], reload: refresh })
+  const own =
+    action === 'unaudit'
+      ? { confirmText: NOTES.unaudit }
+      : action === 'void'
+        ? { requireReason: true, note: NOTES.void, reasonPlaceholder: '请填写作废原因' }
+        : { note: NOTES[action] }
+  const ok = await runDocAction(action, d.no, d.version, (a, body, o) => fgDocApi.act(id, a, body, o), { ...own, reload: refresh })
   if (ok) await refresh()
 }
 
@@ -232,6 +240,12 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(FG_DOC_STATUS).map(([k, v
             <span>{{ it.remark }}</span>
           </div>
         </section>
+
+        <!-- 操作记录放正文：侧栏 300px 放不下五列表格，照物料出入库单详情 -->
+        <section class="body-logs">
+          <h3>操作记录</h3>
+          <DocLogList ref="logRef" :load="loadLogs" :actions="FG_DOC_LOG_ACTION" :statuses="LOG_STATUSES" />
+        </section>
       </div>
 
       <aside class="doc-aside">
@@ -297,13 +311,6 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(FG_DOC_STATUS).map(([k, v
             <DocAttachments :load="loadFiles" :save="saveFiles" :disabled="!canEditFiles" />
           </div>
         </section>
-
-        <section class="panel">
-          <div class="panel-head">操作记录</div>
-          <div class="panel-body">
-            <DocLogList ref="logRef" :load="loadLogs" :actions="FG_DOC_LOG_ACTION" :statuses="LOG_STATUSES" />
-          </div>
-        </section>
       </aside>
     </div>
 
@@ -345,6 +352,16 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(FG_DOC_STATUS).map(([k, v
 
 .body {
   min-width: 0;
+}
+
+.body-logs {
+  margin-top: 24px;
+}
+
+.body-logs h3 {
+  margin: 0 0 8px;
+  font-size: 14px;
+  font-weight: 600;
 }
 
 .sub {

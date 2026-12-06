@@ -130,6 +130,16 @@ const emptyText = computed(() => {
   return filtered.value ? '没有符合条件的盘点单：换个状态，或者清空筛选' : '还没有盘点单：点「新建盘点单」，刚上线先「录期初库存」'
 })
 
+function onStatusTabChange() {
+  if (query.auditForMe && query.statusTab && query.statusTab !== 'PENDING') query.auditForMe = false
+  search()
+}
+
+function onAuditForMeChange() {
+  if (query.auditForMe && query.statusTab && query.statusTab !== 'PENDING') query.statusTab = ''
+  search()
+}
+
 function openRow(row: CountRow, column: TableColumnCtx<CountRow> | null) {
   if (column?.type !== 'selection') void router.push(`/stock-takes/${row.id}`)
 }
@@ -215,7 +225,7 @@ function openCreate(purpose: CountPurpose) {
 
     <FilterBar v-model:keyword="query.keyword" placeholder="盘点单号、仓库、盘点人、物料编码/名称" :columns="cols" @search="search">
       <template #left>
-        <el-segmented v-model="query.statusTab" :options="STATUS_OPTIONS" @change="search" />
+        <el-segmented v-model="query.statusTab" :options="STATUS_OPTIONS" @change="onStatusTabChange" />
       </template>
       <FilterItem label="仓库" :text="whText" @clear="query.warehouseId = undefined">
         <el-select v-model="query.warehouseId" filterable clearable placeholder="全部仓库" :value-on-clear="undefined">
@@ -231,7 +241,7 @@ function openCreate(purpose: CountPurpose) {
         <DateRange :model-value="dateRange" @update:model-value="onDateChange" />
       </FilterItem>
       <template #right>
-        <el-checkbox v-perm="'inventory:count:audit'" v-model="query.auditForMe" @change="search">待我审核</el-checkbox>
+        <el-checkbox v-perm="'inventory:count:audit'" v-model="query.auditForMe" @change="onAuditForMeChange">待我审核</el-checkbox>
       </template>
     </FilterBar>
 

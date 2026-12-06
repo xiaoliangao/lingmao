@@ -26,7 +26,18 @@ import { STYLE_STATUS, type StylePickRow } from '@/types/style'
 import type { FileVO } from '@/types/system'
 import { formatMoney, formatPrice, formatQty } from '@/utils/format'
 import { ApiError, MAX_UPLOAD_SIZE } from '@/utils/request'
-import { applySkuValues, buildSkuRows, hydrateSkuValues, lineAmountCents, MAX_UNIT_PRICE, validateOrderCapacity, type SkuValues } from '@/utils/orderSku'
+import {
+  applySkuValues,
+  buildSkuRows,
+  formatExcelFillSummary,
+  hasMixedPrices,
+  hydrateSkuValues,
+  lineAmountCents,
+  MAX_UNIT_PRICE,
+  syncUniformPrice,
+  validateOrderCapacity,
+  type SkuValues,
+} from '@/utils/orderSku'
 import { orNull } from '@/views/basic/common'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { useFieldAccess } from '@/composables/useFieldAccess'
@@ -152,6 +163,24 @@ function mixedValues(b: StyleBlock): boolean {
 function applyPrice(b: StyleBlock, size?: string) {
   const ids = b.opt.skus.filter((s) => !size || s.sizeCode === size).map((s) => s.id)
   applySkuValues(b.values, ids, { price: size ? b.sizePrices[size] ?? null : b.unitPrice })
+}
+function onUnitPriceChange(b: StyleBlock, val: number | null | undefined) {
+  const next = val ?? null
+  b.unitPrice = next
+  const ids = b.opt.skus.map((s) => s.id)
+  syncUniformPrice(b.values, ids, next)
+}
+function onSizePriceChange(b: StyleBlock, size: string, val: number | null | undefined) {
+  const next = val ?? null
+  b.sizePrices[size] = next
+  const ids = b.opt.skus.filter((s) => s.sizeCode === size).map((s) => s.id)
+  syncUniformPrice(b.values, ids, next)
+}
+function hasBlockMixedPrices(b: StyleBlock): boolean {
+  return hasMixedPrices(b.opt.skus.map((s) => s.id), b.values)
+}
+function clearBlockQtys(b: StyleBlock) {
+  b.qtys = {}
 }
 function applyDetails(b: StyleBlock) {
   applySkuValues(b.values, b.opt.skus.map((s) => s.id), { lineDueDate: b.lineDueDate, remark: orNull(b.remark) })
@@ -313,29 +342,36 @@ async function fillFromExcel(file: File) {
     blocks.value = blocks.value.filter((b) => existingIds.has(b.opt.styleId) || touchedBlocks.has(b))
     if (!blocks.value.length) orderLine.value = null
 
-    // 新加入的款如果所有已填 SKU 单价/行交期一致，同步到顶部输入框方便查看
+    // 新加入与已有款：所有已填 SKU 的单价 / 行交期一致且有值时带到顶部；不一致不清顶部
+    // （没单独填单价的格子靠顶部单价兜底，清了就丢价）
+    let addedStyleCount = 0
+    let updatedStyleCount = 0
     for (const b of touchedBlocks) {
-      if (existingIds.has(b.opt.styleId)) continue
+      if (existingIds.has(b.opt.styleId)) updatedStyleCount++
+      else addedStyleCount++
       const activeIds = Object.entries(b.qtys).filter(([, q]) => q > 0).map(([k]) => k)
       if (!activeIds.length) continue
       if (canSeeOrderPrice.value) {
         const prices = new Set(activeIds.map((k) => b.values[k]?.price ?? null))
-        if (prices.size === 1) b.unitPrice = [...prices][0] ?? null
+        const only = prices.size === 1 ? [...prices][0] : null
+        if (only != null) b.unitPrice = only
       }
       const dates = new Set(activeIds.map((k) => b.values[k]?.lineDueDate ?? null))
-      if (dates.size === 1) b.lineDueDate = [...dates][0] ?? null
+      const onlyDate = dates.size === 1 ? [...dates][0] : null
+      if (onlyDate != null) b.lineDueDate = onlyDate
     }
 
     const n = filledSkus.size
+    const summaryText = formatExcelFillSummary(n, addedStyleCount, updatedStyleCount)
     if (mismatches.length > 0) {
       excelReport.value = {
         title: n > 0 ? `从 Excel 填：有 ${mismatches.length} 处对不上` : '从 Excel 填没有对上的行',
-        message: `${n > 0 ? `填了 ${n} 个 SKU；` : ''}下面 ${mismatches.length} 处对不上，已跳过。`,
+        message: `${n > 0 ? `${summaryText}；` : ''}下面 ${mismatches.length} 处对不上，已跳过。`,
         items: mismatches,
       }
       excelReportVisible.value = true
     } else if (n > 0) {
-      ElMessage.success(`填了 ${n} 个 SKU`)
+      ElMessage.success(summaryText)
     } else {
       ElMessage.info('文件里没有填数量的行')
     }
@@ -760,6 +796,7 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
             </span>
             <span class="st-acts num">
               {{ formatQty(blockQty(b)) }} 件<template v-if="canSeeOrderPrice"> · {{ formatMoney(blockAmount(b)) }}</template>
+              <el-button v-if="blockQty(b) > 0" link @click="clearBlockQtys(b)">清空件数</el-button>
               <el-button link type="danger" @click="removeBlock(bIdx)">去掉这个款</el-button>
             </span>
           </div>
@@ -768,15 +805,17 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
               <label v-if="canSeeOrderPrice" class="ctrl">
                 <span class="dim">单价</span>
                 <el-input-number
-                  v-model="b.unitPrice"
+                  :model-value="b.unitPrice"
                   data-testid="order-batch-price"
                   :max="MAX_UNIT_PRICE"
                   size="small"
                   :min="0"
                   :precision="4"
                   :controls="false"
+                  :value-on-clear="null"
                   :disabled="b.bySizePrice"
                   :placeholder="pricePlaceholder(b.opt)"
+                  @update:model-value="onUnitPriceChange(b, $event)"
                 />
               </label>
               <el-button v-if="canSeeOrderPrice" data-testid="order-apply-price" size="small" :disabled="b.bySizePrice" @click="applyPrice(b)">应用整款单价</el-button>
@@ -791,11 +830,13 @@ const backTo = editing ? `/orders/${id}` : copySource ? `/orders/${copySource.fr
               </label>
               <el-button size="small" @click="applyDetails(b)">应用整款交期 / 备注</el-button>
             </div>
-            <p v-if="mixedValues(b)" class="dim">多个值：各 SKU 的明细分别保留；批量输入后点「应用」才覆盖。</p>
+            <p v-if="mixedValues(b)" class="dim">
+              {{ hasBlockMixedPrices(b) ? '各格单价不同：修改顶部单价不会自动覆盖，点「应用整款单价」才统一覆盖。' : '多个值：各 SKU 的明细分别保留；修改整款交期 / 备注后点「应用」才覆盖。' }}
+            </p>
             <SkuMatrix v-model="b.qtys" :sizes="b.opt.sizes" :colors="b.opt.colors" :skus="skuCells(b.opt)" size-extra-label="单价">
               <template v-if="canSeeOrderPrice && b.bySizePrice" #size-extra="{ size: sz }">
                 <div class="size-price">
-                  <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" v-model="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :placeholder="pricePlaceholder(b.opt, sz)" />
+                  <el-input-number :data-testid="`order-size-price-${sz}`" :max="MAX_UNIT_PRICE" :model-value="b.sizePrices[sz]" size="small" :min="0" :precision="4" :controls="false" :value-on-clear="null" :placeholder="pricePlaceholder(b.opt, sz)" @update:model-value="onSizePriceChange(b, sz, $event)" />
                   <el-button :data-testid="`order-apply-size-price-${sz}`" size="small" link @click="applyPrice(b, sz)">应用本尺码</el-button>
                 </div>
               </template>

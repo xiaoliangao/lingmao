@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import { computed, h, reactive, ref, watch } from 'vue'
+import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { warehouseApi } from '@/api/basic'
 import { fgDocApi as fgDocApiBase } from '@/api/fg'
 import SkuMatrix from '@/components/SkuMatrix.vue'
-import { todayStr } from '@/components/doc/docUtils'
+import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import type { WarehouseOption } from '@/types/basic'
 import { PRODUCTION_KIND } from '@/types/production'
@@ -15,7 +16,7 @@ import { newClientAction, unknownActionResult } from '@/utils/clientAction'
 import { formatDate, formatQty } from '@/utils/format'
 import { ApiError } from '@/utils/request'
 import { orNull } from '@/views/basic/common'
-import { fgCells, fgColors, fgSizes } from '../doc/fgMatrix'
+import { buildFillQtys, fgCells, fgColors, fgSizes, hasPositiveQty } from '../doc/fgMatrix'
 
 /**
  * 回货入成品仓（docs/api/07 §1.3、§3.3）：
@@ -36,19 +37,34 @@ const props = defineProps<{
 }>()
 
 const emit = defineEmits<{
-  created: [id: string]
+  created: [payload: { id: string; no: string }]
   saved: []
 }>()
 
+const router = useRouter()
+
 const companyId = computed(() => props.editingDoc?.companyId ?? draft.value?.companyId)
 const fgDocApi = bindCompanyApi(fgDocApiBase, () => companyId.value)
+
+interface PendingReceiptEntry {
+  request: FgFromReceiptReq
+  draft: FgReceiptDraft
+  warehouseId: string | null
+  docDate: string
+  remark: string
+  qtys: Record<string, number>
+}
 
 const warehouses = ref<WarehouseOption[]>([])
 const draft = ref<FgReceiptDraft | null>(null)
 const loading = ref(false)
 const submitting = ref(false)
-const pendingAction = shallowRef<{ request: FgFromReceiptReq; receiptId: string } | null>(null)
-const uncertain = ref(false)
+/** 按回货单 id 分桶，避免一张单超时后换另一张回货单串单 */
+const pendingActions = ref<Record<string, PendingReceiptEntry>>({})
+const uncertainKeys = ref<Record<string, boolean>>({})
+const activeKey = computed(() => (props.editingDoc ? '' : (props.receiptId ?? '')))
+const pendingAction = computed(() => (activeKey.value ? pendingActions.value[activeKey.value] : undefined))
+const uncertain = computed(() => !!(activeKey.value && uncertainKeys.value[activeKey.value]))
 
 const form = reactive({
   warehouseId: null as string | null,
@@ -86,8 +102,64 @@ const subOf = (id: string) => lines.value.get(id)?.sub ?? null
 const total = computed(() => Object.values(form.qtys).reduce((sum, q) => sum + (q > 0 ? q : 0), 0))
 const title = computed(() => (props.editingDoc ? `编辑 ${props.editingDoc.no}（回货入库）` : draft.value ? `回货入库 · ${draft.value.receiptNo}` : '回货入库'))
 
+function clearQtys() {
+  form.qtys = {}
+}
+
+async function fillRemainQtys() {
+  if (!cells.value.length) return
+  if (hasPositiveQty([form.qtys])) {
+    const ok = await ElMessageBox.confirm('格子里已有数量，确定按待入数覆盖？', '按待入填', {
+      confirmButtonText: '覆盖填入',
+      cancelButtonText: '取消',
+    }).then(() => true, () => false)
+    if (!ok) return
+  }
+  form.qtys = buildFillQtys(cells.value.map((c) => c.id), (id) => maxOf(id) ?? 0)
+}
+
+function notifyCreated(id: string, no: string, qty: string) {
+  const message = ElMessage.success({
+    duration: 5000,
+    message: h('span', [
+      '建了成品入库单草稿 ',
+      h(
+        'a',
+        {
+          class: 'code',
+          style: 'color: var(--lm-accent); cursor: pointer',
+          onClick: () => {
+            message.close()
+            void router.push(`/fg-in/${id}`)
+          },
+        },
+        no,
+      ),
+      `（${qty} 件），由别人审核过账`,
+    ]),
+  })
+}
+
 watch(visible, (on) => {
-  if (on && !pendingAction.value) void init()
+  if (!on) return
+  if (props.editingDoc) {
+    void init()
+    return
+  }
+  const saved = pendingAction.value
+  if (saved) {
+    draft.value = saved.draft
+    Object.assign(form, {
+      warehouseId: saved.warehouseId,
+      docDate: saved.docDate,
+      remark: saved.remark,
+      qtys: { ...saved.qtys },
+    })
+    if (!warehouses.value.length) void warehouseApi.options('PRODUCT').then((w) => { warehouses.value = w }).catch(() => {})
+    guard.markSaved()
+    return
+  }
+  void init()
 })
 
 async function init() {
@@ -135,7 +207,7 @@ function check(): boolean {
 
 async function submit() {
   if (props.editingDoc) return save()
-  if (pendingAction.value) return send(pendingAction.value.receiptId, pendingAction.value.request)
+  if (pendingAction.value) return send(activeKey.value, pendingAction.value.request)
   const r = draft.value
   if (!r || !check()) return
   const request = newClientAction({
@@ -145,7 +217,14 @@ async function submit() {
     remark: orNull(form.remark),
     items: r.items.map((it) => ({ prdReceiptItemId: it.prdReceiptItemId, qty: form.qtys[it.styleSkuId] ?? 0 })).filter((it) => it.qty > 0),
   })
-  pendingAction.value = { request, receiptId: r.receiptId }
+  pendingActions.value[r.receiptId] = {
+    request,
+    draft: r,
+    warehouseId: form.warehouseId,
+    docDate: form.docDate,
+    remark: form.remark,
+    qtys: { ...form.qtys },
+  }
   await send(r.receiptId, request)
 }
 
@@ -153,16 +232,21 @@ async function send(receiptId: string, request: FgFromReceiptReq) {
   submitting.value = true
   try {
     const res = await fgDocApi.fromReceipt(receiptId, request)
-    pendingAction.value = null
-    uncertain.value = false
+    delete pendingActions.value[receiptId]
+    delete uncertainKeys.value[receiptId]
     const qty = formatQty((request.items ?? []).reduce((sum, it) => sum + it.qty, 0))
-    ElMessage.success(`${res.no} 草稿存好了（${qty} 件），由别人审核过账`)
+    notifyCreated(res.id, res.no, qty)
     guard.markSaved()
     visible.value = false
-    emit('created', res.id)
+    emit('created', { id: res.id, no: res.no })
   } catch (e) {
-    uncertain.value = unknownActionResult(e instanceof ApiError ? e.code : undefined)
-    if (!uncertain.value) pendingAction.value = null
+    const isUncertain = unknownActionResult(e instanceof ApiError ? e.code : undefined)
+    if (isUncertain) {
+      uncertainKeys.value[receiptId] = true
+    } else {
+      delete pendingActions.value[receiptId]
+      delete uncertainKeys.value[receiptId]
+    }
     if (!(e instanceof ApiError)) throw e
   } finally {
     submitting.value = false
@@ -188,19 +272,23 @@ async function save() {
     guard.markSaved()
     visible.value = false
     emit('saved')
+  } catch (e) {
+    if (!reloadOnConflict(e, () => { guard.markSaved(); visible.value = false; emit('saved') })) throw e
   } finally {
     submitting.value = false
   }
 }
 
 async function restart() {
+  const key = activeKey.value
+  if (!key) return
   try {
     await ElMessageBox.confirm('上一笔结果还没确认。先到「入库单」核对；确实还要再入一笔才继续，新的一笔可能把同一批货再入一次。', '重新入一笔', {
       confirmButtonText: '确认再入一笔',
       cancelButtonText: '保留原来那笔',
     })
-    pendingAction.value = null
-    uncertain.value = false
+    delete pendingActions.value[key]
+    delete uncertainKeys.value[key]
     void init()
   } catch {
     /* 保留原请求 */
@@ -243,9 +331,15 @@ async function restart() {
         </el-form>
 
         <div v-if="style" class="style-line">
-          <span class="code">{{ style.code }}</span>
-          <span>{{ style.name }}</span>
-          <span class="dim">这次入 {{ formatQty(total) }} 件</span>
+          <div class="style-left">
+            <span class="code">{{ style.code }}</span>
+            <span>{{ style.name }}</span>
+            <span class="dim">这次入 {{ formatQty(total) }} 件</span>
+          </div>
+          <div class="style-acts">
+            <button type="button" class="hdr-btn" @click="clearQtys">清空</button>
+            <button type="button" class="hdr-btn primary" @click="fillRemainQtys">按待入填</button>
+          </div>
         </div>
         <SkuMatrix v-if="style" v-model="form.qtys" :sizes="fgSizes(style, cells)" :colors="fgColors(style, cells)" :skus="cells" :max="maxOf" :sub="subOf" />
       </div>
@@ -287,8 +381,17 @@ async function restart() {
 .style-line {
   display: flex;
   gap: 10px;
-  align-items: baseline;
+  align-items: center;
+  justify-content: space-between;
   margin: 4px 0 8px;
   font-size: 13px;
 }
+
+.style-left,
+.style-acts {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
 </style>
