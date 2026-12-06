@@ -99,6 +99,30 @@ class SettleIT {
         TestIdentity.clear();
     }
 
+    /** 列表返回当前乐观锁版本，可以直接用于发送、撤回这些批量动作 */
+    @Test
+    void statementList_returnsCurrentVersionAfterActions() {
+        Fixture f = fixture();
+        LocalDate today = LocalDate.now();
+        purchaseDoc(f, "PURCHASE_IN", "RKV" + f.tag, today, null, new String[][]{{"10", "20", "200"}});
+        StatementCreatedVO created = statementService.create(new StatementCreateReq(f.company, f.supplier, today, today, null));
+        StatementQuery query = new StatementQuery();
+        query.setCompanyId(f.company);
+        StatementRowVO draft = statementService.page(query).getList().getFirst();
+        assertThat(draft.getVersion()).isEqualTo(created.version()).isZero();
+
+        statementService.act(created.id(), "send", new DocActionReq(draft.getVersion(), null));
+
+        StatementRowVO sent = statementService.page(query).getList().getFirst();
+        assertThat(sent.getStatus()).isEqualTo(StatementStatus.SENT);
+        assertThat(sent.getVersion()).isEqualTo(1);
+        statementService.act(created.id(), "withdraw", new DocActionReq(sent.getVersion(), null));
+        assertThat(statementService.page(query).getList()).singleElement().satisfies(row -> {
+            assertThat(row.getStatus()).isEqualTo(StatementStatus.DRAFT);
+            assertThat(row.getVersion()).isEqualTo(2);
+        });
+    }
+
     /**
      * 上个月：面料厂入库 RK（两行：10 米 × 20、5 米 × 30，送货单号 SH…）、退货 2 米 × 20；加工厂回货 100 件（次品 2）× 38，扣款 100。
      * 待对账两组 → 生成两张 → 再生成报"没有要对的单据" → 入库单反审核 1005、扣款不能改 →

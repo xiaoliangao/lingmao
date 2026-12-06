@@ -39,6 +39,8 @@ import com.lingmao.scm.module.production.service.ProductionReceiptService;
 import com.lingmao.scm.module.production.service.ScheduleService;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 
@@ -95,6 +97,48 @@ class FgIT {
         TestIdentity.clear();
     }
 
+    /** 真 SQL：待我审核只列别人建的草稿，忽略 mine；本人范围、无审核权限仍查不到别人的单 */
+    @ParameterizedTest
+    @EnumSource(FgDocKind.class)
+    void auditForMe_filtersCreatorStatusAndDataScope(FgDocKind kind) {
+        Fixture f = fixture();
+        FgDocCreateReq req = otherInReq(f, Map.of(f.skuM, 2));
+        req.setDocType(kind == FgDocKind.IN ? FgDocType.OTHER_IN : FgDocType.OTHER_OUT);
+        req.setReason(kind == FgDocKind.IN ? "OPENING" : "SAMPLE");
+        req.setShipTo("IT 样品收件人、地址");
+        FgDocCreatedVO mine = fgDocService.create(req);
+        assertThat(fgDocService.detail(mine.id()).getShipTo()).isEqualTo(kind == FgDocKind.OUT ? req.getShipTo() : null);
+        FgDocCreatedVO otherDraft = TestIdentity.asAuditor(jdbcTemplate, () -> fgDocService.create(req));
+        FgDocCreatedVO otherApproved = TestIdentity.asAuditor(jdbcTemplate, () -> fgDocService.create(req));
+        jdbcTemplate.update("UPDATE fg_doc SET status = 'APPROVED' WHERE id = ?", otherApproved.id());
+        List<String> all = new ArrayList<>(PERMS);
+        all.add("data:all");
+        TestIdentity.login(f.user, all);
+        FgDocQuery query = new FgDocQuery();
+        query.setKind(kind);
+        query.setWarehouseId(f.warehouse);
+        query.setMine(true);
+        query.setAuditForMe(true);
+
+        var waiting = fgDocService.page(query);
+
+        assertThat(waiting.getTotal()).isEqualTo(1);
+        assertThat(waiting.getList()).singleElement().satisfies(row -> {
+            assertThat(row.getId()).isEqualTo(otherDraft.id());
+            assertThat(row.getActions()).containsExactly("audit");
+        });
+        query.setStatus(List.of(DocStatus.APPROVED));
+        assertThat(fgDocService.page(query).getTotal()).isZero();
+        query.setStatus(null);
+        query.setAuditForMe(false);
+        assertThat(fgDocService.page(query).getList()).extracting(FgDocRowVO::getId).containsExactly(mine.id());
+        query.setAuditForMe(true);
+        TestIdentity.login(f.user, PERMS);
+        assertThat(fgDocService.page(query).getTotal()).isZero();
+        TestIdentity.login(f.user, List.of("fg:doc:list", "data:all"));
+        assertThat(fgDocService.page(query).getTotal()).isZero();
+    }
+
     /**
      * 订单 M 60、L 40 排一张外发单，回货 M 60（次品 2）、L 40 → 良品 98：
      * 先入 M 30 → 再入其余（M 28、L 40），回货单不在待入库里了，回货单作废 1005 →
@@ -133,6 +177,7 @@ class FgIT {
                 .isInstanceOf(BizException.class).extracting("code").isEqualTo(ErrorCodes.HAS_DOWNSTREAM);
 
         FgDocCreatedVO ship = fgDocService.create(shipReq(f, order, Map.of(f.skuM, 50, f.skuL, 40)));
+        assertThat(fgDocService.detail(ship.id()).getShipTo()).isEqualTo("IT 收货方");
         audit(ship.id());
         assertThat(stock(f, f.skuM)).isEqualTo(8);
         assertThat(stock(f, f.skuL)).isZero();

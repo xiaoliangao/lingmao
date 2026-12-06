@@ -11,7 +11,6 @@ import java.util.List;
 @Data
 @EqualsAndHashCode(callSuper = true)
 public class StatementDetailVO extends StatementRowVO {
-    private Integer version;
     /** 供应商的结算方式（字典 settle_method）、账期天数 */
     private String partnerSettleMethod;
     private Integer partnerCreditDays;

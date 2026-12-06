@@ -6,6 +6,7 @@ import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
 import com.lingmao.scm.module.biz.service.AttachmentService;
+import com.lingmao.scm.module.quality.dto.QcPendingQuery;
 import com.lingmao.scm.module.quality.dto.QcReq;
 import com.lingmao.scm.module.quality.dto.QcRowVO;
 import com.lingmao.scm.module.quality.dto.QcSourceVO;
@@ -81,6 +82,19 @@ class QcInspectionServiceImplTest {
     @AfterEach
     void clear() {
         TestIdentity.clear();
+    }
+
+    @Test
+    void pending_rejectsReversedArrivalDatesBeforeQuerying() {
+        QcPendingQuery query = new QcPendingQuery();
+        query.setDateFrom(TODAY);
+        query.setDateTo(TODAY.minusDays(1));
+
+        assertThatThrownBy(() -> service.pending(query)).isInstanceOfSatisfying(BizException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(400);
+            assertThat(e.getMessage()).isEqualTo("开始日期不能晚于结束日期");
+        });
+        verify(qcMapper, never()).selectPending(any(), any(), any(), any());
     }
 
     /**

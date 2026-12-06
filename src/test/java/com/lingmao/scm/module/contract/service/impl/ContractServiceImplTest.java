@@ -2,6 +2,7 @@ package com.lingmao.scm.module.contract.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.file.FileUrlSigner;
@@ -13,6 +14,8 @@ import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.contract.dto.ContractPreviewReq;
 import com.lingmao.scm.module.contract.dto.ContractPreviewVO;
+import com.lingmao.scm.module.contract.dto.ContractQuery;
+import com.lingmao.scm.module.contract.dto.ContractRowVO;
 import com.lingmao.scm.module.contract.dto.ContractSignReq;
 import com.lingmao.scm.module.contract.entity.Contract;
 import com.lingmao.scm.module.contract.entity.ContractFill;
@@ -33,6 +36,8 @@ import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 
@@ -51,6 +56,7 @@ import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 import static org.mockito.Mockito.when;
 
 /** 合同（RFC 020 §4、§5，PRD §6.11.2 验收 2、3、5、6） */
@@ -98,6 +104,65 @@ class ContractServiceImplTest {
     @AfterEach
     void logout() {
         TestIdentity.clear();
+    }
+
+    /** 列表一次取齐文件路径后签名，文件名同详情；无文件不编造下载地址和名字 */
+    @Test
+    void page_includesSignedFilesAndVersionWithoutPerRowQueries() {
+        Clock clock = Clock.fixed(Instant.parse("2026-11-30T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
+        FileUrlSigner realSigner = new FileUrlSigner("contract-list-test-key-1234567890123456", clock);
+        when(signer.sign(anyString())).thenAnswer(inv -> realSigner.sign(inv.getArgument(0)));
+        ContractRowVO withFile = new ContractRowVO();
+        withFile.setId(3L);
+        withFile.setNo("HT0003");
+        withFile.setTemplateName("采购合同");
+        withFile.setSourceType(ContractSource.PURCHASE_ORDER);
+        withFile.setVersion(6);
+        withFile.setFileUrl("/files/2026/11/30/contract.xlsx");
+        ContractRowVO withoutFile = new ContractRowVO();
+        withoutFile.setId(4L);
+        withoutFile.setNo("HT0004");
+        withoutFile.setTemplateName("加工合同");
+        withoutFile.setSourceType(ContractSource.PRODUCTION_ORDER);
+        withoutFile.setVersion(2);
+        ContractQuery query = new ContractQuery();
+        when(contractMapper.selectRowPage(any(), eq(query), any())).thenReturn(
+                new Page<ContractRowVO>(1, 20, 2).setRecords(List.of(withFile, withoutFile)));
+
+        var page = service.page(query);
+
+        assertThat(page.getTotal()).isEqualTo(2);
+        assertThat(page.getList()).extracting(ContractRowVO::getVersion).containsExactly(6, 2);
+        assertThat(withFile.getFileUrl()).isEqualTo(realSigner.sign("/files/2026/11/30/contract.xlsx")).contains("?e=", "&s=");
+        assertThat(withFile.getFileName()).isEqualTo("HT0003 采购合同.xlsx");
+        assertThat(withoutFile.getFileUrl()).isNull();
+        assertThat(withoutFile.getFileName()).isNull();
+        verify(contractMapper).selectRowPage(any(), eq(query), any());
+        verifyNoMoreInteractions(contractMapper, templateMapper, versionMapper, fileService);
+    }
+
+    /** 合同文件包含成交价，列表下载不能绕过详情的看价权限；采购、加工权限分别判断 */
+    @ParameterizedTest
+    @EnumSource(ContractSource.class)
+    void page_withoutCorrespondingPricePermissionDoesNotExposeFile(ContractSource source) {
+        String wrongPermission = source == ContractSource.PURCHASE_ORDER ? FieldPermissions.PRODUCTION : FieldPermissions.COST;
+        TestIdentity.login(USER, List.of("contract:contract:list", wrongPermission, "data:all"));
+        ContractRowVO row = new ContractRowVO();
+        row.setId(3L);
+        row.setSourceType(source);
+        row.setAmount(BigDecimal.TEN);
+        row.setFileUrl("/files/2026/11/30/contract.xlsx");
+        row.setVersion(3);
+        when(contractMapper.selectRowPage(any(), any(), any())).thenReturn(
+                new Page<ContractRowVO>(1, 20, 1).setRecords(List.of(row)));
+
+        assertThat(service.page(new ContractQuery()).getList()).singleElement().satisfies(r -> {
+            assertThat(r.getAmount()).isNull();
+            assertThat(r.getFileUrl()).isNull();
+            assertThat(r.getFileName()).isNull();
+            assertThat(r.getVersion()).isEqualTo(3);
+        });
+        verify(signer, never()).sign(any());
     }
 
     /**

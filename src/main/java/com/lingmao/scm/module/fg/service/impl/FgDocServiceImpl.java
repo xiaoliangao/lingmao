@@ -159,13 +159,16 @@ public class FgDocServiceImpl implements FgDocService {
 
     @Override
     public PageResult<FgDocRowVO> page(FgDocQuery query) {
+        if (query.isAuditForMe() && !LoginUser.hasAuthority(PERM + "audit")) {
+            return new PageResult<>(List.of(), 0);
+        }
         IPage<FgDocRowVO> page = docMapper.selectRowPage(query.toPage(), query, Keywords.codes(query.getKeyword()),
-                DataScope.current(query.isMine()));
-        fillRows(page.getRecords());
+                listScope(query));
+        fillRows(page.getRecords(), query.isAuditForMe());
         return PageResult.of(page);
     }
 
-    private void fillRows(List<FgDocRowVO> rows) {
+    private void fillRows(List<FgDocRowVO> rows, boolean auditForMe) {
         if (rows.isEmpty()) {
             return;
         }
@@ -184,12 +187,17 @@ public class FgDocServiceImpl implements FgDocService {
             r.setFirstStyle(s == null ? null : new FgDocRowVO.Style(s.id(), s.code(), s.name(), s.image()));
             r.setCreateByName(r.getCreateBy() == null ? null : names.get(r.getCreateBy()));
             r.setAuditByName(r.getAuditBy() == null ? null : names.get(r.getAuditBy()));
-            r.setActions(actions(DocStatus.valueOf(r.getStatus()), posted.contains(r.getId()), r.getCreateBy()));
+            r.setActions(actions(DocStatus.valueOf(r.getStatus()), posted.contains(r.getId()), r.getCreateBy(), auditForMe));
         }
     }
 
     /** 按钮：没过过账的草稿给"删除"，过过账的给"作废"，都要 fg:doc:remove；自己建的不给"审核"（SelfAudit） */
     static List<String> actions(DocStatus status, boolean posted, Long createBy) {
+        return actions(status, posted, createBy, false);
+    }
+
+    /** 待我审核视图只给审核类按钮，其他视图照旧 */
+    static List<String> actions(DocStatus status, boolean posted, Long createBy, boolean auditOnly) {
         return DocActions.of(FLOW, status, PERM)
                 .perm("edit", PERM + "edit")
                 .perm("remove", PERM + "remove")
@@ -197,7 +205,13 @@ public class FgDocServiceImpl implements FgDocService {
                 .when("remove", !posted)
                 .when("void", posted)
                 .createdBy(createBy)
+                .auditOnly(auditOnly)
                 .list();
+    }
+
+    /** 成品审核仍按原有数据范围；待我审核不叠加 mine */
+    private static DataScope listScope(FgDocQuery query) {
+        return DataScope.current(query.isMine() && !query.isAuditForMe());
     }
 
     @Override
@@ -444,7 +458,7 @@ public class FgDocServiceImpl implements FgDocService {
         } else if (!dictDataService.labels(type.getReasonDict()).containsKey(doc.getReason())) {
             throw new BizException(400, "原因不在字典里：" + doc.getReason());
         }
-        if (type != FgDocType.SHIP_OUT) {
+        if (doc.getKind() == FgDocKind.IN) {
             doc.setShipTo(null);
         }
     }
@@ -951,8 +965,8 @@ public class FgDocServiceImpl implements FgDocService {
     @Override
     public byte[] export(FgDocQuery query) {
         Page<FgDocRowVO> all = new Page<>(1, Excel.MAX_EXPORT_ROWS + 1, false);
-        List<FgDocRowVO> docs = docMapper.selectRowPage(all, query, Keywords.codes(query.getKeyword()),
-                DataScope.current(query.isMine())).getRecords();
+        List<FgDocRowVO> docs = query.isAuditForMe() && !LoginUser.hasAuthority(PERM + "audit") ? List.of()
+                : docMapper.selectRowPage(all, query, Keywords.codes(query.getKeyword()), listScope(query)).getRecords();
         ExportScope.check(query.getIds(), docs, FgDocRowVO::getId, FgDocRowVO::getCompanyId);
         Map<Long, List<FgDocItem>> items = docs.isEmpty() ? Map.of()
                 : itemMapper.selectByDocs(docs.stream().map(FgDocRowVO::getId).toList()).stream()

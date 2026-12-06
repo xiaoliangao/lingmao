@@ -128,6 +128,9 @@
         </if>
         <if test="q.kind != null">AND x.kind = #{q.kind}</if>
         <if test="q.companyId != null">AND x.company_id = #{q.companyId}</if>
+        <if test="q.partnerId != null">AND x.partner_id = #{q.partnerId}</if>
+        <if test="q.dateFrom != null">AND x.source_date &gt;= #{q.dateFrom}</if>
+        <if test="q.dateTo != null">AND x.source_date &lt;= #{q.dateTo}</if>
         <if test="kw != null">
             AND (x.source_no ILIKE #{kw} OR x.prd_order_no ILIKE #{kw} OR x.target_desc ILIKE #{kw}
                  OR p.code ILIKE #{kw} OR p.name LIKE #{kw} OR p.short_name LIKE #{kw})

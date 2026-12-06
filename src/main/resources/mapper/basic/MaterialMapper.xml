@@ -39,6 +39,7 @@
             </if>
             <if test="q.categoryId != null">AND m.category_id IN (SELECT id FROM bas_material_category WHERE id = #{q.categoryId} OR parent_id = #{q.categoryId})</if>
             <if test="q.materialType != null and q.materialType != ''">AND m.material_type = #{q.materialType}</if>
+            <if test="q.defaultSupplierId != null">AND m.default_supplier_id = #{q.defaultSupplierId}</if>
             <if test="q.status != null">AND m.status = #{q.status}</if>
             <if test="q.ids != null and q.ids.size() > 0">
                 AND m.id IN <foreach collection="q.ids" item="id" open="(" separator="," close=")">#{id}</foreach>

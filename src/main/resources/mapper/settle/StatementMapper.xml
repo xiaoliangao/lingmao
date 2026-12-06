@@ -15,7 +15,7 @@
              THEN (SELECT COUNT(*) FROM jsonb_array_elements(s.compare_result -> 'rows') e WHERE e ->> 'outcome' &lt;&gt; 'MATCH')
         END AS diff_count,
         (SELECT COUNT(*) FROM stl_statement_item i WHERE i.statement_id = s.id) AS item_count,
-        s.remark, s.create_by, s.create_time
+        s.remark, s.version, s.create_by, s.create_time
     </sql>
 
     <select id="selectRowPage" resultType="com.lingmao.scm.module.settle.dto.StatementRowVO">

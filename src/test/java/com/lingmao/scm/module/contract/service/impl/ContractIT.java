@@ -14,6 +14,7 @@ import com.lingmao.scm.module.contract.dto.ContractCreatedVO;
 import com.lingmao.scm.module.contract.dto.ContractDetailVO;
 import com.lingmao.scm.module.contract.dto.ContractPreviewReq;
 import com.lingmao.scm.module.contract.dto.ContractPreviewVO;
+import com.lingmao.scm.module.contract.dto.ContractQuery;
 import com.lingmao.scm.module.contract.dto.ContractRowVO;
 import com.lingmao.scm.module.contract.dto.ContractSignReq;
 import com.lingmao.scm.module.contract.dto.TemplateUploadVO;
@@ -93,6 +94,13 @@ class ContractIT {
         ContractCreatedVO created = contractService.create(req);
         assertThat(created.no()).startsWith("HT");
         ContractDetailVO d = contractService.detail(created.id());
+        ContractQuery list = new ContractQuery();
+        list.setKeyword(created.no());
+        assertThat(contractService.page(list).getList()).singleElement().satisfies(row -> {
+            assertThat(row.getVersion()).isEqualTo(d.getVersion()).isZero();
+            assertThat(row.getFileUrl()).isEqualTo(d.getFileUrl()).contains("?e=", "&s=");
+            assertThat(row.getFileName()).isEqualTo(d.getFileName());
+        });
         assertThat(d.getStatus()).isEqualTo(ContractStatus.WAIT_SIGN);
         assertThat(d.getValues()).containsEntry("乙方", "IT 合同制衣" + f.tag + "厂").containsEntry("加工单价", "38.00");
         String fileUrl = jdbc.queryForObject("SELECT file_url FROM ctr_contract WHERE id = ?", String.class, created.id());
@@ -127,6 +135,7 @@ class ContractIT {
         sign.setVersion(d.getVersion());
         sign.setFiles(List.of(signed));
         int v = contractService.sign(created.id(), sign);
+        assertThat(contractService.page(list).getList()).extracting(ContractRowVO::getVersion).containsExactly(v);
         ContractDetailVO signedVo = contractService.detail(created.id());
         assertThat(signedVo.getStatus()).isEqualTo(ContractStatus.SIGNED);
         assertThat(signedVo.getSignedDate()).isNotNull();

@@ -79,6 +79,42 @@ class MaterialServiceImplIT {
     @Autowired
     private JdbcTemplate jdbcTemplate;
 
+    /** 默认供应商筛选和分类、关键字、分页叠加；没有默认供应商的不会误匹配 */
+    @Test
+    void page_filtersDefaultSupplierWithAndWithoutKeyword() {
+        Leaf leaf = leafCategory();
+        long supplier = supplier();
+        long otherSupplier = supplier();
+        MaterialCreateReq matched = createReq(leaf.id(), "IT 默认供应商筛选");
+        matched.setDefaultSupplierId(supplier);
+        long first = materialService.create(matched);
+        long second = materialService.create(matched);
+        MaterialCreateReq different = createReq(leaf.id(), "IT 另一供应商");
+        different.setDefaultSupplierId(otherSupplier);
+        long other = materialService.create(different);
+        materialService.create(createReq(leaf.id(), "IT 未设默认供应商"));
+        MaterialQuery query = new MaterialQuery();
+        query.setCategoryId(leaf.parentId());
+        query.setDefaultSupplierId(supplier);
+        query.setSize(1);
+
+        assertThat(materialService.page(query).getTotal()).isEqualTo(2);
+        assertThat(materialService.page(query).getList()).extracting(MaterialListVO::getId).containsExactly(first);
+        query.setPage(2);
+        assertThat(materialService.page(query).getList()).extracting(MaterialListVO::getId).containsExactly(second);
+        query.setPage(1);
+        query.setSize(20);
+        String firstCode = jdbcTemplate.queryForObject("SELECT code FROM bas_material WHERE id = ?", String.class, first);
+        String otherCode = jdbcTemplate.queryForObject("SELECT code FROM bas_material WHERE id = ?", String.class, other);
+        query.setKeyword(firstCode + " " + otherCode);
+        assertThat(materialService.page(query).getList()).extracting(MaterialListVO::getId).containsExactly(first);
+        query.setDefaultSupplierId(otherSupplier);
+        assertThat(materialService.page(query).getList()).extracting(MaterialListVO::getId).containsExactly(other);
+        query.setDefaultSupplierId(supplier);
+        query.setKeyword(otherCode);
+        assertThat(materialService.page(query).getTotal()).isZero();
+    }
+
     /** 规则：SKU 被价格档案引用了，删物料整个回滚：返回 1005"已被价格档案引用"，SKU、物料的图、SKU 的图都还在 */
     @Test
     void delete_skuReferencedByPrice_1005AndNothingDeleted() {

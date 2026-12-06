@@ -27,6 +27,12 @@ public class ContractRowVO {
     /** 金额；没有对应价格权限的是 null（采购合同看 techpack:cost:query，加工合同看 production:price:query） */
     private BigDecimal amount;
     private ContractStatus status;
+    /** 乐观锁版本，签回 / 批量作废时传 */
+    private Integer version;
+    /** 生成的 Excel，带签名；没有合同文件或无对应价格权限时为 null */
+    private String fileUrl;
+    /** 合同文件名，和详情一致；没有合同文件或无对应价格权限时为 null */
+    private String fileName;
     private LocalDate signedDate;
     private Long createBy;
     private String createByName;

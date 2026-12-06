@@ -34,8 +34,8 @@ public class InvDocQuery extends PageQuery {
     private String keyword;
     private boolean mine;
     /**
-     * 待我审核：不列自己建的（自己建的单不能自己审，SelfAudit，甲方 11-21 答 Q10）；状态由调用方另给，不看 mine（和需求订单等一样）。
-     * 范围照旧按数据范围：本人范围的人本来就看不到别人建的单，所以单级审核的审核人要给"全部"范围的角色
+     * 待我审核：只列草稿，排除自己建的单（SelfAudit，甲方 11-21 答 Q10），不看 mine；没有 inventory:doc:audit 权限时不列。
+     * 默认按现有数据范围；有审核权限且角色勾了“审核不受数据范围限制”（data:audit-any）时放开本人范围，品类线照旧
      */
     private boolean auditForMe;
     private List<Long> ids;

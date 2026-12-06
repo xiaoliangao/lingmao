@@ -62,6 +62,49 @@ class QualityIT {
         TestIdentity.clear();
     }
 
+    /** 供应商、加工厂共用 partnerId；到货日期含两端，单边日期也生效，不扩大最近 30 天的待检来源 */
+    @Test
+    void pending_filtersPartnerAndInclusiveArrivalDates() {
+        Fixture f = fixture();
+        LocalDate today = LocalDate.now();
+        long start = purchaseIn(f, "RKSTART" + f.tag, today.minusDays(3));
+        long end = receipt(f, "HHEND" + f.tag, today.minusDays(1), 20);
+        purchaseIn(f, "RKBEFORE" + f.tag, today.minusDays(4));
+        receipt(f, "HHAFTER" + f.tag, today, 20);
+        purchaseIn(f, "RKOLD" + f.tag, today.minusDays(45));
+        QcPendingQuery query = new QcPendingQuery();
+        query.setCompanyId(f.company);
+        query.setDateFrom(today.minusDays(3));
+        query.setDateTo(today.minusDays(1));
+
+        assertThat(qcService.pending(query).getList()).extracting(QcPendingRow::getSourceNo)
+                .containsExactly("HHEND" + f.tag, "RKSTART" + f.tag);
+        query.setPartnerId(f.supplier);
+        assertThat(qcService.pending(query).getList()).singleElement().satisfies(row -> {
+            assertThat(row.getSourceId()).isEqualTo(start);
+            assertThat(row.getKind()).isEqualTo(QcKind.INCOMING);
+        });
+        query.setPartnerId(f.factory);
+        assertThat(qcService.pending(query).getList()).singleElement().satisfies(row -> {
+            assertThat(row.getSourceId()).isEqualTo(end);
+            assertThat(row.getKind()).isEqualTo(QcKind.FINAL);
+        });
+        query.setKind(QcKind.INCOMING);
+        assertThat(qcService.pending(query).getTotal()).isZero();
+        query.setKind(null);
+        query.setDateTo(null);
+        assertThat(qcService.pending(query).getList()).extracting(QcPendingRow::getSourceNo)
+                .containsExactly("HHAFTER" + f.tag, "HHEND" + f.tag);
+        query.setPartnerId(f.supplier);
+        query.setDateFrom(null);
+        query.setDateTo(today.minusDays(3));
+        assertThat(qcService.pending(query).getList()).extracting(QcPendingRow::getSourceNo)
+                .containsExactly("RKSTART" + f.tag, "RKBEFORE" + f.tag);
+        query.setDateFrom(today.minusDays(60));
+        assertThat(qcService.pending(query).getList()).extracting(QcPendingRow::getSourceNo)
+                .doesNotContain("RKOLD" + f.tag);
+    }
+
     /**
      * 前天入库一张面料、回货 200 件 → 都在待检 → 来料让步接收扣 50，再验一次 1000 →
      * 回货第 1 次不合格扣 150（扣款登记上是"质检登记的"，那边不能改）→ 安排返修 → 返修中不能再验 → 返修完成又在待检（第 2 次）→

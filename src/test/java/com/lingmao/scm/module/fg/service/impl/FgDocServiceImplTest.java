@@ -1,10 +1,15 @@
 package com.lingmao.scm.module.fg.service.impl;
 
+import com.baomidou.mybatisplus.core.MybatisConfiguration;
+import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
+import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
 import com.lingmao.scm.module.basic.dto.WarehouseVO;
+import com.lingmao.scm.module.basic.entity.Company;
 import com.lingmao.scm.module.basic.service.CompanyService;
 import com.lingmao.scm.module.basic.service.WarehouseService;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
@@ -15,6 +20,9 @@ import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.fg.dto.FgDocCreateReq;
 import com.lingmao.scm.module.fg.dto.FgDocCreatedVO;
 import com.lingmao.scm.module.fg.dto.FgDocItemReq;
+import com.lingmao.scm.module.fg.dto.FgDocQuery;
+import com.lingmao.scm.module.fg.dto.FgDocRowVO;
+import com.lingmao.scm.module.fg.dto.FgDocSaveReq;
 import com.lingmao.scm.module.fg.dto.FgFromReceiptReq;
 import com.lingmao.scm.module.fg.dto.FgOverRow;
 import com.lingmao.scm.module.fg.entity.FgDoc;
@@ -29,14 +37,21 @@ import com.lingmao.scm.module.order.dto.OrderShipView;
 import com.lingmao.scm.module.order.service.OrderService;
 import com.lingmao.scm.module.production.dto.ReceiptForStock;
 import com.lingmao.scm.module.production.service.ProductionReceiptService;
+import com.lingmao.scm.module.style.dto.StyleOrderInfo;
 import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.FileImportService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.LoginUser;
+import com.lingmao.scm.security.DataScope;
+import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.EnumSource;
+import org.mockito.ArgumentCaptor;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -62,6 +77,7 @@ import static org.mockito.ArgumentMatchers.anyList;
 import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.ArgumentMatchers.isNull;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -114,6 +130,11 @@ class FgDocServiceImplTest {
 
     private FgDocServiceImpl service;
 
+    @BeforeAll
+    static void tableInfo() {
+        TableInfoHelper.initTableInfo(new MapperBuilderAssistant(new MybatisConfiguration(), ""), FgDoc.class);
+    }
+
     @BeforeEach
     void setUp() {
         service = new FgDocServiceImpl(docMapper, itemMapper, stockMapper, logMapper, ledger, styles, excel, receiptService, orderService,
@@ -135,6 +156,85 @@ class FgDocServiceImplTest {
         assertThat(FgDocServiceImpl.actions(DocStatus.DRAFT, true, null)).containsExactly("edit", "audit", "void");
         assertThat(FgDocServiceImpl.actions(DocStatus.APPROVED, true, null)).containsExactly("unaudit");
         assertThat(FgDocServiceImpl.actions(DocStatus.VOIDED, true, null)).isEmpty();
+    }
+
+    @Test
+    void auditForMe_ignoresMineAndOnlyOffersAudit() {
+        TestIdentity.login(1L, List.of("fg:doc:audit", "fg:doc:edit", "fg:doc:remove", "data:all"));
+        FgDocQuery query = new FgDocQuery();
+        query.setKind(FgDocKind.IN);
+        query.setMine(true);
+        query.setAuditForMe(true);
+        FgDocRowVO row = new FgDocRowVO();
+        row.setId(7L);
+        row.setStatus("DRAFT");
+        row.setCreateBy(2L);
+        when(docMapper.selectRowPage(any(), eq(query), isNull(), any())).thenAnswer(inv -> {
+            DataScope scope = inv.getArgument(3);
+            assertThat(scope.isAll()).isTrue();
+            assertThat(scope.getUserId()).isEqualTo(1L);
+            return new Page<FgDocRowVO>(1, 20, 1).setRecords(List.of(row));
+        });
+
+        assertThat(service.page(query).getList()).singleElement().satisfies(r ->
+                assertThat(r.getActions()).containsExactly("audit"));
+        assertThat(FgDocServiceImpl.actions(DocStatus.DRAFT, false, 1L, true)).isEmpty();
+    }
+
+    @Test
+    void auditForMe_withoutAuditPermissionReturnsNoRows() {
+        TestIdentity.login(1L, List.of("fg:doc:list", "data:all"));
+        FgDocQuery query = new FgDocQuery();
+        query.setKind(FgDocKind.OUT);
+        query.setAuditForMe(true);
+
+        assertThat(service.page(query).getTotal()).isZero();
+        verify(docMapper, never()).selectRowPage(any(), any(), any(), any());
+    }
+
+    /** 寄样品的“发到”新建、改草稿都保留；其他入库即使传了也清掉 */
+    @ParameterizedTest
+    @EnumSource(value = FgDocType.class, names = {"OTHER_IN", "OTHER_OUT"})
+    void manualDoc_shipToFollowsKindOnCreateAndUpdate(FgDocType type) {
+        Company company = new Company();
+        company.setStatus(1);
+        when(companyService.getById(1L)).thenReturn(company);
+        when(warehouseService.getById(3L)).thenReturn(productWarehouse());
+        when(dictDataService.labels(type.getReasonDict())).thenReturn(Map.of("TEST", "测试原因"));
+        StyleOrderInfo style = new StyleOrderInfo(7L, "IT", "IT 款", null, null, null, null, List.of("M"), List.of(),
+                List.of(new StyleOrderInfo.Sku(501L, 9L, "M", "IT-M", true, null)), null, null);
+        when(styles.bySku(anyList())).thenReturn(Map.of(501L, style));
+        when(serialNoGenerator.daily(anyString())).thenReturn("IT0001");
+        when(docMapper.insert(any(FgDoc.class))).thenAnswer(inv -> {
+            FgDoc saved = inv.getArgument(0);
+            saved.setId(7L);
+            saved.setVersion(0);
+            saved.setCreateBy(1L);
+            return 1;
+        });
+        FgDocCreateReq req = shipReq(1L, 2);
+        req.setDocType(type);
+        req.setOrderId(null);
+        req.setReason("TEST");
+        req.setShipTo("  IT 寄样收件人及地址  ");
+
+        service.create(req);
+
+        ArgumentCaptor<FgDoc> saved = ArgumentCaptor.captor();
+        verify(docMapper).insert(saved.capture());
+        assertThat(saved.getValue().getShipTo()).isEqualTo(type.getKind() == FgDocKind.OUT ? "IT 寄样收件人及地址" : null);
+        when(docMapper.lockById(7L)).thenReturn(saved.getValue());
+        when(docMapper.update(any(FgDoc.class), any())).thenReturn(1);
+        FgDocSaveReq update = new FgDocSaveReq();
+        update.setVersion(0);
+        update.setWarehouseId(3L);
+        update.setDocDate(TODAY);
+        update.setReason("TEST");
+        update.setItems(req.getItems());
+        update.setShipTo("  IT 修改后收件地址  ");
+
+        assertThat(service.update(7L, update)).isEqualTo(1);
+        assertThat(saved.getValue().getShipTo()).isEqualTo(type.getKind() == FgDocKind.OUT ? "IT 修改后收件地址" : null);
     }
 
     /** 规则（RFC 008 §3.4）：每个 SKU 最多发 ⌊订单数 × 1.03⌋，整数算、往下取 */

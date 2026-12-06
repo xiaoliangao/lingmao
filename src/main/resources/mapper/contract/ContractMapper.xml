@@ -5,7 +5,7 @@
     <sql id="rowColumns">
         k.id, k.no, k.source_type, k.source_id, k.source_no, k.supplier_id, COALESCE(p.short_name, p.name) AS supplier_name,
         k.company_id, COALESCE(c.short_name, c.name) AS company_name, t.id AS template_id, t.name AS template_name, v.version_no AS template_version_no,
-        k.sign_date, k.amount, k.status, k.signed_date, k.create_by, k.create_time
+        k.sign_date, k.amount, k.status, k.version, k.file_url, k.signed_date, k.create_by, k.create_time
     </sql>
 
     <sql id="rowJoins">

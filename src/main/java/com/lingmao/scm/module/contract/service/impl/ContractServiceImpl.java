@@ -126,8 +126,7 @@ public class ContractServiceImpl implements ContractService {
         vo.setValues(shown(c.getFillValues().values(), v.getPlaceholders()));
         vo.setDetail(v.getPlaceholders().contains(ContractPlaceholders.DETAIL) ? c.getFillValues().detail() : null);
         vo.setMissing(c.getMissing() == null || c.getMissing().isBlank() ? List.of() : List.of(c.getMissing().split("、")));
-        vo.setFileUrl(signer.sign(c.getFileUrl()));
-        vo.setFileName(c.getNo() + " " + row.getTemplateName() + ".xlsx");
+        fillFile(vo, c.getFileUrl());
         vo.setSignedFiles(attachmentService.list(BizType.CONTRACT, id, SIGNED_FILES));
         vo.setSignedBy(c.getSignedBy());
         vo.setVoidReason(c.getVoidReason());
@@ -347,10 +346,19 @@ public class ContractServiceImpl implements ContractService {
         for (ContractRowVO r : rows) {
             r.setCreateByName(names.get(r.getCreateBy()));
             boolean visible = r.getSourceType() == ContractSource.PURCHASE_ORDER ? cost : production;
+            // 合同文件含单价、金额，下载权限和详情一致，不能绕过对应的看价权限。
+            fillFile(r, visible ? r.getFileUrl() : null);
             if (!visible) {
                 r.setAmount(null);
             }
         }
+    }
+
+    /** 文件地址由列表 SQL 一次取齐，列表、来源单页签和详情共用签名与文件名口径 */
+    private void fillFile(ContractRowVO row, String url) {
+        boolean exists = url != null && !url.isBlank();
+        row.setFileUrl(exists ? signer.sign(url) : null);
+        row.setFileName(exists ? row.getNo() + " " + row.getTemplateName() + ".xlsx" : null);
     }
 
     private static String truncate(String s, int max) {

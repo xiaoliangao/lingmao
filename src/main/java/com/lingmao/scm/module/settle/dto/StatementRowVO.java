@@ -22,6 +22,8 @@ public class StatementRowVO {
     private LocalDate periodEnd;
     private LocalDate statementDate;
     private StatementStatus status;
+    /** 乐观锁版本，批量发送 / 撤回 / 作废时传 */
+    private Integer version;
     /** 货款合计（退货是负的） */
     private BigDecimal totalAmount;
     private BigDecimal deductAmount;

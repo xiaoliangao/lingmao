@@ -128,6 +128,8 @@
 | BOM 部位 | `BomPartSelect`：字典 `bom_part`，输入新名字出"＋ 新增部位"（`POST /api/tech-packs/bom-parts`）；资料 › 基础 › 部位维护（[01](01-资料包.md) §3.3） |
 | 仓库、颜色、尺码组、品类等基础资料 | `api/basic.ts` 里各自的 `options` |
 
+**物料列表**（RFC 032）：`GET /api/materials` 可传 `defaultSupplierId`，按物料档案的默认供应商筛选；不传是全部，可和分类、关键字等条件叠加，导出同口径。
+
 **颜色维护**（资料 › 基础 › 颜色，RFC 028 #11）：`GET /api/colors`（`basic:basics:list`）返回分页 `{ list, total }`，每行在原字段上加 `createByName: string | null`，`createTime: string` 沿用添加时间（ISO 8601、东八区）。来源列显示添加用户的昵称，鼠标移上去显示添加时间；`createByName` 为 `null` 表示没有添加人（迁移、预置数据），显示"系统"。添加用户停用、逻辑删除后仍返回昵称。资料页和 `ColorSelect` 的新增都走 `POST /api/colors`，物料导入自动建的颜色也记录当前用户；`options`、`recent` 的返回字段不变。
 
 ### 3.5 按钮和批量

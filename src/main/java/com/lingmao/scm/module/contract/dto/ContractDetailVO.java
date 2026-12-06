@@ -20,9 +20,6 @@ public class ContractDetailVO extends ContractRowVO {
     private ContractFill.Table detail;
     /** 取不到值、留空待手填的占位符 */
     private List<String> missing;
-    /** 生成的 Excel，带签名 */
-    private String fileUrl;
-    private String fileName;
     /** 签回件 */
     private List<AttachmentVO> signedFiles;
     private Long signedBy;
@@ -31,7 +28,6 @@ public class ContractDetailVO extends ContractRowVO {
     private Long voidBy;
     private String voidByName;
     private OffsetDateTime voidTime;
-    private Integer version;
     /** 现在能做的动作：sign 上传签回件、void 作废 */
     private List<String> actions;
     private List<DocLogVO> logs;

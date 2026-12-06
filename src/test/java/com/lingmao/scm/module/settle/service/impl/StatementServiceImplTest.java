@@ -2,6 +2,7 @@ package com.lingmao.scm.module.settle.service.impl;
 
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
+import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.file.FileUrlSigner;
@@ -13,6 +14,8 @@ import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.StatementCreateReq;
+import com.lingmao.scm.module.settle.dto.StatementQuery;
+import com.lingmao.scm.module.settle.dto.StatementRowVO;
 import com.lingmao.scm.module.settle.entity.Statement;
 import com.lingmao.scm.module.settle.entity.StatementItem;
 import com.lingmao.scm.module.settle.entity.StatementSourceType;
@@ -46,6 +49,7 @@ import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.time.ZoneId;
 import java.util.List;
+import java.util.Map;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -116,6 +120,23 @@ class StatementServiceImplTest {
     @AfterEach
     void clear() {
         TestIdentity.clear();
+    }
+
+    @Test
+    void page_keepsVersionForBatchActionsWhenFillingCreator() {
+        StatementQuery query = new StatementQuery();
+        StatementRowVO row = new StatementRowVO();
+        row.setId(3L);
+        row.setCreateBy(USER);
+        row.setVersion(8);
+        when(statementMapper.selectRowPage(any(), eq(query), any())).thenReturn(
+                new Page<StatementRowVO>(1, 20, 1).setRecords(List.of(row)));
+        when(userService.nicknames(any())).thenReturn(Map.of(USER, "IT 财务"));
+
+        assertThat(service.page(query).getList()).singleElement().satisfies(r -> {
+            assertThat(r.getVersion()).isEqualTo(8);
+            assertThat(r.getCreatorName()).isEqualTo("IT 财务");
+        });
     }
 
     /**

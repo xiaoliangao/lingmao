@@ -17,6 +17,8 @@ public class MaterialQuery extends PageQuery {
     private String keyword;
     private Long categoryId;
     private String materialType;
+    /** 默认供应商 id，按物料档案的默认供应商筛选；不传是全部 */
+    private Long defaultSupplierId;
     /** 1 启用 0 停用；不传是全部 */
     private Integer status;
     private List<Long> ids;

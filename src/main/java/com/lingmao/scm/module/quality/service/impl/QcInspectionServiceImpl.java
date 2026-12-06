@@ -102,6 +102,9 @@ public class QcInspectionServiceImpl implements QcInspectionService {
 
     @Override
     public PageResult<QcPendingRow> pending(QcPendingQuery query) {
+        if (query.getDateFrom() != null && query.getDateTo() != null && query.getDateFrom().isAfter(query.getDateTo())) {
+            throw new BizException(400, "开始日期不能晚于结束日期");
+        }
         return PageResult.of(qcMapper.selectPending(query.toPage(), query, since(), LineScope.current()));
     }
 
