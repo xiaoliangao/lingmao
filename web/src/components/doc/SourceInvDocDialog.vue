@@ -653,7 +653,7 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
           </template>
         </el-table-column>
 
-        <el-table-column :label="docType === 'ISSUE_OUT' ? '超领原因 / 备注' : consume ? '超耗原因 / 备注' : '备注'" min-width="150">
+        <el-table-column :label="docType === 'ISSUE_OUT' ? '超领原因 / 备注' : consume ? '超耗原因 / 备注' : '备注'" width="150">
           <template #default="{ row }">
             <el-input v-if="isNeedOverReason(row as DraftRow)" v-model="row.overReasonInput" size="small" maxlength="100"
               :placeholder="consume ? '超耗原因（必填）' : '超领原因（必填）'" class="over-input" />

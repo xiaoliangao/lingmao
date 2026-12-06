@@ -231,7 +231,7 @@
   border-radius: 4px;
 }
 
-/* ---------- 表格：没有竖线，表头小字浅灰，行高 45 ---------- */
+/* ---------- 表格：没有竖线，表头小字浅灰，行高 41（12-06 用户要紧凑一点，原来 45） ---------- */
 .el-table {
   --el-table-header-bg-color: var(--lm-subtle);
   --el-table-header-text-color: var(--lm-faint);
@@ -245,7 +245,7 @@
 }
 
 .el-table th.el-table__cell {
-  padding: 7px 0;
+  padding: 6px 0;
   font-size: 12px;
   font-weight: 500;
 }
@@ -255,8 +255,14 @@
 }
 
 .el-table td.el-table__cell {
-  padding: 10px 0;
+  padding: 8px 0;
 }
+
+/*
+ * 列宽（12-06 用户要紧凑）：每列给一个放得下常见内容的基本宽度（width），放不下的省略号、鼠标移上去看全文；
+ * 一张表只留一列 min-width（信息最多的：物料、款式、名称，没有就备注、原因）吃掉多出来的宽度。
+ * Element 会把多出来的宽度分给所有只写了 min-width 的列，几列都写 min-width 就处处是空白
+ */
 
 /* 第一列、最后一列和页头对齐：铺满页面的表格两头留 24px，面板里 16px（--lm-table-edge 在 base.css） */
 .el-table .el-table__cell:first-child .cell {
@@ -289,6 +295,13 @@
 
 .el-table .cell.el-tooltip {
   min-width: 0;
+}
+
+/* 格子里第二行的小字（物料名称 · 颜色 · 规格这种）：放不下时末尾省略号，不在半个字上截断；全文照样鼠标移上去看 */
+.el-table .cell > div.dim,
+.el-table .cell > div.small {
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 /* 格子放不下时鼠标移上去的全文（main.ts 给所有表格开的）：太长的折行，原文里的换行照样分行 */

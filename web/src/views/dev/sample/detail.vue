@@ -176,7 +176,7 @@ const props = computed(() => {
             @row-click="(row: SampleStyle) => router.push(`/styles/${row.styleId}`)">
             <el-table-column label="款号" prop="code" width="150" class-name="code" />
             <el-table-column label="名称" prop="name" min-width="160" />
-            <el-table-column label="转款" min-width="180">
+            <el-table-column label="转款" width="180">
               <template #default="{ row }">{{ (row as SampleStyle).createByName ?? '—' }} <span class="dim">{{ formatDateTime((row as SampleStyle).createTime) }}</span></template>
             </el-table-column>
             <el-table-column label="款式状态" width="104">

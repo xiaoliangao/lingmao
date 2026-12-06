@@ -209,7 +209,7 @@ function confirmEliminate(reason: string) {
         </template>
       </el-table-column>
       <el-table-column label="名称" prop="name" min-width="160" />
-      <el-table-column v-if="cols.show.category" label="品类" prop="categoryName" min-width="90" />
+      <el-table-column v-if="cols.show.category" label="品类" prop="categoryName" width="90" />
       <el-table-column v-if="cols.show.season" label="年份季节" width="110">
         <template #default="{ row }">{{ seasonText(row as SampleRow) }}</template>
       </el-table-column>
@@ -219,7 +219,7 @@ function confirmEliminate(reason: string) {
       <el-table-column v-if="cols.show.patternMaker" label="版师" width="90">
         <template #default="{ row }">{{ (row as SampleRow).patternMakerName ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.factory" label="打样工厂" min-width="120">
+      <el-table-column v-if="cols.show.factory" label="打样工厂" width="120">
         <template #default="{ row }">{{ (row as SampleRow).sampleFactoryName ?? '—' }}</template>
       </el-table-column>
       <el-table-column v-if="cols.show.styles" label="转出的款" width="90" class-name="num" align="right">

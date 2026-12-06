@@ -432,7 +432,7 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
           <div class="dim small line">{{ row.materialName }}<template v-if="row.colorName"> · {{ row.colorName }}</template><template v-if="row.spec"> · {{ row.spec }}</template></div>
         </template>
       </el-table-column>
-      <el-table-column v-if="cols.show.source" label="订单 / 款" min-width="160">
+      <el-table-column v-if="cols.show.source" label="订单 / 款" width="160">
         <template #default="{ row }">
           <span v-if="sourceText(row as PendingArrivalRow)" class="code small">{{ sourceText(row as PendingArrivalRow) }}</span>
           <span v-else class="dim">备货</span>
@@ -441,7 +441,7 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
       <el-table-column v-if="cols.show.calc" label="算料单" width="140" class-name="code">
         <template #default="{ row }">{{ row.calcNo ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.warehouse" label="交货地点" min-width="130" prop="warehouseName" />
+      <el-table-column v-if="cols.show.warehouse" label="交货地点" width="130" prop="warehouseName" />
       <el-table-column v-if="cols.show.received" label="已到 / 采购" width="150" class-name="num" align="right">
         <template #default="{ row }">
           {{ formatQty(row.receivedQty - row.returnedQty) }} / {{ formatQty(row.qty) }}
@@ -476,7 +476,7 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
           <div v-if="row.cutLateDays > 0" class="danger small">晚于开裁 {{ row.cutLateDays }} 天</div>
         </template>
       </el-table-column>
-      <el-table-column v-if="cols.show.follow" label="跟进" min-width="160" column-key="note">
+      <el-table-column v-if="cols.show.follow" label="跟进" width="160" column-key="note">
         <template #default="{ row }">
           <template v-if="row.followNote">{{ row.followNote }}</template>
           <span v-else class="dim">—</span>

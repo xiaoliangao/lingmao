@@ -297,8 +297,8 @@ function errorText(row: NotifyMessageRow) {
           <el-table :data="bindingRows" max-height="380" scrollbar-always-on
             :empty-text="todoOnly ? '都对上了' : '没有能收钉钉消息的账号（启用的内部账号）'">
             <el-table-column prop="nickname" label="系统里的名字" min-width="120" />
-            <el-table-column prop="username" label="账号" min-width="120" class-name="code" />
-            <el-table-column label="钉钉里的人" min-width="140">
+            <el-table-column prop="username" label="账号" width="120" class-name="code" />
+            <el-table-column label="钉钉里的人" width="140">
               <template #default="{ row }">
                 <template v-if="row.dingName">{{ row.dingName }}<span v-if="row.bind === 'MANUAL'" class="dim">（手动选的）</span></template>
               </template>
@@ -372,7 +372,7 @@ function errorText(row: NotifyMessageRow) {
         <el-table-column label="发给" width="110">
           <template #default="{ row }">{{ row.recipientName ?? '（账号查不到）' }}</template>
         </el-table-column>
-        <el-table-column prop="title" label="标题" min-width="180" />
+        <el-table-column prop="title" label="标题" width="180" />
         <el-table-column label="原因" min-width="220">
           <template #default="{ row }">{{ errorText(row as NotifyMessageRow) }}</template>
         </el-table-column>

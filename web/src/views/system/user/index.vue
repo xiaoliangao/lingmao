@@ -432,17 +432,17 @@ function emptyText() {
           @selection-change="selected = $event"
         >
           <el-table-column type="selection" width="40" fixed="left" reserve-selection />
-          <el-table-column prop="username" label="用户名" min-width="130" fixed="left" class-name="code" />
-          <el-table-column prop="nickname" label="昵称" min-width="100" />
+          <el-table-column prop="username" label="用户名" width="130" fixed="left" class-name="code" />
+          <el-table-column prop="nickname" label="昵称" width="100" />
           <el-table-column v-if="cols.show.phone" prop="phone" label="手机号" width="120" class-name="num" />
-          <el-table-column v-if="cols.show.depts" label="部门" min-width="140">
+          <el-table-column v-if="cols.show.depts" label="部门" width="140">
             <template #default="{ row }">
               <span :title="(row as User).depts.map((d) => d.path).join('\n')">
                 {{ (row as User).depts.map((d) => d.name).join('、') || '—' }}
               </span>
             </template>
           </el-table-column>
-          <el-table-column v-if="cols.show.post" label="岗位" min-width="100">
+          <el-table-column v-if="cols.show.post" label="岗位" width="100">
             <template #default="{ row }">{{ row.post || '—' }}</template>
           </el-table-column>
           <el-table-column v-if="cols.show.roles" label="角色" min-width="130">
@@ -455,11 +455,12 @@ function emptyText() {
           <el-table-column v-if="cols.show.designerNo" label="设计师编号" width="100" class-name="code">
             <template #default="{ row }">{{ row.designerNo ?? '—' }}</template>
           </el-table-column>
-          <el-table-column v-if="cols.show.productLines" label="品类线" min-width="130">
+          <el-table-column v-if="cols.show.productLines" label="品类线" width="130">
             <template #default="{ row }">{{ (row as User).productLines.map((l) => lineDict.labelOf(l)).join('、') }}</template>
           </el-table-column>
           <el-table-column v-if="cols.show.createTime" prop="createTime" label="创建时间" width="170" class-name="num" />
-          <el-table-column label="状态" width="164">
+          <!-- 有"待改密码"的人才放宽到两个标签 -->
+          <el-table-column label="状态" :width="list.some((r) => r.pwdMustChange) ? 164 : 88">
             <template #default="{ row }">
               <StatusTag :tone="row.status === 1 ? 'active' : 'off'">{{ row.status === 1 ? '启用' : '停用' }}</StatusTag>
               <StatusTag v-if="row.pwdMustChange" tone="pending" class="must-change" title="还在用管理员给的密码，登录后要先改密码">

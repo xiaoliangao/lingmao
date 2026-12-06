@@ -305,7 +305,7 @@ async function exportSkuPrices() {
       @row-click="onRowClick"
     >
       <el-table-column type="selection" width="40" reserve-selection />
-      <el-table-column label="款号" min-width="150">
+      <el-table-column label="款号" width="150">
         <template #default="{ row }">
           <span class="name">
             <ThumbImage v-if="row.image" :src="row.image.thumbUrl" alt="" class="thumb" loading="lazy" />
@@ -320,11 +320,11 @@ async function exportSkuPrices() {
       <el-table-column v-if="multiLine" label="品类线" width="80">
         <template #default="{ row }">{{ lines.labelOf(row.productLine) }}</template>
       </el-table-column>
-      <el-table-column label="品类" prop="categoryName" min-width="90" />
-      <el-table-column label="年份季节" min-width="120">
+      <el-table-column label="品类" prop="categoryName" width="90" />
+      <el-table-column label="年份季节" width="120">
         <template #default="{ row }">{{ seasonText(row as StyleRow) }} · {{ row.wave ? waves.labelOf(row.wave) : '—' }}</template>
       </el-table-column>
-      <el-table-column label="颜色 × 尺码" min-width="150">
+      <el-table-column label="颜色 × 尺码" width="150">
         <template #default="{ row }">
           <span class="line">
             <span v-for="c in row.colors" :key="c.id" class="swatch" :title="`${c.code} ${c.name}`" :style="{ background: c.hex ?? undefined }" />
@@ -340,7 +340,7 @@ async function exportSkuPrices() {
       <el-table-column label="吊牌价" width="130" class-name="num" align="right">
         <template #default="{ row }">{{ tagText(row as StyleRow) || '—' }}</template>
       </el-table-column>
-      <el-table-column label="设计师" min-width="80">
+      <el-table-column label="设计师" width="80">
         <template #default="{ row }">{{ row.designerName ?? '—' }}</template>
       </el-table-column>
       <el-table-column label="状态" width="80">

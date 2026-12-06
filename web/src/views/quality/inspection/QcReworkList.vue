@@ -120,20 +120,20 @@ defineExpose({ reload: load })
         <span v-else class="code">{{ row.sourceNo }}</span>
       </template>
     </el-table-column>
-    <el-table-column label="生产单 · 加工厂" min-width="190">
+    <el-table-column label="生产单 · 加工厂" width="190">
       <template #default="{ row }">
         <router-link v-if="orderLink(row as QcRow)" class="code link" :to="orderLink(row as QcRow)!">{{ row.prdOrderNo }}</router-link>
         <span class="dim"> · {{ row.partnerName }}</span>
       </template>
     </el-table-column>
     <el-table-column label="货品" min-width="160" prop="targetDesc" />
-    <el-table-column label="最近一次验货" min-width="240" :show-overflow-tooltip="false">
+    <el-table-column label="最近一次验货" width="240" :show-overflow-tooltip="false">
       <template #default="{ row }">
         第 {{ row.attemptNo }} 次 · {{ formatDate(row.inspectDate) }} · 抽 {{ formatQty(row.sampleQty) }}，不合格 {{ formatQty(row.defectQty) }}
         <div class="dim small">{{ row.note }}</div>
       </template>
     </el-table-column>
-    <el-table-column label="返修说明" min-width="220" :show-overflow-tooltip="false">
+    <el-table-column label="返修说明" width="220" :show-overflow-tooltip="false">
       <template #default="{ row }">
         <template v-if="row.reworkNote">
           {{ row.reworkNote }}

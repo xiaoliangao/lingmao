@@ -119,14 +119,14 @@ const rowKey = (r: ArrivalRow) => `${r.purchaseOrderId}-${r.materialCode}-${r.co
       <el-table-column v-if="cols.show.orderDate" label="下单日" width="100">
         <template #default="{ row }">{{ formatDate((row as ArrivalRow).orderDate) }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.company" label="主体" prop="companyName" min-width="120" />
-      <el-table-column label="供应商" prop="supplierName" min-width="130" />
+      <el-table-column v-if="cols.show.company" label="主体" prop="companyName" width="120" />
+      <el-table-column label="供应商" prop="supplierName" width="130" />
       <el-table-column label="物料" min-width="200">
         <template #default="{ row }">
           <span class="code mat">{{ (row as ArrivalRow).materialCode }}</span>{{ (row as ArrivalRow).materialName }}
         </template>
       </el-table-column>
-      <el-table-column label="颜色、规格" min-width="110">
+      <el-table-column label="颜色、规格" width="110">
         <template #default="{ row }">{{ [(row as ArrivalRow).colorName, (row as ArrivalRow).spec].filter(Boolean).join(' · ') || '—' }}</template>
       </el-table-column>
       <el-table-column label="单位" width="60">

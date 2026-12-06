@@ -415,7 +415,7 @@ const emptyText = computed(() => {
           <span v-if="!canPickRow(row as BomItem)" class="dim small" title="你没有这一块的权限"> · 无权限</span>
         </template>
       </el-table-column>
-      <el-table-column label="规格" min-width="120">
+      <el-table-column label="规格" width="120">
         <template #default="{ row }">{{ specLabel(row as BomItem) }}</template>
       </el-table-column>
       <el-table-column label="用量" width="96" class-name="num" align="right">

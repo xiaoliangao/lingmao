@@ -535,13 +535,13 @@ async function save() {
         </template>
       </el-table-column>
 
-      <el-table-column v-if="showOverReason" :label="activeType === 'CONSUME_OUT' ? '超耗原因' : '超领原因'" min-width="130">
+      <el-table-column v-if="showOverReason" :label="activeType === 'CONSUME_OUT' ? '超耗原因' : '超领原因'" width="130">
         <template #default="{ row }">
           <el-input v-model="row.overReason" size="small" maxlength="100" placeholder="领多了才填" />
         </template>
       </el-table-column>
 
-      <el-table-column label="备注" min-width="130">
+      <el-table-column label="备注" width="130">
         <template #default="{ row }">
           <el-input v-model="row.remark" size="small" maxlength="100" />
         </template>

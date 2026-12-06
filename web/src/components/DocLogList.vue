@@ -134,7 +134,7 @@ defineExpose({ reload })
     <el-table-column label="操作" width="110">
       <template #default="{ row }">{{ actionNames[(row as DocLog).action] ?? (row as DocLog).action }}</template>
     </el-table-column>
-    <el-table-column label="状态" min-width="150">
+    <el-table-column label="状态" width="150">
       <template #default="{ row }">{{ statusText(row as DocLog) }}</template>
     </el-table-column>
     <el-table-column label="备注 / 改动" min-width="280" :show-overflow-tooltip="false">

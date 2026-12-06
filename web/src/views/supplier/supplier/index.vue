@@ -282,14 +282,15 @@ async function exportSelected() {
           <span class="dim full-name">{{ (row as SupplierRow).name }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="分类" min-width="130">
+      <el-table-column label="分类" width="130">
         <template #default="{ row }">{{ categoryNames(row as SupplierRow) }}</template>
       </el-table-column>
-      <el-table-column v-if="multiLine" label="品类线" min-width="110">
+      <el-table-column v-if="multiLine" label="品类线" width="110">
         <template #default="{ row }">{{ lineNames(row as SupplierRow) }}</template>
       </el-table-column>
       <el-table-column prop="level" label="等级" width="64" />
-      <el-table-column label="状态" width="196">
+      <!-- 有"改动待批"的行才放宽到两个标签，平时一个标签的宽（12-06 用户要紧凑） -->
+      <el-table-column label="状态" :width="list.some((r) => r.changePending) ? 196 : 104">
         <template #default="{ row }">
           <span class="status">
             <StatusTag :tone="SUPPLIER_STATUS[(row as SupplierRow).status].tone">{{ SUPPLIER_STATUS[(row as SupplierRow).status].label }}</StatusTag>
@@ -297,12 +298,12 @@ async function exportSelected() {
           </span>
         </template>
       </el-table-column>
-      <el-table-column v-if="canSeeSupplierContact" prop="contact" label="联系人" min-width="90" />
-      <el-table-column label="结算" min-width="110">
+      <el-table-column v-if="canSeeSupplierContact" prop="contact" label="联系人" width="90" />
+      <el-table-column label="结算" width="110">
         <template #default="{ row }">{{ settleText(row as SupplierRow) }}</template>
       </el-table-column>
-      <el-table-column prop="buyerName" label="负责采购员" min-width="100" />
-      <el-table-column label="证照" min-width="150">
+      <el-table-column prop="buyerName" label="负责采购员" width="100" />
+      <el-table-column label="证照" width="150">
         <template #default="{ row }">
           <span :class="['cert', certInfo(row as SupplierRow).tone]">{{ certInfo(row as SupplierRow).text }}</span>
         </template>

@@ -415,7 +415,7 @@ function onImported(count: number) {
       <el-table-column v-if="cols.show.orderDate" label="下单日期" width="104" class-name="num">
         <template #default="{ row }">{{ formatDate(row.orderDate) }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.type" label="类型" min-width="140">
+      <el-table-column v-if="cols.show.type" label="类型" width="140">
         <template #default="{ row }">
           {{ orderTypes.labelOf(row.orderType) }}
           <span v-if="row.brand" class="dim small"> {{ brands.labelOf(row.brand) }}</span>
@@ -472,13 +472,13 @@ function onImported(count: number) {
       <el-table-column v-if="cols.show.merch" label="跟单" width="96">
         <template #default="{ row }">{{ row.merchName ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.contractNo" label="合同号" min-width="130" class-name="code">
+      <el-table-column v-if="cols.show.contractNo" label="合同号" width="130" class-name="code">
         <template #default="{ row }">{{ row.contractNo ?? '—' }}</template>
       </el-table-column>
       <el-table-column v-if="cols.show.sales" label="商品专员" width="96">
         <template #default="{ row }">{{ row.salesName ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.company" label="主体" min-width="160">
+      <el-table-column v-if="cols.show.company" label="主体" width="160">
         <template #default="{ row }">{{ row.companyName }}</template>
       </el-table-column>
       <el-table-column v-if="cols.show.source" label="来源" width="104">

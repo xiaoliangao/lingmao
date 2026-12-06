@@ -72,7 +72,7 @@ async function switchTo(account: TrialAccount) {
   <el-dialog v-model="visible" title="切换账号" width="640px" append-to-body>
     <el-input v-model="keyword" placeholder="按名字、角色找" clearable class="search" />
     <el-table v-loading="loading" :data="shown" max-height="420" :empty-text="emptyText">
-      <el-table-column label="名字" prop="nickname" min-width="160" />
+      <el-table-column label="名字" prop="nickname" width="160" />
       <el-table-column label="角色" min-width="140">
         <template #default="{ row }">{{ row.roles.join('、') || '没有角色' }}</template>
       </el-table-column>

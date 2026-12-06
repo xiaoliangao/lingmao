@@ -211,7 +211,7 @@ async function remove(row: DeductionRow) {
       <el-table-column label="日期" width="120" class-name="num" fixed="left">
         <template #default="{ row }">{{ formatDate(row.bizDate) }}</template>
       </el-table-column>
-      <el-table-column label="扣谁的" min-width="140">
+      <el-table-column label="扣谁的" width="140">
         <template #default="{ row }">{{ (row as DeductionRow).partnerName }}</template>
       </el-table-column>
       <el-table-column label="主体" prop="companyName" width="120" />

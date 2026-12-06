@@ -194,7 +194,7 @@ watch(() => route.query.status, (s) => {
         <el-table-column v-if="orderCols.show.kind" label="种类" width="110">
           <template #default="{ row }">{{ PRODUCTION_KIND[(row as LedgerOrderRow).kind].label }}</template>
         </el-table-column>
-        <el-table-column v-if="orderCols.show.factory" label="加工厂" prop="factoryShortName" min-width="110" />
+        <el-table-column v-if="orderCols.show.factory" label="加工厂" prop="factoryShortName" width="110" />
         <el-table-column v-if="orderCols.show.style" label="款式" min-width="180">
           <template #default="{ row }"><span class="code">{{ row.styleCode }}</span> <span class="dim small">{{ row.styleName }}</span></template>
         </el-table-column>

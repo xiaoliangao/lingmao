@@ -100,7 +100,7 @@ defineExpose({
     <el-table-column v-if="show('summary')" label="改了什么" min-width="240">
       <template #default="{ row }">{{ row.summary }}</template>
     </el-table-column>
-    <el-table-column v-if="show('reason')" label="原因" prop="reason" min-width="160" />
+    <el-table-column v-if="show('reason')" label="原因" prop="reason" width="160" />
     <el-table-column v-if="show('party')" label="责任方" width="80">
       <template #default="{ row }">{{ RESPONSIBLE_PARTY[(row as OrderChangeRow).responsibleParty] }}</template>
     </el-table-column>
@@ -119,10 +119,10 @@ defineExpose({
         <span v-else class="dim">—</span>
       </template>
     </el-table-column>
-    <el-table-column v-if="canSeeOrderPrice && show('fee')" label="费用说明" min-width="160">
+    <el-table-column v-if="canSeeOrderPrice && show('fee')" label="费用说明" width="160">
       <template #default="{ row }">{{ row.feeNote || '—' }}</template>
     </el-table-column>
-    <el-table-column v-if="show('rejectReason')" label="驳回原因" min-width="160">
+    <el-table-column v-if="show('rejectReason')" label="驳回原因" width="160">
       <template #default="{ row }">{{ row.rejectReason || '—' }}</template>
     </el-table-column>
     <el-table-column v-if="show('status')" label="状态" width="104">

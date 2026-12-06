@@ -163,7 +163,7 @@ defineExpose({ reload: load })
           <span v-if="(row as QcPendingRow).attemptNo > 1" class="flag">第 {{ row.attemptNo }} 次</span>
         </template>
       </el-table-column>
-      <el-table-column label="供应商" min-width="130" prop="partnerName" />
+      <el-table-column label="供应商" width="130" prop="partnerName" />
       <el-table-column label="货品" min-width="200" prop="targetDesc" />
       <el-table-column label="生产单" width="160">
         <template #default="{ row }">

@@ -162,7 +162,7 @@ defineExpose({ openImport, reload: load })
       <el-table-column label="版本" width="64" class-name="num">
         <template #default="{ row }">{{ (row as TemplateRow).versionNo ? `V${(row as TemplateRow).versionNo}` : '—' }}</template>
       </el-table-column>
-      <el-table-column label="文件" prop="fileName" min-width="160" class-name="code" />
+      <el-table-column label="文件" prop="fileName" width="160" class-name="code" />
       <el-table-column label="上传" width="190">
         <template #default="{ row }">{{ (row as TemplateRow).uploadByName ?? '—' }} <span class="dim small">{{ formatDateTime((row as TemplateRow).uploadTime) }}</span></template>
       </el-table-column>

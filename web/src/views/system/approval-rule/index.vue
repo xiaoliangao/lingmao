@@ -165,7 +165,7 @@ async function remove(rule: ApprovalRule) {
     </PageHeader>
 
     <el-table v-loading="loading" :data="sorted" :row-key="rowKey" empty-text="还没有规则：所有单据都只审一级（有审核权限的人审）">
-      <el-table-column label="单据" min-width="180">
+      <el-table-column label="单据" width="180">
         <template #default="{ row }">{{ BIZ_LABELS[(row as SortedRow).rule.bizType] }}</template>
       </el-table-column>
       <el-table-column label="金额超过（元）" width="160" class-name="num" align="right">

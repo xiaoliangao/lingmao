@@ -99,12 +99,12 @@ async function remove(row: Company) {
 
   <el-table v-loading="loading" :data="list" empty-text="还没有主体公司。签合同、开票的我方公司，至少要有一个">
     <el-table-column prop="code" label="编码" width="100" class-name="code" />
-    <el-table-column prop="shortName" label="简称" min-width="120" />
+    <el-table-column prop="shortName" label="简称" width="120" />
     <el-table-column prop="name" label="名称" min-width="200" />
-    <el-table-column label="统一社会信用代码" min-width="190" class-name="code">
+    <el-table-column label="统一社会信用代码" width="190" class-name="code">
       <template #default="{ row }">{{ row.creditCode ?? '—' }}</template>
     </el-table-column>
-    <el-table-column label="地址" min-width="200" show-overflow-tooltip>
+    <el-table-column label="地址" width="200" show-overflow-tooltip>
       <template #default="{ row }">{{ row.address ?? '—' }}</template>
     </el-table-column>
     <el-table-column label="电话" width="140" class-name="num">

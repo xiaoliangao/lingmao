@@ -124,7 +124,7 @@ async function remove(row: SizeGroup) {
   </FilterBar>
 
   <el-table v-loading="loading" :data="list" empty-text="还没有尺码组。新建款式要选一个">
-    <el-table-column prop="name" label="名称" min-width="140" />
+    <el-table-column prop="name" label="名称" width="140" />
     <el-table-column label="尺码" min-width="320">
       <template #default="{ row }">
         <span class="sizes">

@@ -284,7 +284,7 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
             <router-link v-else class="link" :to="`/statements/${row.statementId}`">{{ row.statementNo }}</router-link>
           </template>
         </el-table-column>
-        <el-table-column label="供应商" min-width="120">
+        <el-table-column label="供应商" width="120">
           <template #default="{ row }">{{ row.partnerName ?? '—' }}</template>
         </el-table-column>
         <el-table-column prop="createByName" label="谁识别的" width="90" />

@@ -231,7 +231,7 @@ const colorSpec = (it: PurchaseItem) => [it.colorName, it.spec].filter(Boolean).
                   </div>
                 </template>
               </el-table-column>
-              <el-table-column label="来源" min-width="170">
+              <el-table-column label="来源" width="170">
                 <template #default="{ row }">
                   <router-link v-if="row.calcId" :to="`/mrp/${row.calcId}`" class="code">{{ row.calcNo }}</router-link>
                   <div v-if="sourceText(row as PurchaseItem)" class="dim small code">{{ sourceText(row as PurchaseItem) }}</div>
@@ -288,7 +288,7 @@ const colorSpec = (it: PurchaseItem) => [it.colorName, it.spec].filter(Boolean).
                   {{ formatDate(row.dueDate) }}
                 </template>
               </el-table-column>
-              <el-table-column label="预计到货" min-width="140" class-name="num">
+              <el-table-column label="预计到货" width="140" class-name="num">
                 <template #default="{ row }">
                   {{ row.expectDate ? formatDate(row.expectDate) : '—' }}
                   <div v-if="row.followNote" class="dim small">{{ row.followNote }}</div>
@@ -306,14 +306,14 @@ const colorSpec = (it: PurchaseItem) => [it.colorName, it.spec].filter(Boolean).
               <el-table-column label="日期" width="100" class-name="num">
                 <template #default="{ row }">{{ formatDate(row.docDate) }}</template>
               </el-table-column>
-              <el-table-column label="仓库" prop="warehouseName" min-width="120" />
+              <el-table-column label="仓库" prop="warehouseName" width="120" />
               <el-table-column label="数量" width="100" class-name="num" align="right">
                 <template #default="{ row }">{{ formatQty(row.purchaseQty) }}</template>
               </el-table-column>
-              <el-table-column label="缸号" min-width="120">
+              <el-table-column label="缸号" width="120">
                 <template #default="{ row }">{{ (row as PurchaseStockDoc).dyeLots.join('、') || '—' }}</template>
               </el-table-column>
-              <el-table-column label="物流单号" min-width="120">
+              <el-table-column label="物流单号" width="120">
                 <template #default="{ row }">{{ row.logisticsNo ?? '—' }}</template>
               </el-table-column>
               <el-table-column label="状态" width="90">

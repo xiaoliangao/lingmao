@@ -182,7 +182,7 @@ async function remove(row: CapacityRow) {
     >
       <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canCarryForward" />
       <el-table-column label="加工厂" prop="factoryShortName" min-width="120" fixed="left" />
-      <el-table-column label="品类" min-width="150">
+      <el-table-column label="品类" width="150">
         <template #default="{ row }">
           <span v-if="(row as CapacityRow).categoryName">{{ (row as CapacityRow).categoryName }}</span>
           <span v-else class="dim">不分品类</span>
@@ -211,7 +211,7 @@ async function remove(row: CapacityRow) {
           <span v-else>{{ usage(row as CapacityRow).pct }}%</span>
         </template>
       </el-table-column>
-      <el-table-column label="备注" prop="remark" min-width="140" />
+      <el-table-column label="备注" prop="remark" width="140" />
       <el-table-column label="最后改" width="230">
         <template #default="{ row }">{{ (row as CapacityRow).updateByName ?? '' }} {{ formatDateTime((row as CapacityRow).updateTime) }}</template>
       </el-table-column>

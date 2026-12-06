@@ -746,7 +746,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
               <el-table-column label="责任方" width="76">
                 <template #default="{ row }">{{ partyText(row as ProductionIssue) }}</template>
               </el-table-column>
-              <el-table-column label="处理措施" min-width="150">
+              <el-table-column label="处理措施" width="150">
                 <template #default="{ row }">{{ row.measure || '—' }}</template>
               </el-table-column>
               <el-table-column label="状态" width="96">
@@ -769,7 +769,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
               <el-table-column label="日期" width="116" class-name="num">
                 <template #default="{ row }">{{ formatDate(row.receiptDate) }}</template>
               </el-table-column>
-              <el-table-column label="收货仓" min-width="120">
+              <el-table-column label="收货仓" width="120">
                 <template #default="{ row }">{{ row.warehouseName ?? '—' }}</template>
               </el-table-column>
               <el-table-column label="回货" width="90" class-name="num" align="right">

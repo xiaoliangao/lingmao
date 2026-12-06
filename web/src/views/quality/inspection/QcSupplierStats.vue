@@ -59,7 +59,7 @@ defineExpose({ reload: load })
 
     <el-table v-loading="loading" :data="rows" row-key="partnerId" scrollbar-always-on
       empty-text="这段时间没有检验记录：换个日期看看">
-      <el-table-column label="供应商" min-width="160" fixed="left">
+      <el-table-column label="供应商" width="160" fixed="left">
         <template #default="{ row }"><span class="code dim">{{ row.partnerCode }}</span> {{ row.partnerName }}</template>
       </el-table-column>
       <el-table-column label="检验次数" width="96" class-name="num" align="right" prop="inspectCount" />

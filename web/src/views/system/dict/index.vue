@@ -177,7 +177,7 @@ onMounted(loadTypes)
         </div>
         <el-table :data="types" highlight-current-row :empty-text="typeQuery.name ? '没有叫这个名字的类型' : '暂无字典类型'" @current-change="selectType">
           <el-table-column prop="name" label="名称" min-width="90" />
-          <el-table-column prop="code" label="编码" min-width="100" class-name="code" />
+          <el-table-column prop="code" label="编码" width="100" class-name="code" />
           <el-table-column label="状态" width="84">
             <template #default="{ row }">
               <StatusTag :tone="row.status === 1 ? 'active' : 'off'">{{ row.status === 1 ? '启用' : '停用' }}</StatusTag>
@@ -210,7 +210,7 @@ onMounted(loadTypes)
                 <el-tag v-if="row.trade" size="small" type="warning" disable-transitions title="贸易代工用的：代工没打开时下拉里没有它">代工</el-tag>
               </template>
             </el-table-column>
-            <el-table-column prop="value" label="存储值" min-width="100" class-name="code" />
+            <el-table-column prop="value" label="存储值" width="100" class-name="code" />
             <el-table-column v-if="currentType.numLabel" :label="currentType.numLabel" width="110" align="right" class-name="num">
               <template #default="{ row }">{{ row.numValue ?? '—' }}</template>
             </el-table-column>

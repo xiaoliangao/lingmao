@@ -258,7 +258,7 @@ function openCreate(purpose: CountPurpose) {
     >
       <el-table-column type="selection" width="40" fixed="left" reserve-selection />
       <el-table-column label="单号" prop="no" width="140" fixed="left" class-name="code" />
-      <el-table-column v-if="cols.show.warehouse" label="仓库" prop="warehouseName" min-width="130" />
+      <el-table-column v-if="cols.show.warehouse" label="仓库" prop="warehouseName" width="130" />
       <el-table-column v-if="cols.show.purpose" label="用途" width="96">
         <template #default="{ row }">{{ COUNT_PURPOSE_LABEL[(row as CountRow).purpose] }}</template>
       </el-table-column>

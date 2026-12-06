@@ -279,7 +279,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
             <div class="dim small">{{ [row.source.usage, row.source.unit].filter(Boolean).join(' ') }}<template v-if="row.source.price"> · ¥{{ row.source.price }}</template></div>
           </template>
         </el-table-column>
-        <el-table-column label="认成" min-width="200">
+        <el-table-column label="认成" width="200">
           <template #default="{ row }">
             <template v-if="row.item">
               <span class="code">{{ row.item.materialCode }}</span> {{ row.item.materialName }}
@@ -315,7 +315,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
             <StatusTag v-else :tone="BOM_IMPORT_STATUS[(row as BomImportRow).status].tone">{{ BOM_IMPORT_STATUS[(row as BomImportRow).status].label }}</StatusTag>
           </template>
         </el-table-column>
-        <el-table-column label="提示" min-width="220" :show-overflow-tooltip="false">
+        <el-table-column label="提示" width="220" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <div v-for="n in row.notes" :key="n" class="note">{{ n }}</div>
           </template>

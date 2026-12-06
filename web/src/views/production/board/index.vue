@@ -270,7 +270,7 @@ const emptyText = computed(() => {
       :empty-text="filtered ? '没有符合条件的加工厂' : '还没有合作中的成衣厂、加工厂'"
       @row-click="pickFactory"
     >
-      <el-table-column label="加工厂" prop="factoryShortName" min-width="140" />
+      <el-table-column label="加工厂" prop="factoryShortName" width="140" />
       <el-table-column label="类型" width="150">
         <template #default="{ row }">{{ (row as BoardFactoryRow).categoryNames.join('、') }}</template>
       </el-table-column>

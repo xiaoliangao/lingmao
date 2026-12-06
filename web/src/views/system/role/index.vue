@@ -202,8 +202,8 @@ async function saveMenus() {
     </FilterBar>
 
     <el-table v-loading="loading" :data="list" :empty-text="query.name || query.code ? '没有符合条件的角色' : '暂无角色'">
-      <el-table-column prop="name" label="名称" min-width="120" />
-      <el-table-column prop="code" label="编码" min-width="140" class-name="code" />
+      <el-table-column prop="name" label="名称" width="120" />
+      <el-table-column prop="code" label="编码" width="140" class-name="code" />
       <el-table-column prop="sort" label="排序" width="80" align="right" class-name="num" />
       <el-table-column label="数据范围" width="150">
         <template #default="{ row }">

@@ -731,7 +731,7 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
             <div v-if="row.archivePrice !== null" class="dim small">档案 {{ formatPrice(row.archivePrice) }}</div>
           </template>
         </el-table-column>
-        <el-table-column label="改价原因" min-width="150">
+        <el-table-column label="改价原因" width="150">
           <template #default="{ row }">
             <el-input
               v-if="priceChanged(row as LineDraft)"

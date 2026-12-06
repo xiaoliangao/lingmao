@@ -384,7 +384,7 @@ const LOG_ACTIONS = {
                   </span>
                 </template>
               </el-table-column>
-              <el-table-column label="颜色" min-width="84">
+              <el-table-column label="颜色" width="84">
                 <template #default="{ row }">
                   <span v-if="row.colorId" class="color">
                     <span class="swatch" :style="{ background: row.colorHex ?? undefined }" />
@@ -393,19 +393,19 @@ const LOG_ACTIONS = {
                   <span v-else class="dim">—</span>
                 </template>
               </el-table-column>
-              <el-table-column label="规格" min-width="64">
+              <el-table-column label="规格" width="64">
                 <template #default="{ row }">{{ row.spec ?? '—' }}</template>
               </el-table-column>
-              <el-table-column label="供应商色号" min-width="84" class-name="code">
+              <el-table-column label="供应商色号" width="84" class-name="code">
                 <template #default="{ row }">{{ row.supplierColorNo ?? '—' }}</template>
               </el-table-column>
-              <el-table-column v-if="canSeeCost" :label="`单价 / ${purchaseUnit}`" min-width="96" class-name="num" align="right">
+              <el-table-column v-if="canSeeCost" :label="`单价 / ${purchaseUnit}`" width="96" class-name="num" align="right">
                 <template #default="{ row }">
                   <span v-if="row.price != null">{{ formatPrice(row.price) }}</span>
                   <span v-else class="dim">同参考价</span>
                 </template>
               </el-table-column>
-              <el-table-column :label="`最小库存（${stockUnit}）`" min-width="104" class-name="num" align="right">
+              <el-table-column :label="`最小库存（${stockUnit}）`" width="104" class-name="num" align="right">
                 <template #default="{ row }">{{ row.safetyStock != null ? formatQty(row.safetyStock) : '—' }}</template>
               </el-table-column>
               <el-table-column label="状态" width="84">

@@ -387,7 +387,7 @@ function openKitting() {
                     <el-table-column prop="skuCode" label="SKU" min-width="160" />
                     <el-table-column v-if="canSeeOrderPrice" label="单价" width="130"><template #default="{ row }">{{ row.price == null ? '未填' : formatPrice(row.price) }}</template></el-table-column>
                     <el-table-column label="行交期" width="140"><template #default="{ row }">{{ row.lineDueDate || '同要求交期' }}</template></el-table-column>
-                    <el-table-column prop="remark" label="备注" min-width="160" />
+                    <el-table-column prop="remark" label="备注" width="160" />
                   </el-table>
                 </el-collapse-item></el-collapse>
               </div>

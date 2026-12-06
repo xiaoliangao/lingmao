@@ -200,7 +200,7 @@ defineExpose({ run })
   <el-dialog v-model="reportVisible" :title="report.title" width="min(560px, 94vw)" append-to-body>
     <p class="report-message">{{ report.message }}</p>
     <el-table :data="report.items" max-height="360">
-      <el-table-column prop="name" label="哪一条" min-width="140" class-name="code" />
+      <el-table-column prop="name" label="哪一条" width="140" class-name="code" />
       <el-table-column prop="message" label="原因" min-width="260" />
     </el-table>
     <template #footer>

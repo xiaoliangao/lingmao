@@ -35,7 +35,7 @@ function openOrder(row: StyleOrderRow) {
       empty-text="这款还没有下过需求订单"
       @row-click="openOrder"
     >
-      <el-table-column label="订单号" prop="no" min-width="150" class-name="code" />
+      <el-table-column label="订单号" prop="no" width="150" class-name="code" />
       <el-table-column label="类型 · 品牌" min-width="140">
         <template #default="{ row }">
           {{ orderTypes.labelOf(row.orderType) }}

@@ -55,7 +55,7 @@ const emptyText = computed(() =>
           <span v-else class="thumb blank" />
         </template>
       </el-table-column>
-      <el-table-column label="款号" min-width="140">
+      <el-table-column label="款号" width="140">
         <template #default="{ row }">
           <router-link :to="`/styles/${(row as MaterialStyleRow).styleId}?tab=techpack`" class="code link">
             {{ (row as MaterialStyleRow).styleCode }}

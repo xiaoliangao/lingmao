@@ -204,29 +204,30 @@ const importVisible = ref(false)
               <span class="name">
                 <ThumbImage v-if="row.image" :src="row.image.thumbUrl" alt="" class="thumb" loading="lazy" />
                 <span v-else class="thumb blank" />
-                <span>{{ row.name }}</span>
+                <span class="name-text">{{ row.name }}</span>
               </span>
             </template>
           </el-table-column>
-          <el-table-column label="分类" min-width="120">
+          <el-table-column label="分类" width="120">
             <template #default="{ row }">{{ row.categoryName }}</template>
           </el-table-column>
           <el-table-column label="类型" width="80">
             <template #default="{ row }">{{ types.labelOf(row.materialType) }}</template>
           </el-table-column>
-          <el-table-column label="单位" min-width="150" show-overflow-tooltip>
+          <!-- 有采购单位换算的才放宽（"米（1 卷 = 100 米）"），平时只写一个单位 -->
+          <el-table-column label="单位" :width="list.some((r) => r.purchaseUnit !== r.stockUnit) ? 150 : 72" show-overflow-tooltip>
             <template #default="{ row }">{{ unitText(row as MaterialRow) }}</template>
           </el-table-column>
-          <el-table-column label="门幅 · 克重" min-width="120" class-name="num">
+          <el-table-column label="门幅 · 克重" width="120" class-name="num">
             <template #default="{ row }">{{ sizeText(row as MaterialRow) }}</template>
           </el-table-column>
-          <el-table-column label="默认供应商" min-width="110">
+          <el-table-column label="默认供应商" width="110">
             <template #default="{ row }">{{ row.defaultSupplierName ?? '—' }}</template>
           </el-table-column>
-          <el-table-column label="供应商货号" min-width="110" class-name="code">
+          <el-table-column label="供应商货号" width="110" class-name="code">
             <template #default="{ row }">{{ row.supplierItemNo ?? '—' }}</template>
           </el-table-column>
-          <el-table-column v-if="canSeeCost" label="参考单价" min-width="110" class-name="num" align="right">
+          <el-table-column v-if="canSeeCost" label="参考单价" width="110" class-name="num" align="right">
             <template #default="{ row }">
               {{ row.refPrice != null ? `${formatPrice(row.refPrice)} / ${units.labelOf(row.purchaseUnit)}` : '—' }}
             </template>
@@ -347,10 +348,18 @@ const importVisible = ref(false)
 
 .name {
   display: inline-flex;
+  max-width: 100%;
   /* 缩略图比行高高：按中线对齐，不然整格按图的底边落在基线上、往上偏几像素 */
   vertical-align: middle;
   align-items: center;
   gap: 8px;
+}
+
+/* 名称放不下：末尾省略号（鼠标移上去看全文），不在半个字上截断 */
+.name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .thumb {

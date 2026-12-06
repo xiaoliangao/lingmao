@@ -170,7 +170,7 @@ defineExpose({ reload: load })
       <el-table-column v-if="!supplierId" label="乙方" prop="supplierName" min-width="140" />
       <el-table-column label="来源单据" prop="sourceNo" width="150" class-name="code" />
       <el-table-column v-if="cols.show.company" label="甲方（主体）" prop="companyName" width="130" />
-      <el-table-column v-if="cols.show.template" label="模板" min-width="150">
+      <el-table-column v-if="cols.show.template" label="模板" width="150">
         <template #default="{ row }">{{ (row as ContractRow).templateName }} <span class="dim">V{{ (row as ContractRow).templateVersionNo }}</span></template>
       </el-table-column>
       <el-table-column v-if="cols.show.amount" label="金额" width="120" class-name="num" align="right">

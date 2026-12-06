@@ -29,7 +29,7 @@ function open(row: DocRef) {
 <template>
   <el-table v-loading="loading" :data="rows" :row-key="rowKey" :max-height="maxHeight" :empty-text="emptyText ?? '还没有关联的下游单据'">
     <el-table-column label="单据类型" prop="typeLabel" width="140" />
-    <el-table-column label="单号" min-width="180" class-name="code">
+    <el-table-column label="单号" width="180" class-name="code">
       <template #default="{ row }">
         <button v-if="docRoute(row as DocRef)" type="button" class="doc-link code" @click="open(row as DocRef)">{{ row.no }}</button>
         <span v-else>{{ row.no }}</span>

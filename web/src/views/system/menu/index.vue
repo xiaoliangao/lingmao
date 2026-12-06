@@ -111,11 +111,11 @@ async function remove(row: MenuNode) {
     </PageHeader>
 
     <el-table v-loading="loading" :data="tree" row-key="id" default-expand-all empty-text="暂无菜单">
-      <el-table-column label="名称" min-width="190">
+      <el-table-column label="名称" min-width="190" class-name="tree-name">
         <template #default="{ row }">
           <span class="name">
             <el-icon v-if="row.icon"><component :is="row.icon" /></el-icon>
-            {{ row.name }}
+            <span class="name-text" :title="row.name">{{ row.name }}</span>
           </span>
         </template>
       </el-table-column>
@@ -127,9 +127,9 @@ async function remove(row: MenuNode) {
       <el-table-column label="类型" width="64">
         <template #default="{ row }">{{ TYPE_LABEL[row.type] }}</template>
       </el-table-column>
-      <el-table-column prop="perms" label="权限标识" min-width="170" class-name="code" show-overflow-tooltip />
-      <el-table-column prop="path" label="路由" min-width="100" class-name="code" show-overflow-tooltip />
-      <el-table-column prop="component" label="组件" min-width="170" class-name="code" show-overflow-tooltip />
+      <el-table-column prop="perms" label="权限标识" width="170" class-name="code" show-overflow-tooltip />
+      <el-table-column prop="path" label="路由" width="100" class-name="code" show-overflow-tooltip />
+      <el-table-column prop="component" label="组件" width="170" class-name="code" show-overflow-tooltip />
       <el-table-column prop="sort" label="排序" width="64" align="right" class-name="num" />
       <el-table-column label="状态" width="86">
         <template #default="{ row }">
@@ -217,10 +217,24 @@ async function remove(row: MenuNode) {
 </template>
 
 <style scoped>
+/* 树形行的名称前面有缩进和展开箭头：格子排成一行，名称才能缩、末尾省略号 */
+:deep(.tree-name .cell) {
+  display: flex;
+  align-items: center;
+}
+
 .name {
   display: inline-flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+}
+
+/* 名称放不下（树越深越窄）：末尾省略号，鼠标移上去看全文（格子是 flex，Element 的溢出提示测不到，用 title） */
+.name-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .name .el-icon {

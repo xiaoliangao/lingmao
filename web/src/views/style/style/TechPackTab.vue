@@ -46,7 +46,6 @@ import BomCostCard from './BomCostCard.vue'
 import BomEditCell from './BomEditCell.vue'
 import BomImportDialog, { type BomImportApply } from './BomImportDialog.vue'
 import BomPartSelect from './BomPartSelect.vue'
-import BomQuickAdd from './BomQuickAdd.vue'
 import BomColorCell from './BomColorCell.vue'
 import BomSpecCell from './BomSpecCell.vue'
 import BomRowDialog, { type BomDraftRow } from './BomRowDialog.vue'
@@ -137,7 +136,7 @@ const draft = reactive({
 })
 
 const editable = computed(() => detail.value?.actions.includes('edit') ?? false)
-const { ownerOf: bomOwnerOf, canFill: canFillBom, canFillAny: canFillBomAny, pickParams: bomPickParams, pickParamsFor: bomPickParamsFor } = useBomOwner()
+const { ownerOf: bomOwnerOf, canFill: canFillBom, canFillAny: canFillBomAny, pickParams: bomPickParams } = useBomOwner()
 /** 物料清单分两块（RFC 012 §3，甲方 11-21 改分工）：开发填的主料和工艺、生产填的辅料，按物料类型分；没有这一块权限的只读 */
 const bomBlocks = computed(() => {
   const firstColorId = detail.value?.colors[0]?.id ?? null
@@ -819,6 +818,8 @@ async function batchDeleteBom() {
 const bomDialogVisible = ref(false)
 const copyDialogVisible = ref(false)
 const editingBomIdx = ref<number | null>(null)
+/** 加一行是从哪一块点的（改一行时是 null） */
+const addingBomOwner = ref<BomOwner | null>(null)
 const editingBomRow = computed(() => (editingBomIdx.value != null ? (draft.bomItems[editingBomIdx.value] ?? null) : null))
 const skuPicking = ref(false)
 /** 选料弹窗底部的"部位"（RFC 024 §5）：选了，这次勾的物料都填它；每次打开弹窗清空 */
@@ -881,6 +882,14 @@ function bomEmptyText(owner: BomOwner, canEdit: boolean): string {
 
 function openEditBom(idx: number) {
   editingBomIdx.value = idx
+  addingBomOwner.value = null
+  bomDialogVisible.value = true
+}
+
+/** 每块下面的"+ 加一行"：和"改这一行"同一个对话框，选物料只列这一块的类型 */
+function openAddBom(owner: BomOwner) {
+  editingBomIdx.value = null
+  addingBomOwner.value = owner
   bomDialogVisible.value = true
 }
 
@@ -939,7 +948,10 @@ function onSaveBomRow(saved: BomDraftRow) {
     image: old?.image ?? null,
   }
   if (editingBomIdx.value != null) draft.bomItems.splice(editingBomIdx.value, 1, row)
-  else draft.bomItems.push(row)
+  else {
+    draft.bomItems.push(row)
+    void flashRows([row.id], true)
+  }
 }
 
 /**
@@ -1043,10 +1055,6 @@ async function onPickMaterials(rows: PickedRows, partOverride?: string) {
   }
   const unmatched = added.filter((b) => !b.skus.length || (b.skuMode === 'BY_COLOR' && b.skus.length < d.colors.length)).length
   ElMessage.success(`加了 ${added.length} 行，选好部位、填上用量${unmatched ? `；${unmatched} 行有没配上的颜色，点表里「没配」挑` : ''}`)
-}
-
-function onQuickAddMaterial(row: MaterialGroupPickRow) {
-  void onPickMaterials([row], '')
 }
 
 /** 从别的款复制物料（RFC 030 §5）：按当前款颜色/尺码对齐后追加，再重取当前款单价（取不到留原价） */
@@ -1377,9 +1385,11 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               </span>
             </div>
             <el-table :ref="bomTableRef(blk.owner)" :data="blk.rows" row-key="id" :row-class-name="bomRowClass" :span-method="bomSpanMethod" scrollbar-always-on :empty-text="bomEmptyText(blk.owner, blk.editable)" @selection-change="bomSelected[blk.owner] = $event">
-              <!-- 勾选、展开、#、部位、物料钉在左边，操作钉在右边：列多了横着滚时总看得到是哪一行（RFC 031 §3） -->
-              <el-table-column v-if="blk.editable" type="selection" width="36" fixed="left" />
-              <el-table-column type="expand" width="32" fixed="left">
+              <!-- 勾选、展开、#、部位、物料钉在左边，操作钉在右边：列多了横着滚时总看得到是哪一行（RFC 031 §3）。
+                   第一列左边有 24px 页边（element.css）：勾选列 36 宽时勾选框挤出列外、贴着展开箭头（12-06 用户截图），
+                   所以勾选列给 48；不能改的块没有勾选列，展开列成了第一列，也要把页边算进去 -->
+              <el-table-column v-if="blk.editable" type="selection" width="48" fixed="left" />
+              <el-table-column type="expand" :width="blk.editable ? 32 : 56" fixed="left">
                 <template #default="{ row }">
                   <div class="expand">
                     <div class="mini-scroll">
@@ -1417,7 +1427,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               </el-table-column>
               <el-table-column label="部位" width="110" fixed="left">
                 <template #default="{ row }">
-                  <BomPartSelect v-if="blk.editable" v-model="row.part" size="small" placeholder="选或输入部位" :class="{ missing: !row.part }" />
+                  <BomPartSelect v-if="blk.editable" v-model="row.part" size="small" placeholder="选部位" :class="{ missing: !row.part }" />
                   <span v-else>{{ bomParts.labelOf(row.part) }}</span>
                 </template>
               </el-table-column>
@@ -1428,7 +1438,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                   {{ row.materialName }}
                 </template>
               </el-table-column>
-              <el-table-column label="规格" min-width="220" :show-overflow-tooltip="false">
+              <el-table-column label="规格" width="180" :show-overflow-tooltip="false">
                 <template #default="{ row }">
                   <BomSpecCell
                     :row="row as BomItem"
@@ -1449,7 +1459,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                 v-for="c in detail.colors"
                 :key="`color-${c.id}`"
                 :column-key="`color-${c.id}`"
-                min-width="104"
+                width="104"
                 align="center"
                 :show-overflow-tooltip="false"
               >
@@ -1522,7 +1532,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                   />
                 </template>
               </el-table-column>
-              <el-table-column label="来源 / 供应商" min-width="150">
+              <el-table-column label="来源 / 供应商" width="150">
                 <template #default="{ row }">
                   {{ MATERIAL_SOURCE_LABEL[(row as BomItem).source] }}<template v-if="row.supplierName"><span class="dim"> · </span>{{ row.supplierName }}</template>
                 </template>
@@ -1560,7 +1570,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               <el-table-column v-if="canSeeCost" label="单件成本" width="88" class-name="num" align="right">
                 <template #default="{ row }">{{ unitCostOf(row as BomItem) == null ? '—' : formatMoney(unitCostOf(row as BomItem)) }}</template>
               </el-table-column>
-              <el-table-column label="备注" min-width="110" :show-overflow-tooltip="false">
+              <el-table-column label="备注" min-width="120" :show-overflow-tooltip="false">
                 <template #default="{ row }">
                   <BomEditCell
                     :model-value="(row as BomItem).remark"
@@ -1610,13 +1620,12 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                 </template>
               </el-table-column>
             </el-table>
-            <BomQuickAdd
-              v-if="blk.editable"
-              :owner="blk.owner"
-              :type-params="bomPickParamsFor(blk.owner)"
-              :existing-material-ids="bomMaterialIds"
-              @pick="onQuickAddMaterial"
-            />
+            <div v-if="blk.editable" class="bom-add">
+              <button type="button" class="bom-add-btn" :data-testid="`bom-add-${blk.owner}`" @click="openAddBom(blk.owner)">
+                <el-icon><Plus /></el-icon>
+                <span>加一行</span>
+              </button>
+            </div>
             </section>
             <BatchBar v-if="editable" :rows="bomPicked" unit="行" :row-name="(r: BomItem) => r.materialName" @clear="clearBomSelection">
               <el-button size="small" @click="fillBom('usage')">填用量</el-button>
@@ -1633,7 +1642,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
               <el-table-column label="物料" min-width="170" fixed="left">
                 <template #default="{ row }"><button type="button" data-testid="bom-row" class="link-btn" @mouseenter="inspectedBomId = row.item.id" @focus="inspectedBomId = row.item.id" @click="inspectedBomId = row.item.id">{{ row.item.materialName }}</button></template>
               </el-table-column>
-              <el-table-column label="物料 SKU" min-width="170">
+              <el-table-column label="物料 SKU" width="170">
                 <template #default="{ row }">
                   <template v-if="row.sku">
                     <span class="code" :class="{ danger: row.sku.skuStatus === 0 }">{{ row.sku.skuCode }}</span>
@@ -1777,7 +1786,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                       <span v-else>{{ formatMoney(row.amount) }}</span>
                     </template>
                   </el-table-column>
-                  <el-table-column label="备注" min-width="160">
+                  <el-table-column label="备注" width="160">
                     <template #default="{ row }">
                       <el-input v-if="editable" v-model="row.remark" size="small" />
                       <span v-else>{{ row.remark || '' }}</span>
@@ -1815,6 +1824,7 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
       :base-size="detail.baseSize"
       :colors="detail.colors"
       :editing-row="editingBomRow"
+      :owner="addingBomOwner"
       @save="onSaveBomRow"
     />
     <DataPick v-model="skuPicking" kind="material" :have="bomMaterialIds" :params="bomPickParams" @pick="(rows) => onPickMaterials(rows)">
@@ -1897,6 +1907,24 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
 .bom-block-title { margin: 0; font-size: 14px; font-weight: 600; }
 .bom-block-title .dim { margin-left: 6px; font-weight: 400; font-size: 12.5px; }
 .bom-block-subtotal { font-size: 13px; font-weight: 600; color: var(--lm-ink); }
+/* 每块下面的"+ 加一行"：小的文字按钮，悬停垫浅主色底（原 BomQuickAdd 的样子） */
+.bom-add { padding: 6px 0 2px; }
+.bom-add-btn {
+  display: inline-flex;
+  gap: 5px;
+  align-items: center;
+  height: 28px;
+  padding: 0 10px;
+  font: inherit;
+  font-size: 12.5px;
+  color: var(--lm-muted);
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: var(--lm-radius-sm);
+  transition: color 0.12s var(--lm-ease), background 0.12s var(--lm-ease);
+}
+.bom-add-btn:hover { color: var(--lm-accent); background: var(--lm-accent-bg); }
 .bom-block-subtotal .dim { margin-right: 4px; font-weight: 400; font-size: 12px; }
 .color-col-head { display: inline-flex; align-items: center; justify-content: center; gap: 5px; max-width: 100%; min-width: 0; color: var(--lm-ink-2); }
 .color-head-dot { flex: none; box-sizing: border-box; width: 10px; height: 10px; border: 1px solid var(--lm-line); border-radius: 50%; }

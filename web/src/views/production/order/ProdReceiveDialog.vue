@@ -320,7 +320,7 @@ async function voidCurrentReceipt() {
       </div>
 
       <el-table :data="viewingReceipt.items" size="small" row-key="id" max-height="360" show-summary :summary-method="summaryMethod">
-        <el-table-column label="颜色" min-width="110">
+        <el-table-column label="颜色" width="110">
           <template #default="{ row }">{{ (row as ReceiptItem).colorName }}</template>
         </el-table-column>
         <el-table-column label="尺码" prop="sizeCode" width="70" />

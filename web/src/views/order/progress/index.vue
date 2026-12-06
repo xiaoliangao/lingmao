@@ -220,7 +220,7 @@ function riskTags(row: OrderProgressRow): { label: string; tone: 'danger' | 'pen
           </span>
         </template>
       </el-table-column>
-      <el-table-column v-if="cols.show.type" label="品牌 / 类型" min-width="120">
+      <el-table-column v-if="cols.show.type" label="品牌 / 类型" width="120">
         <template #default="{ row }">
           {{ row.brand ? brands.labelOf(row.brand) : '—' }}
           <span class="dim small"> {{ orderTypes.labelOf(row.orderType) }}</span>
@@ -247,7 +247,7 @@ function riskTags(row: OrderProgressRow): { label: string; tone: 'danger' | 'pen
           <span v-else class="dim">—</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="cols.show.productions" label="生产" min-width="260" :show-overflow-tooltip="false">
+      <el-table-column v-if="cols.show.productions" label="生产" width="260" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <span v-if="!row.productions.length" class="dim">没排单</span>
           <span v-else class="chips">

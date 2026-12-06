@@ -142,7 +142,7 @@ defineExpose({ reload: load })
           <span v-else class="dim">—</span>
         </template>
       </el-table-column>
-      <el-table-column v-if="cols.show.partner" label="供应商" min-width="120" prop="partnerName" />
+      <el-table-column v-if="cols.show.partner" label="供应商" width="120" prop="partnerName" />
       <el-table-column v-if="cols.show.target" label="货品" min-width="160" prop="targetDesc" />
       <el-table-column v-if="cols.show.lot" label="批量" width="120" class-name="num" align="right">
         <template #default="{ row }">
@@ -161,7 +161,7 @@ defineExpose({ reload: load })
           <StatusTag :tone="QC_RESULT[(row as QcRow).result].tone">{{ qcResultLabel(row.kind, row.result) }}</StatusTag>
         </template>
       </el-table-column>
-      <el-table-column v-if="cols.show.problem" label="问题" min-width="260" :show-overflow-tooltip="false">
+      <el-table-column v-if="cols.show.problem" label="问题" width="260" :show-overflow-tooltip="false">
         <template #default="{ row }">
           <div class="problem">
             <el-image v-for="(p, i) in (row as QcRow).photos.slice(0, 2)" :key="p.id" class="pic" :src="p.thumbUrl ?? p.url" fit="cover"

@@ -231,7 +231,7 @@ defineExpose({ reload: load, exportAll, exporting })
           <template v-else>{{ reasonText(row as FgDocRow) }}</template>
         </template>
       </el-table-column>
-      <el-table-column v-if="!isIn && cols.show.shipTo" label="发到" min-width="140">
+      <el-table-column v-if="!isIn && cols.show.shipTo" label="发到" width="140">
         <template #default="{ row }">{{ row.shipTo || '—' }}</template>
       </el-table-column>
       <el-table-column v-if="cols.show.style" label="款式" min-width="200">
@@ -270,7 +270,7 @@ defineExpose({ reload: load, exportAll, exporting })
       <el-table-column v-if="cols.show.audited" label="审核人" width="96">
         <template #default="{ row }">{{ row.auditByName ?? '—' }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.remark" label="备注" min-width="140">
+      <el-table-column v-if="cols.show.remark" label="备注" width="140">
         <template #default="{ row }">{{ row.remark || '—' }}</template>
       </el-table-column>
       <el-table-column label="状态" width="112" fixed="right">

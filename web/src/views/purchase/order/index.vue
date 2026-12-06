@@ -256,7 +256,7 @@ async function exportPicked() {
       <el-table-column v-if="cols.show.productLine" label="品类线" width="80">
         <template #default="{ row }">{{ lines.labelOf(row.productLine) }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.supplier" label="供应商" min-width="130">
+      <el-table-column v-if="cols.show.supplier" label="供应商" width="130">
         <template #default="{ row }">
           <span>{{ row.supplierName }}</span>
           <span v-if="row.supplierStatus !== 'ACTIVE'" class="sup-warn">供应商已停用</span>
@@ -293,8 +293,8 @@ async function exportPicked() {
         </template>
       </el-table-column>
       <el-table-column v-if="cols.show.buyer" label="采购员" width="88" prop="buyerName" />
-      <el-table-column v-if="cols.show.warehouse" label="交货地点" min-width="130" prop="warehouseName" />
-      <el-table-column v-if="cols.show.company" label="主体" min-width="160" prop="companyName" />
+      <el-table-column v-if="cols.show.warehouse" label="交货地点" width="130" prop="warehouseName" />
+      <el-table-column v-if="cols.show.company" label="主体" width="160" prop="companyName" />
       <el-table-column v-if="cols.show.createTime" label="制单时间" width="150" class-name="num">
         <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
       </el-table-column>

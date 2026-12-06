@@ -455,7 +455,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
             <el-table-column v-if="showAdjusted" label="已调整" width="100" class-name="num" align="right">
               <template #default="{ row }">{{ row.adjustedQty === null ? '—' : formatQty(row.adjustedQty) }}</template>
             </el-table-column>
-            <el-table-column label="备注" min-width="140">
+            <el-table-column label="备注" width="140">
               <template #default="{ row }">
                 <el-input v-if="editable" v-model="row.remark" size="small" maxlength="100" placeholder="差异原因" />
                 <span v-else class="dim">{{ row.remark || '—' }}</span>

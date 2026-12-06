@@ -435,7 +435,7 @@ onActivated(() => {
         <el-tabs v-model="activeTab">
           <el-tab-pane :label="certs.length ? `资质 ${certs.length}` : '资质'" name="certs">
             <el-table v-loading="certsLoading" :data="certs" :empty-text="'还没传证照；申请准入要有营业执照'">
-              <el-table-column label="类型" min-width="100">
+              <el-table-column label="类型" width="100">
                 <template #default="{ row }">{{ certDict.labelOf((row as SupplierCert).certType) }}</template>
               </el-table-column>
               <el-table-column label="有效期至" width="110" class-name="num">
@@ -451,7 +451,7 @@ onActivated(() => {
                   <a :href="(row as SupplierCert).fileUrl" target="_blank" rel="noopener" class="file">{{ (row as SupplierCert).fileName }}</a>
                 </template>
               </el-table-column>
-              <el-table-column label="备注" min-width="100">
+              <el-table-column label="备注" width="100">
                 <template #default="{ row }">{{ (row as SupplierCert).remark || '—' }}</template>
               </el-table-column>
               <el-table-column label="上传" width="140">
@@ -487,7 +487,7 @@ onActivated(() => {
                   <StatusTag :tone="CHANGE_STATUS[(row as SupplierChange).status].tone">{{ CHANGE_STATUS[(row as SupplierChange).status].label }}</StatusTag>
                 </template>
               </el-table-column>
-              <el-table-column label="处理" min-width="180">
+              <el-table-column label="处理" width="180">
                 <template #default="{ row }">
                   <template v-if="(row as SupplierChange).auditByName">
                     <span class="dim small">{{ (row as SupplierChange).auditByName }} · {{ formatDateTime((row as SupplierChange).auditTime) }}</span>

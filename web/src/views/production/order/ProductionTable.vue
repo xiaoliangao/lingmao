@@ -223,7 +223,7 @@ defineExpose({
     <el-table-column v-if="columns.show.defect" label="次品" width="90" class-name="num" align="right">
       <template #default="{ row }">{{ row.defectQty ? formatQty(row.defectQty) : '—' }}</template>
     </el-table-column>
-    <el-table-column v-if="mode === 'board' && columns.show.issues" label="异常" min-width="120">
+    <el-table-column v-if="mode === 'board' && columns.show.issues" label="异常" width="120">
       <template #default="{ row }">
         <span v-if="row.openIssueCount > 0" class="danger-txt">
           {{ issueTypes.labelOf(row.firstOpenIssueType) }}<template v-if="row.openIssueCount > 1"> 等 {{ row.openIssueCount }} 个</template>

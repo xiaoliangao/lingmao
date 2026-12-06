@@ -134,27 +134,27 @@ async function voidRow(row: PriceRow) {
       <el-table-column v-if="mixed" label="类型" width="72">
         <template #default="{ row }"><span class="dim">{{ PRICE_TYPE_LABEL[(row as PriceRow).type] }}</span></template>
       </el-table-column>
-      <el-table-column v-if="!bySupplier" :label="subject.kind === 'style' ? '工厂' : '供应商'" min-width="110">
+      <el-table-column v-if="!bySupplier" :label="subject.kind === 'style' ? '工厂' : '供应商'" width="110">
         <template #default="{ row }">
           <router-link v-if="detailLink(`/suppliers/${row.supplierId}`)" :to="`/suppliers/${row.supplierId}`">{{ row.supplierName }}</router-link>
           <span v-else>{{ row.supplierName }}</span>
         </template>
       </el-table-column>
-      <el-table-column :label="whatLabel" :min-width="bySupplier ? 230 : 150">
+      <el-table-column :label="whatLabel" :width="bySupplier ? 230 : 150">
         <template #default="{ row }">
           <router-link v-if="bySupplier && row.materialId && detailLink(`/materials/${row.materialId}`)" :to="`/materials/${row.materialId}`">{{ what(row as PriceRow) }}</router-link>
           <span v-else>{{ what(row as PriceRow) }}</span>
           <span v-if="subject.kind === 'material' && row.skuCode" class="code dim sku-code">{{ row.skuCode }}</span>
         </template>
       </el-table-column>
-      <el-table-column label="现价" min-width="110" class-name="num" align="right">
+      <el-table-column label="现价" width="110" class-name="num" align="right">
         <template #default="{ row }">
           <b class="price">{{ formatPrice(row.price) }}</b><span class="dim"> / {{ unitOf(row as PriceRow) }}</span>
           <div v-if="row.effectiveDate > today()" class="note pending">{{ shortDay(row.effectiveDate) }} 起生效</div>
           <div v-else-if="row.nextPrice != null" class="note pending">{{ shortDay(row.nextDate) }} 起 {{ formatPrice(row.nextPrice) }}</div>
         </template>
       </el-table-column>
-      <el-table-column label="上一次" min-width="100" class-name="num" align="right">
+      <el-table-column label="上一次" width="100" class-name="num" align="right">
         <template #default="{ row }">
           <template v-if="row.prevPrice != null">
             {{ formatPrice(row.prevPrice) }}
@@ -171,7 +171,7 @@ async function voidRow(row: PriceRow) {
       <el-table-column label="调价原因" min-width="120">
         <template #default="{ row }">{{ row.reason || '—' }}</template>
       </el-table-column>
-      <el-table-column label="来源" min-width="144">
+      <el-table-column label="来源" width="144">
         <template #default="{ row }">
           <span v-if="row.sourceNo" class="code">{{ row.sourceNo }}</span>
           <span v-else class="dim">手工录</span>
@@ -194,11 +194,11 @@ async function voidRow(row: PriceRow) {
         <el-table-column v-if="mixed" label="类型" width="72">
           <template #default="{ row }">{{ PRICE_TYPE_LABEL[(row as PriceRow).type] }}</template>
         </el-table-column>
-        <el-table-column v-if="!bySupplier" :label="subject.kind === 'style' ? '工厂' : '供应商'" min-width="100" prop="supplierName" />
-        <el-table-column :label="whatLabel" :min-width="bySupplier ? 220 : 130">
+        <el-table-column v-if="!bySupplier" :label="subject.kind === 'style' ? '工厂' : '供应商'" width="100" prop="supplierName" />
+        <el-table-column :label="whatLabel" :width="bySupplier ? 220 : 130">
           <template #default="{ row }">{{ what(row as PriceRow) }}</template>
         </el-table-column>
-        <el-table-column label="单价" min-width="110" class-name="num" align="right">
+        <el-table-column label="单价" width="110" class-name="num" align="right">
           <template #default="{ row }">
             <s v-if="row.voided">{{ formatPrice(row.price) }}</s><template v-else>{{ formatPrice(row.price) }}</template>
             <span class="dim"> / {{ unitOf(row as PriceRow) }}</span>
@@ -206,7 +206,7 @@ async function voidRow(row: PriceRow) {
           </template>
         </el-table-column>
         <!-- "13% 含税 · 不含运费"实测 143px，加页边 24 -->
-        <el-table-column label="税率" min-width="168">
+        <el-table-column label="税率" width="168">
           <template #default="{ row }"><span class="dim">{{ taxText(row as PriceRow) }}</span></template>
         </el-table-column>
         <el-table-column label="调价原因" min-width="160" :show-overflow-tooltip="false">
@@ -215,7 +215,7 @@ async function voidRow(row: PriceRow) {
             <div v-if="row.voided" class="note danger">已作废：{{ row.voidReason }}（{{ row.voidByName }} · {{ shortDay(formatDate(row.voidTime)) }}）</div>
           </template>
         </el-table-column>
-        <el-table-column label="来源、记录" min-width="144">
+        <el-table-column label="来源、记录" width="144">
           <template #default="{ row }">
             <span v-if="row.sourceNo" class="code">{{ row.sourceNo }}</span>
             <span v-else>手工录</span>

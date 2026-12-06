@@ -24,13 +24,14 @@ import {
 import { formatPrice } from '@/utils/format'
 import { orNull } from '@/views/basic/common'
 import { useFieldAccess } from '@/composables/useFieldAccess'
-import { useBomOwner } from './bomOwner'
+import { useBomOwner, type BomOwner } from './bomOwner'
 import { applyRangeSelection, distinctEnabledSpecs, formatSpecSwapSummary, planSpecSwap } from './bomSizeSku'
 const { canSeeCost } = useFieldAccess()
 
 /**
  * 改物料清单的一行（docs/api/01 §4.4，原型 BomRowForm）：物料、配料方式和配料、用量方式和用量、损耗、来源、供应商、单价、含税含运、备注。
- * 加行走资料包页签的"从物料库选"（一次勾多条），这里只改一行；一行都没有时也能从这里加。
+ * 一次加几种物料走资料包页签的"从物料库选"；每块下面的"+ 加一行"打开这里的加一行（editingRow 为 null、带 owner）：
+ * 和改一行同一套界面，部位、物料、配料、用量一次填好（用户 12-06 定，替掉原来只能搜编码的小搜索框）。
  *
  *   <BomRowDialog v-model="editing" :pack-id :sizes :base-size :colors :editing-row="row" @save="replaceRow" />
  *
@@ -57,6 +58,8 @@ const props = defineProps<{
   colors: ColorOption[]
   /** 改哪一行；null = 加一行 */
   editingRow: BomItem | null
+  /** 加一行时从哪一块点进来的：选物料只列这一块的物料类型；不传按能填的块列 */
+  owner?: BomOwner | null
 }>()
 
 const emit = defineEmits<{
@@ -97,7 +100,8 @@ const materialSkus = ref<MaterialSku[]>([])
 const lastDefault = ref<BomDefault | null>(null)
 const picking = ref(false)
 /** 只能填一块的人只列这一块的物料类型（RFC 012 §3.2） */
-const { pickParams } = useBomOwner()
+const { pickParams: ownPickParams, pickParamsFor } = useBomOwner()
+const pickParams = computed(() => (!props.editingRow && props.owner ? pickParamsFor(props.owner) : ownPickParams.value))
 
 /** 客供只在 TRADE 开时有，一期按关（01 §4.4） */
 const SOURCE_OPTIONS = (Object.keys(MATERIAL_SOURCE_LABEL) as MaterialSource[]).filter((s) => s !== 'CUSTOMER_SUPPLIED')

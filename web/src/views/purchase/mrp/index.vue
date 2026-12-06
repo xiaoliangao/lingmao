@@ -208,7 +208,7 @@ async function createCalc() {
       <el-table-column v-if="cols.show.productLine" label="品类线" width="80">
         <template #default="{ row }">{{ lines.labelOf(row.productLine) }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.orders" label="订单" min-width="160">
+      <el-table-column v-if="cols.show.orders" label="订单" width="160">
         <template #default="{ row }"><span class="code">{{ (row as MrpCalcRow).orderNos.join('、') }}</span></template>
       </el-table-column>
       <el-table-column v-if="cols.show.styles" label="款式" min-width="150">
@@ -282,7 +282,7 @@ async function createCalc() {
         <el-table-column label="承诺交期" width="112" class-name="num">
           <template #default="{ row }">{{ row.commitDate ? formatDate(row.commitDate) : '—' }}</template>
         </el-table-column>
-        <el-table-column label="算过的" min-width="220" :show-overflow-tooltip="false">
+        <el-table-column label="算过的" width="220" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <span v-for="c in (row as MrpOrderOption).calcs" :key="c.id" class="calc code">{{ c.no }} {{ MRP_STATUS[c.status].label }}</span>
             <span v-if="!(row as MrpOrderOption).calcs.length" class="dim">没算过</span>

@@ -533,7 +533,7 @@ const loadLogs = () => statementApiBase.logs(id)
                 <StatusTag :tone="COMPARE_OUTCOME[(row as CompareRow).outcome].tone">{{ COMPARE_OUTCOME[(row as CompareRow).outcome].label }}</StatusTag>
               </template>
             </el-table-column>
-            <el-table-column label="对方" min-width="240">
+            <el-table-column label="对方" width="240">
               <template #default="{ row }">
                 <template v-if="(row as CompareRow).their">
                   <span class="code">{{ row.their.no || '—' }}</span>
@@ -546,7 +546,7 @@ const loadLogs = () => statementApiBase.logs(id)
             <el-table-column label="对方金额" width="110" class-name="num" align="right">
               <template #default="{ row }">{{ row.their ? formatMoney(row.their.amount) : '' }}</template>
             </el-table-column>
-            <el-table-column label="我方" min-width="220">
+            <el-table-column label="我方" width="220">
               <template #default="{ row }">
                 <template v-if="(row as CompareRow).ours">
                   <span class="code">{{ row.ours.no || '—' }}</span>

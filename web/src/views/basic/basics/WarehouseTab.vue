@@ -110,10 +110,10 @@ async function remove(row: Warehouse) {
     <el-table-column label="类型" width="90">
       <template #default="{ row }">{{ WAREHOUSE_TYPE_LABEL[row.type as WarehouseType] }}</template>
     </el-table-column>
-    <el-table-column label="绑定加工厂" min-width="130">
+    <el-table-column label="绑定加工厂" width="130">
       <template #default="{ row }">{{ row.factoryName ?? '—' }}</template>
     </el-table-column>
-    <el-table-column label="地址" min-width="180" show-overflow-tooltip>
+    <el-table-column label="地址" width="180" show-overflow-tooltip>
       <template #default="{ row }">{{ row.address ?? '—' }}</template>
     </el-table-column>
     <el-table-column label="负责人" width="100">

@@ -218,7 +218,7 @@ defineExpose({ reload: load, exportAll, exporting })
       <el-table-column v-if="cols.show.type" label="类型" width="96">
         <template #default="{ row }">{{ INV_DOC_TYPE[(row as InvDocRow).docType].label }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.warehouses" label="出仓 → 入仓" min-width="240">
+      <el-table-column v-if="cols.show.warehouses" label="出仓 → 入仓" width="240">
         <template #default="{ row }">
           {{ row.fromWarehouseName ?? '' }}<template v-if="row.fromWarehouseName && row.toWarehouseName"> → </template>{{ row.toWarehouseName ?? '' }}
         </template>
@@ -246,7 +246,7 @@ defineExpose({ reload: load, exportAll, exporting })
       <el-table-column v-if="cols.show.date" label="日期" width="104" class-name="num">
         <template #default="{ row }">{{ formatDate(row.docDate) }}</template>
       </el-table-column>
-      <el-table-column v-if="cols.show.reason" label="原因" min-width="140">
+      <el-table-column v-if="cols.show.reason" label="原因" width="140">
         <template #default="{ row }">{{ reasonText(row as InvDocRow) }}</template>
       </el-table-column>
       <el-table-column v-if="cols.show.created" label="制单" width="190">
