@@ -712,7 +712,7 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
         <el-table-column label="数量" width="140" class-name="num" align="right">
           <template #default="{ row }">
             <el-input-number v-model="row.qty" size="small" :min="0" :precision="3" :controls="false" :value-on-clear="null" class="qty" />
-            <span class="dim small"> {{ units.labelOf(row.purchaseUnit) }}</span>
+            <span class="qty-unit">{{ units.labelOf(row.purchaseUnit) }}</span>
           </template>
         </el-table-column>
         <el-table-column v-if="canSeeCost" label="单价" width="130" class-name="num" align="right">
@@ -759,7 +759,7 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
         </el-table-column>
         <el-table-column label="" width="72" align="right">
           <template #default="{ $index }">
-            <el-button link type="danger" size="small" @click="removeLine($index)">删</el-button>
+            <el-button link type="danger" size="small" @click="removeLine($index)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>

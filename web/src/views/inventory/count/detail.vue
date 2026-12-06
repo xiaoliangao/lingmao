@@ -410,7 +410,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
           </el-button>
         </div>
 
-        <el-table :data="filteredItems" row-key="materialSkuId" :empty-text="emptyText">
+        <el-table :data="filteredItems" row-key="materialSkuId" :empty-text="emptyText" scrollbar-always-on>
             <el-table-column label="#" prop="seq" width="56" class-name="num" />
             <el-table-column label="物料" min-width="200">
               <template #default="{ row }">
@@ -424,7 +424,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
             <el-table-column label="账面数" width="100" class-name="num" align="right">
               <template #default="{ row }">{{ formatQty(row.bookQty) }}</template>
             </el-table-column>
-            <el-table-column label="实盘数" width="135" class-name="num" align="right">
+            <el-table-column label="实盘数" width="120" class-name="num" align="right">
               <template #default="{ row }">
                 <el-input-number
                   v-if="editable"
@@ -442,7 +442,7 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
                 <span v-else>{{ row.countedQty == null ? '—' : formatQty(row.countedQty) }}</span>
               </template>
             </el-table-column>
-            <el-table-column label="差异" width="110" class-name="num" align="right">
+            <el-table-column label="差异" width="96" class-name="num" align="right">
               <template #default="{ row }">
                 <template v-if="liveDiff(row as CountItem) !== null">
                   <span :class="{ gain: (liveDiff(row as CountItem) ?? 0) > 0, loss: (liveDiff(row as CountItem) ?? 0) < 0 }">
@@ -455,18 +455,18 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(COUNT_STATUS).map(([k, v]
             <el-table-column v-if="showAdjusted" label="已调整" width="100" class-name="num" align="right">
               <template #default="{ row }">{{ row.adjustedQty === null ? '—' : formatQty(row.adjustedQty) }}</template>
             </el-table-column>
-            <el-table-column label="备注" min-width="150">
+            <el-table-column label="备注" min-width="140">
               <template #default="{ row }">
                 <el-input v-if="editable" v-model="row.remark" size="small" maxlength="100" placeholder="差异原因" />
                 <span v-else class="dim">{{ row.remark || '—' }}</span>
               </template>
             </el-table-column>
-            <el-table-column v-if="editable" label="" width="84" align="right" :show-overflow-tooltip="false">
+            <el-table-column v-if="editable" label="" width="72" align="right" fixed="right" :show-overflow-tooltip="false">
               <template #default="{ row }">
                 <el-tooltip v-if="(row as CountItem).posted" content="这一行过过账，不能删" placement="top">
                   <span class="dim small">不能删</span>
                 </el-tooltip>
-                <el-button v-else link type="danger" size="small" @click="removeLine(row as CountItem)">删</el-button>
+                <el-button v-else link type="danger" size="small" @click="removeLine(row as CountItem)">删除</el-button>
               </template>
             </el-table-column>
         </el-table>

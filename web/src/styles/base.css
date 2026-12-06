@@ -114,6 +114,16 @@ kbd {
   color: var(--lm-accent);
 }
 
+/* 表格里数量框后面的单位：和框隔开一点，占固定宽、字靠左，单位长短不同的几行，数量框的右边照样对齐 */
+.qty-unit {
+  display: inline-block;
+  min-width: 2em;
+  margin-left: 4px;
+  font-size: 12px;
+  color: var(--lm-faint);
+  text-align: left;
+}
+
 /* 键盘操作时能看清焦点在哪 */
 :focus-visible {
   outline: 2px solid var(--lm-accent);

@@ -516,4 +516,9 @@ function onMouseUp(event: MouseEvent) {
   vertical-align: top;
   text-align: left;
 }
+
+/* 按尺码的单价框：数字和上面的尺码表头、下面的件数一样靠右（Element 默认居中） */
+:deep(.extra-col .el-input-number .el-input__inner) {
+  text-align: right;
+}
 </style>

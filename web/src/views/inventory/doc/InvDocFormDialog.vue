@@ -512,7 +512,7 @@ async function save() {
               :value-on-clear="null"
             />
             <el-input-number v-else v-model="row.qty" size="small" :min="0.001" :precision="3" :controls="false" :value-on-clear="null" />
-            <span class="dim unit">{{ units.labelOf(isPurchaseDoc ? (row.purchaseUnit ?? row.stockUnit) : row.stockUnit) }}</span>
+            <span class="qty-unit">{{ units.labelOf(isPurchaseDoc ? (row.purchaseUnit ?? row.stockUnit) : row.stockUnit) }}</span>
           </div>
         </template>
       </el-table-column>
@@ -553,7 +553,7 @@ async function save() {
           <el-tooltip v-if="(row as LineRow).posted" content="这一行过过账，不能删，数量能改" placement="top">
             <span class="dim small">不能删</span>
           </el-tooltip>
-          <el-button v-else link type="danger" size="small" @click="lines.splice($index, 1)">删</el-button>
+          <el-button v-else link type="danger" size="small" @click="lines.splice($index, 1)">删除</el-button>
         </template>
       </el-table-column>
     </el-table>
@@ -601,7 +601,6 @@ async function save() {
 .qty-box {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
 }
 
 .qty-head {
@@ -614,10 +613,6 @@ async function save() {
 
 .qty-box :deep(.el-input-number--small) {
   width: 88px;
-}
-
-.unit {
-  font-size: 12px;
 }
 
 .lot-row {

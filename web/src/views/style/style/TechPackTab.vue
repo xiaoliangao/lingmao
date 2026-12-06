@@ -1783,9 +1783,9 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
                       <span v-else>{{ row.remark || '' }}</span>
                     </template>
                   </el-table-column>
-                  <el-table-column v-if="editable" label="" width="60" align="right">
+                  <el-table-column v-if="editable" label="" width="72" align="right">
                     <template #default="{ $index }">
-                      <el-button link type="danger" size="small" @click="draft.costItems.splice($index, 1)">删</el-button>
+                      <el-button link type="danger" size="small" @click="draft.costItems.splice($index, 1)">删除</el-button>
                     </template>
                   </el-table-column>
                 </el-table>

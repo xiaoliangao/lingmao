@@ -633,7 +633,7 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
           <template #default="{ row }">
             <div class="qty-box" :class="{ over: isOverMax(row as DraftRow), warn: overReceive(row as DraftRow) > 0 || isNeedOverReason(row as DraftRow) }">
               <el-input-number v-model="row.thisQty" size="small" :min="0" :precision="3" :controls="false" />
-              <span class="unit dim">{{ unitText(row as DraftRow) }}</span>
+              <span class="qty-unit">{{ unitText(row as DraftRow) }}</span>
             </div>
             <div v-if="isOverMax(row as DraftRow)" class="cell-tip danger">
               {{ groupCount(row as DraftRow) > 1 ? `合计超上限，最多 ${formatQty(row.maxQty)}` : `最多 ${formatQty(row.maxQty)}` }}
@@ -664,7 +664,7 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
         <el-table-column v-if="canSplitLot" label="操作" width="124" align="right" fixed="right" class-name="nowrap-cell" :show-overflow-tooltip="false">
           <template #default="{ row }">
             <el-button link type="primary" size="small" @click="splitLot(row as DraftRow)">拆缸号</el-button>
-            <el-button v-if="groupCount(row as DraftRow) > 1" link type="danger" size="small" @click="removeSplitRow(row as DraftRow)">删</el-button>
+            <el-button v-if="groupCount(row as DraftRow) > 1" link type="danger" size="small" @click="removeSplitRow(row as DraftRow)">删除</el-button>
           </template>
         </el-table-column>
       </el-table>
@@ -716,7 +716,6 @@ watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel
 .qty-box {
   display: inline-flex;
   align-items: center;
-  gap: 4px;
 }
 
 :deep(.nowrap-cell .cell) {

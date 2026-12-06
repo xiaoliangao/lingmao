@@ -689,9 +689,9 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(MRP_STATUS).map(([k, v]) 
                 <span v-else class="warn num">差 {{ formatQty(row.shortQty) }}</span>
               </template>
             </el-table-column>
-            <el-table-column v-if="isDraft" label="" width="60" align="right" :show-overflow-tooltip="false">
+            <el-table-column v-if="isDraft" label="" width="72" align="right" :show-overflow-tooltip="false">
               <template #default="{ row }">
-                <el-button v-if="row.convertedQty === 0" link type="danger" size="small" @click="removeLine(row as MrpItem)">删</el-button>
+                <el-button v-if="row.convertedQty === 0" link type="danger" size="small" @click="removeLine(row as MrpItem)">删除</el-button>
               </template>
             </el-table-column>
           </el-table>

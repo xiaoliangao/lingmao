@@ -1014,8 +1014,18 @@ function submit() {
   min-width: 220px;
 }
 
+/* 用量是数字列：表头、输入框里的数都靠右，和单价一列一个对法 */
 .size-sku-table .col-usage {
   width: 124px;
+  text-align: right;
+}
+
+.size-sku-table .col-usage :deep(.el-input-number) {
+  width: 100%;
+}
+
+.size-sku-table .col-usage :deep(.el-input__inner) {
+  text-align: right;
 }
 
 .size-sku-table .col-price {
