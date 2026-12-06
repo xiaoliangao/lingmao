@@ -114,6 +114,12 @@ export interface ContractRow {
   /** 没有对应价格权限的是 null */
   amount: string | null
   status: ContractStatus
+  /** 乐观锁版本，签回 / 批量作废时传 */
+  version: number
+  /** 生成的 Excel，带签名；没有合同文件或无对应价格权限时为 null */
+  fileUrl: string | null
+  /** 合同文件名，和详情一致；没有合同文件或无对应价格权限时为 null */
+  fileName: string | null
   signedDate: string | null
   createBy: string | null
   createByName: string | null
@@ -144,7 +150,6 @@ export interface ContractDetail extends ContractRow {
   voidBy: string | null
   voidByName: string | null
   voidTime: string | null
-  version: number
   /** sign 上传签回件、void 作废 */
   actions: ('sign' | 'void')[]
   logs: DocLog[]

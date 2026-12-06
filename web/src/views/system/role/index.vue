@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { computed, nextTick, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onMounted, reactive, ref, watch } from 'vue'
 import { ElMessage, ElMessageBox, type ElTree, type FormInstance, type FormRules } from 'element-plus'
 import { menuApi, roleApi } from '@/api/system'
 import type { DataScope, MenuNode, Role } from '@/types/system'
@@ -9,6 +9,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { allLeafIds, leafIds, matchesMenuNode, resolveCopiedMenuLeafKeys, withViewLeaf } from './roleMenuTree'
 
 const ADMIN_CODE = 'admin'
 const DATA_SCOPE_LABEL: Record<DataScope, string> = { ALL: '全部', SELF: '本人' }
@@ -103,44 +104,75 @@ const menuDialogVisible = ref(false)
 const menuRole = ref<Role | null>(null)
 const menuTree = ref<MenuNode[]>([])
 const treeRef = ref<InstanceType<typeof ElTree>>()
-
-/**
- * 页面自己带"看"的权限码（basic:basics:list），按钮带其余的（V4、V16）。树里勾一个有下级的节点等于勾它全部下级，
- * 所以"只能看、不能改"勾不出来：只授了页面、没授按钮的角色（如 V16 的业务看"基础"），打开时页面显示成没勾，
- * 一保存就把它丢了。给这种页面在按钮前面加一个"查看"叶子代表页面自己，id 用页面 id 的相反数：
- * 打开时页面授了就勾它，保存时换回页面的 id。勾了别的按钮，页面是半选，照样存进去，所以能改的一定能看
- */
-function withViewLeaf(nodes: MenuNode[]): MenuNode[] {
-  return nodes.map((raw) => {
-    const children = withViewLeaf(raw.children)
-    // 停用的菜单（如成品，RFC 024 §6）分了也不出，标出来
-    const node = raw.status === 0 ? { ...raw, name: `${raw.name}（已停用）` } : raw
-    if (node.type !== 2 || !node.perms || children.length === 0) return { ...node, children }
-    const view: MenuNode = { ...node, id: `view:${node.id}`, parentId: node.id, name: '查看', type: 3, sort: -1, children: [] }
-    return { ...node, children: [view, ...children] }
-  })
-}
-
-/** 只把"叶子"（没有下级的节点）设为勾选，上级的勾选状态由树自己算；直接勾上级会把它所有下级都勾上 */
-function leafIds(nodes: MenuNode[], wanted: Set<string>): string[] {
-  return nodes.flatMap((node) =>
-    node.children.length > 0 ? leafIds(node.children, wanted) : wanted.has(node.id.replace(/^view:/, '')) ? [node.id] : [],
-  )
-}
+const menuKeyword = ref('')
+const copyRoleOptions = ref<Role[]>([])
+const copyFromRoleId = ref('')
+const copyingRole = ref(false)
+const menuCheckedKeys = ref<string[]>([])
+const menuGuard = useUnsavedChanges(menuCheckedKeys, menuDialogVisible)
 
 /** 全部业务权限的角色（RFC 024 §6）：分配权限的树灰掉、全勾上，分配照存但不起作用 */
 const menuAll = computed(() => !!menuRole.value?.allBusiness)
 const treeProps = { label: 'name', children: 'children', disabled: () => menuAll.value }
-const allLeafIds = (nodes: MenuNode[]): string[] => nodes.flatMap((n) => (n.children.length ? allLeafIds(n.children) : [n.id]))
+const copyableRoles = computed(() =>
+  copyRoleOptions.value.filter((r) => r.code !== ADMIN_CODE && r.id !== menuRole.value?.id),
+)
+
+watch(menuKeyword, (val) => {
+  treeRef.value?.filter(val.trim())
+})
+
+/** 搜到页面时它下面的按钮也留着（勾页面就是勾全部按钮，得看得见） */
+function filterMenuNode(value: string, _data: unknown, node: { data: unknown; parent: unknown }): boolean {
+  for (let n: { data: unknown; parent: unknown } | null = node; n && n.data && !Array.isArray(n.data); n = n.parent as typeof n) {
+    if (matchesMenuNode(n.data as MenuNode, value)) return true
+  }
+  return false
+}
+
+function expandAllMenus(expanded: boolean) {
+  const store = treeRef.value?.store as { nodesMap?: Record<string, { expanded: boolean }> } | undefined
+  const nodesMap = store?.nodesMap
+  if (!nodesMap) return
+  for (const node of Object.values(nodesMap)) {
+    node.expanded = expanded
+  }
+}
+
+function syncMenuCheckedSnapshot() {
+  menuCheckedKeys.value = [...((treeRef.value?.getCheckedKeys() ?? []) as string[])].sort()
+}
+
+async function copyFromRole(sourceId: string) {
+  if (!sourceId) return
+  const source = copyableRoles.value.find((r) => r.id === sourceId)
+  if (!source) return
+  copyingRole.value = true
+  try {
+    const ids = source.allBusiness ? [] : await roleApi.menuIds(source.id)
+    const keys = resolveCopiedMenuLeafKeys(menuTree.value, source, ids)
+    treeRef.value?.setCheckedKeys(keys)
+    syncMenuCheckedSnapshot()
+    ElMessage.success(`已勾选「${source.name}」的权限，核对后点「保存权限」`)
+  } finally {
+    copyingRole.value = false
+    copyFromRoleId.value = ''
+  }
+}
 
 async function openMenus(row: Role) {
   menuRole.value = row
-  const [tree, ids] = await Promise.all([menuApi.tree(), roleApi.menuIds(row.id)])
+  menuKeyword.value = ''
+  copyFromRoleId.value = ''
+  const [tree, ids, roles] = await Promise.all([menuApi.tree(), roleApi.menuIds(row.id), roleApi.options()])
   // 管理后台的菜单只给超级管理员，不能分给角色，这里不列出来
   menuTree.value = withViewLeaf(tree.filter((menu) => !menu.adminOnly))
+  copyRoleOptions.value = roles
   menuDialogVisible.value = true
   await nextTick()
   treeRef.value?.setCheckedKeys(row.allBusiness ? allLeafIds(menuTree.value) : leafIds(menuTree.value, new Set(ids)))
+  syncMenuCheckedSnapshot()
+  menuGuard.markSaved()
 }
 
 async function saveMenus() {
@@ -150,6 +182,7 @@ async function saveMenus() {
   const ids = [...new Set(keys.map((id) => String(id).replace(/^view:/, '')))]
   await roleApi.assignMenus(menuRole.value!.id, ids)
   ElMessage.success('权限已保存，用户刷新页面后生效')
+  menuGuard.markSaved()
   menuDialogVisible.value = false
 }
 </script>
@@ -259,18 +292,51 @@ async function saveMenus() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="menuDialogVisible" :title="`${menuRole?.name ?? ''}能用的功能`" width="min(460px, 94vw)">
+    <el-dialog
+      v-model="menuDialogVisible"
+      :title="`${menuRole?.name ?? ''}能用的功能`"
+      width="min(520px, 94vw)"
+      :before-close="menuGuard.beforeClose"
+    >
       <p v-if="menuAll" class="dialog-tip pending">这个角色开着「全部业务权限」，所有业务功能都有，下面的勾选不起作用。要按功能分配，先在「编辑」里把它关掉</p>
       <p v-else class="dim dialog-tip">勾选业务菜单里的页面和按钮；管理后台只给超级管理员</p>
-      <el-tree
-        v-if="menuTree.length"
-        ref="treeRef"
-        :data="menuTree"
-        node-key="id"
-        show-checkbox
-        default-expand-all
-        :props="treeProps"
-      />
+      <div v-if="menuTree.length" class="tree-toolbar">
+        <el-input
+          v-model="menuKeyword"
+          size="small"
+          clearable
+          prefix-icon="Search"
+          placeholder="搜索菜单、按钮或权限"
+          class="tree-search"
+        />
+        <button type="button" class="hdr-btn" @click="expandAllMenus(true)">全部展开</button>
+        <button type="button" class="hdr-btn" @click="expandAllMenus(false)">全部收起</button>
+        <el-select
+          v-if="!menuAll && copyableRoles.length"
+          v-model="copyFromRoleId"
+          size="small"
+          filterable
+          clearable
+          :loading="copyingRole"
+          placeholder="从别的角色复制"
+          class="copy-select"
+          @change="copyFromRole"
+        >
+          <el-option v-for="r in copyableRoles" :key="r.id" :label="r.name" :value="r.id" />
+        </el-select>
+      </div>
+      <div v-if="menuTree.length" class="tree-scroll">
+        <el-tree
+          ref="treeRef"
+          :data="menuTree"
+          node-key="id"
+          show-checkbox
+          default-expand-all
+          :props="treeProps"
+          :filter-node-method="filterMenuNode"
+          @check="syncMenuCheckedSnapshot"
+        />
+      </div>
       <p v-else class="dim">暂无业务菜单</p>
       <template #footer>
         <el-button @click="menuDialogVisible = false">取消</el-button>
@@ -295,5 +361,28 @@ async function saveMenus() {
   margin-top: 2px;
   font-size: 12.5px;
   line-height: 1.5;
+}
+
+.tree-toolbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+
+.tree-search {
+  flex: 1;
+  min-width: 160px;
+}
+
+.copy-select {
+  width: 160px;
+}
+
+.tree-scroll {
+  max-height: 55vh;
+  overflow-y: auto;
+  padding-right: 4px;
 }
 </style>

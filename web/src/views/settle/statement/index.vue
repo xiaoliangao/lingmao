@@ -1,9 +1,10 @@
 <script setup lang="ts">
 import { computed, h, onActivated, reactive, ref } from 'vue'
 import { useRouter } from 'vue-router'
-import { ElMessage, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { statementApi } from '@/api/settle'
 import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
 import type { BatchAction, BatchResult } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
@@ -20,6 +21,7 @@ import { useUserStore } from '@/stores/user'
 import { STATEMENT_STATUS, type PendingStatementRow, type StatementRow, type StatementStatus } from '@/types/settle'
 import { businessToday } from '@/utils/businessDate'
 import { formatDate, formatDateRange, formatDateTime, formatMoney } from '@/utils/format'
+import { canStatementRowAction } from '../settleHelpers'
 
 /**
  * 供应商对账（/statements，RFC 019 §5.1，甲方 11-27 答 Q68）：
@@ -46,15 +48,25 @@ const cols = useColumns('statements', [
   { key: 'remark', label: '备注', hidden: true },
 ])
 const STATUSES: StatementStatus[] = ['DRAFT', 'SENT', 'CONFIRMED', 'VOIDED']
+const companyName = ref<string | null>(null)
 const partnerName = ref<string | null>(null)
 const period = ref<[string, string] | null>(null)
+const listTableRef = ref<TableInstance>()
+const listBatchRef = ref<{ run: (action: BatchAction<StatementRow>) => Promise<void> }>()
+const selectedList = ref<StatementRow[]>([])
+const voidDialogVisible = ref(false)
 
 const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
-  normalize: ({ statusTab, ...rest }) => ({ ...rest, status: statusTab ? [statusTab] : undefined }),
+  normalize: ({ statusTab, companyId, ...rest }) => ({
+    ...rest,
+    companyId: companyId || undefined,
+    status: statusTab ? [statusTab] : undefined,
+  }),
   fetch: statementApi.page,
   query: {
     keyword: '',
     statusTab: '' as StatementStatus | '',
+    companyId: undefined as string | null | undefined,
     partnerId: undefined as string | null | undefined,
     periodFrom: undefined as string | undefined,
     periodTo: undefined as string | undefined,
@@ -68,12 +80,62 @@ function onPeriod(val: [string, string] | null | undefined) {
   query.periodTo = val?.[1]
 }
 
-const filtered = computed(() => !!(query.keyword.trim() || query.statusTab || query.partnerId || query.periodFrom))
+const filtered = computed(() => !!(query.keyword.trim() || query.statusTab || query.companyId || query.partnerId || query.periodFrom))
 const emptyText = computed(() => {
   if (filtered.value) return '没有符合条件的对账单：换个状态，或者清空筛选'
   if (query.mine) return '还没有你生成的对账单，切到「全部」看所有人的'
   return '还没有对账单：到「待对账」挑一家点「生成对账单」'
 })
+
+function onListRowClick(row: StatementRow, column: TableColumnCtx<StatementRow> | null) {
+  if (column?.type !== 'selection') void router.push(`/statements/${row.id}`)
+}
+
+const listBatchActions: BatchAction<StatementRow>[] = [
+  {
+    label: '发送',
+    perm: 'settle:statement:edit',
+    can: (r) => canStatementRowAction(r, 'send'),
+    confirm: '发送后明细不能再改，对方有异议可撤回再改。',
+    run: (r, o) => statementApi.act(r.id, 'send', { version: r.version }, { ...o, companyId: r.companyId }),
+  },
+  {
+    label: '撤回',
+    perm: 'settle:statement:edit',
+    can: (r) => canStatementRowAction(r, 'withdraw'),
+    confirm: '撤回到草稿，可以继续刷新、移出或加扣款。',
+    run: (r, o) => statementApi.act(r.id, 'withdraw', { version: r.version }, { ...o, companyId: r.companyId }),
+  },
+]
+
+const voidableCount = computed(() => selectedList.value.filter((r) => canStatementRowAction(r, 'void')).length)
+const voidSkippedCount = computed(() => selectedList.value.length - voidableCount.value)
+const voidDesc = computed(() =>
+  `作废后里面的单据、扣款回到「待对账」，可重新生成。${voidSkippedCount.value ? `另外 ${voidSkippedCount.value} 张不是草稿，跳过。` : ''}`,
+)
+
+function openBatchVoid() {
+  if (!voidableCount.value) {
+    ElMessage.warning('选中的对账单现在都不能作废（只有草稿能作废）')
+    return
+  }
+  voidDialogVisible.value = true
+}
+
+function confirmBatchVoid(reason: string) {
+  void listBatchRef.value?.run({
+    label: '作废',
+    perm: 'settle:statement:edit',
+    can: (r) => canStatementRowAction(r, 'void'),
+    skipConfirm: true,
+    run: (r, o) => statementApi.act(r.id, 'void', { version: r.version, reason }, { ...o, companyId: r.companyId }),
+  })
+}
+
+function onListBatchDone() {
+  void load()
+  void loadPending()
+}
 
 const compareText = (row: StatementRow) => {
   if (row.theirAmount == null) return '—'
@@ -154,6 +216,8 @@ async function loadPending() {
 }
 
 function switchView(v: 'list' | 'pending') {
+  listTableRef.value?.clearSelection()
+  selectedList.value = []
   pendingTableRef.value?.clearSelection()
   selectedPending.value = []
   view.value = v
@@ -264,6 +328,9 @@ async function createFrom(row: PendingStatementRow) {
             <el-option v-for="st in STATUSES" :key="st" :label="STATEMENT_STATUS[st].label" :value="st" />
           </el-select>
         </FilterItem>
+        <FilterItem label="主体" :text="query.companyId ? (companyName ?? '已选') : ''" @clear="query.companyId = undefined">
+          <CompanySelect v-model="query.companyId" v-model:label="companyName" clearable placeholder="全部主体" />
+        </FilterItem>
         <FilterItem label="供应商" :text="query.partnerId ? (partnerName ?? '已选') : ''" @clear="query.partnerId = undefined">
           <SupplierSelect v-model="query.partnerId" v-model:label="partnerName" clearable placeholder="全部供应商、加工厂" />
         </FilterItem>
@@ -275,8 +342,10 @@ async function createFrom(row: PendingStatementRow) {
         </template>
       </FilterBar>
 
-      <el-table v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText"
-        @row-click="(row: StatementRow) => router.push(`/statements/${row.id}`)">
+      <el-table ref="listTableRef" v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText"
+        @selection-change="(rows: StatementRow[]) => (selectedList = rows)"
+        @row-click="onListRowClick">
+        <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection />
         <el-table-column label="单号" prop="no" width="150" fixed="left" class-name="code" />
         <el-table-column label="供应商" min-width="150">
           <template #default="{ row }">{{ (row as StatementRow).partnerName }}</template>
@@ -316,6 +385,31 @@ async function createFrom(row: PendingStatementRow) {
 
       <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
         :page-sizes="pageSizes" :total="total" />
+
+      <BatchBar
+        v-if="canEdit"
+        ref="listBatchRef"
+        :rows="selectedList"
+        :table="listTableRef"
+        :actions="listBatchActions"
+        unit="张"
+        :row-name="(r: StatementRow) => r.no"
+        @done="onListBatchDone"
+      >
+        <template #default="{ running }">
+          <el-button size="small" :disabled="running" @click="openBatchVoid">作废</el-button>
+        </template>
+      </BatchBar>
+
+      <BatchReasonDialog
+        v-model="voidDialogVisible"
+        :title="`作废 ${voidableCount} 张对账单`"
+        :description="voidDesc"
+        label="作废原因"
+        placeholder="填写作废原因"
+        confirm-text="作废"
+        @confirm="confirmBatchVoid"
+      />
     </template>
 
     <template v-else>

@@ -1,8 +1,10 @@
 <script setup lang="ts">
 import { computed, onActivated, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { categoryApi } from '@/api/basic'
 import { capacityApi } from '@/api/production'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction } from '@/components/batchBar'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
@@ -10,11 +12,13 @@ import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import { useUserStore } from '@/stores/user'
 import type { TreeNode } from '@/types/basic'
 import type { CapacityRow } from '@/types/production'
 import { businessToday } from '@/utils/businessDate'
 import { formatDateTime, formatQty } from '@/utils/format'
 import { confirmRemove } from '@/views/basic/common'
+import { buildCarryForwardCapacityForm, canCarryForwardCapacity } from './capacityBatch'
 
 /**
  * 工厂产能（/factory-capacity，PRD 08.02，甲方 11-27 答 Q60）：理单、生产跟单每月登记每家厂、每个品类一天能做多少件。
@@ -23,10 +27,14 @@ import { confirmRemove } from '@/views/basic/common'
  */
 /** 这个月按东八区算（电脑时区不对、零点前后也不会错月） */
 const thisMonth = () => businessToday().slice(0, 7)
+const user = useUserStore()
+const canEdit = computed(() => user.hasPerm('production:capacity:edit'))
 const query = reactive({ month: thisMonth(), keyword: '', factoryId: undefined as string | undefined })
 const factoryName = ref<string | null>(null)
 const rows = ref<CapacityRow[]>([])
 const loading = ref(false)
+const tableRef = ref<TableInstance>()
+const selected = ref<CapacityRow[]>([])
 const reader = useLatestRequest()
 
 async function load() {
@@ -43,6 +51,23 @@ onActivated(load)
 
 const monthLabel = (ym: string) => `${Number(ym.slice(0, 4))} 年 ${Number(ym.slice(5))} 月`
 const shortMonth = (ym: string) => (ym.slice(0, 4) === query.month.slice(0, 4) ? `${Number(ym.slice(5))} 月` : monthLabel(ym))
+
+function onMonthChange() {
+  tableRef.value?.clearSelection()
+  selected.value = []
+  void load()
+}
+
+const canCarryForward = (row: CapacityRow) => canCarryForwardCapacity(row, query.month)
+const batchActions = computed<BatchAction<CapacityRow>[]>(() => [
+  {
+    label: '沿用上月',
+    perm: 'production:capacity:edit',
+    can: canCarryForward,
+    confirm: `按当前日产能登记到 ${monthLabel(query.month)}？`,
+    run: (row, options) => capacityApi.save(buildCarryForwardCapacityForm(row, query.month), options),
+  },
+])
 const emptyText = computed(() =>
   query.keyword || query.factoryId ? '没有符合条件的产能' : `${monthLabel(query.month)}还没有登记产能的工厂：没登记的工厂排单时不查产能`,
 )
@@ -135,7 +160,7 @@ async function remove(row: CapacityRow) {
     <PageHeader sub="每家厂、每个品类一天能做多少件；排单超了会提示">
       <template #actions>
         <el-date-picker v-model="query.month" type="month" value-format="YYYY-MM" format="YYYY 年 M 月" :clearable="false"
-          style="width: 140px" @change="load" />
+          style="width: 140px" @change="onMonthChange" />
         <el-button v-perm="'production:capacity:edit'" type="primary" icon="Plus" @click="openCreate">登记产能</el-button>
       </template>
     </PageHeader>
@@ -146,7 +171,16 @@ async function remove(row: CapacityRow) {
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="rows" row-key="id" scrollbar-always-on :empty-text="emptyText">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="rows"
+      row-key="id"
+      scrollbar-always-on
+      :empty-text="emptyText"
+      @selection-change="(list: CapacityRow[]) => (selected = list)"
+    >
+      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canCarryForward" />
       <el-table-column label="加工厂" prop="factoryShortName" min-width="120" fixed="left" />
       <el-table-column label="品类" min-width="150">
         <template #default="{ row }">
@@ -188,6 +222,16 @@ async function remove(row: CapacityRow) {
         </template>
       </el-table-column>
     </el-table>
+
+    <BatchBar
+      v-if="canEdit"
+      :rows="selected"
+      :table="tableRef"
+      :actions="batchActions"
+      unit="条"
+      :row-name="(r: CapacityRow) => `${r.factoryShortName}${r.categoryName ? ` · ${r.categoryName}` : ''}`"
+      @done="load"
+    />
 
     <el-dialog v-model="visible" :title="editing ? `改产能 · ${editing.factoryShortName}` : '登记产能'" width="min(560px, 94vw)"
       :before-close="guard.beforeClose">

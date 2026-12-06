@@ -17,13 +17,13 @@ export const supplierApi = {
   bank: (id: string) => http.get<SupplierBank>(`${base}/${id}/bank`),
   create: (data: SupplierForm) => http.post<SupplierSaveResult>(base, data),
   update: (id: string, data: SupplierForm) => http.put<SupplierSaveResult>(`${base}/${id}`, data),
-  remove: (id: string) => http.delete<void>(`${base}/${id}`),
+  remove: (id: string, options?: RequestOptions) => http.delete<void>(`${base}/${id}`, options),
 
   /** 申请准入：缺资料时 1000，data 是缺项清单 */
   submit: (id: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/submit`, undefined, options),
   withdraw: (id: string) => http.post<void>(`${base}/${id}/withdraw`),
-  audit: (id: string) => http.post<void>(`${base}/${id}/audit`),
-  reject: (id: string, reason: string) => http.post<void>(`${base}/${id}/reject`, { reason }),
+  audit: (id: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/audit`, undefined, options),
+  reject: (id: string, reason: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/reject`, { reason }, options),
   disable: (id: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/disable`, undefined, options),
   enable: (id: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/enable`, undefined, options),
   blacklist: (id: string, reason: string) => http.post<void>(`${base}/${id}/blacklist`, { reason }),

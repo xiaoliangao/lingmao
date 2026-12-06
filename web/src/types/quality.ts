@@ -92,6 +92,18 @@ export interface QcQuery {
   keyword?: string
 }
 
+export interface QcPendingQuery {
+  kind?: QcKind
+  companyId?: string
+  /** 对方 id：来料的供应商 / 回货的加工厂 */
+  partnerId?: string | null
+  /** 到货日期起（含） */
+  dateFrom?: string
+  /** 到货日期止（含） */
+  dateTo?: string
+  keyword?: string
+}
+
 /** 待检的一行：一张采购入库单或回货单 */
 export interface QcPendingRow {
   kind: 'INCOMING' | 'FINAL'

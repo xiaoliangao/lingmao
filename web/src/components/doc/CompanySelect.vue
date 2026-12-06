@@ -39,12 +39,19 @@ import { onMounted, ref, watch } from 'vue'
  *   <CompanySelect v-model="head.companyId" placeholder="选主体" />
  */
 const model = defineModel<string | null>()
+const emit = defineEmits<{ 'update:label': [name: string | null] }>()
 
 const options = ref<CompanyOption[]>([])
+
+function syncLabel() {
+  const id = model.value
+  emit('update:label', id ? (options.value.find((c) => c.id === id)?.shortName ?? null) : null)
+}
 
 async function refreshOptions() {
   try {
     options.value = await loadOptions()
+    syncLabel()
   } catch {
     // 消息拦截器已经弹过了；下拉空着，保存时提示先选主体
   }
@@ -52,10 +59,11 @@ async function refreshOptions() {
 
 onMounted(refreshOptions)
 watch(cacheVersion, refreshOptions)
+watch(model, syncLabel)
 </script>
 
 <template>
-  <el-select v-model="model" filterable :value-on-clear="null">
+  <el-select v-model="model" filterable :value-on-clear="null" @change="syncLabel">
     <el-option v-for="c in options" :key="c.id" :label="c.shortName" :value="c.id">
       <span>{{ c.shortName }}</span>
       <span class="code-tail code">{{ c.code }}</span>

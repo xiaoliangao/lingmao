@@ -69,6 +69,8 @@ export interface StatementRow {
   periodEnd: string
   statementDate: string
   status: StatementStatus
+  /** 乐观锁版本，批量发送 / 撤回 / 作废时传 */
+  version: number
   /** 货款合计（退货是负的） */
   totalAmount: number
   deductAmount: number
@@ -175,7 +177,6 @@ export interface CompareResult {
 }
 
 export interface StatementDetail extends StatementRow {
-  version: number
   /** 字典 settle_method 的值 */
   partnerSettleMethod: string | null
   partnerCreditDays: number | null

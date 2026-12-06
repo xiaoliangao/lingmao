@@ -113,6 +113,18 @@ export const MATERIAL_SOURCE_LABEL: Record<MaterialSource, string> = {
   CUSTOMER_SUPPLIED: '客供',
 }
 
+/** 物料列表查询条件（GET /api/materials，导出同口径） */
+export interface MaterialQuery {
+  keyword?: string
+  categoryId?: string
+  materialType?: string
+  /** 默认供应商 id */
+  defaultSupplierId?: string | null
+  status?: number
+  /** 导出选中的 */
+  ids?: string[]
+}
+
 /** 物料列表的一行（MaterialListVO） */
 export interface MaterialRow {
   id: string

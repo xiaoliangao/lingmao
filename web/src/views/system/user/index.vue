@@ -20,6 +20,16 @@ import { PRODUCT_LINE_DICT } from '@/composables/useProductLines'
 import { useDict } from '@/composables/useDict'
 import { useColumns } from '@/composables/useColumns'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
+import {
+  canBatchAddRoles,
+  canBatchRemoveRoles,
+  canBatchSetDepts,
+  collectDeptNames,
+  excludeRoleIds,
+  formatCreateRoleAssignFailMessage,
+  mergeRoleIds,
+  sameIdSet,
+} from './userBatch'
 
 // ---------- 列表 ----------
 /** 状态分段：'' = 全部 */
@@ -109,6 +119,7 @@ const EMPTY_FORM = {
   username: '', password: '', nickname: '', phone: '', status: 1, kind: 'INTERNAL' as AccountKind,
   partnerId: null as string | null, partnerName: null as string | null,
   defaultCompanyId: null as string | null, deptIds: [] as string[], post: '', designerNo: '', productLines: [] as string[],
+  roleIds: [] as string[],
 }
 const form = reactive({ ...EMPTY_FORM })
 /** 设计师编号编过款号了：不能改、清空 */
@@ -136,12 +147,14 @@ async function loadCompanies() {
 }
 
 async function openCreate() {
-  await loadCompanies()
+  const [, roles] = await Promise.all([loadCompanies(), roleApi.options()])
+  roleOptions.value = roles
   editingId.value = null
   designerNoLocked.value = false
   // 在左边选了部门再点新增：默认挂在这个部门
-  Object.assign(form, { ...EMPTY_FORM, deptIds: query.deptId ? [query.deptId] : [], productLines: [] })
+  Object.assign(form, { ...EMPTY_FORM, deptIds: query.deptId ? [query.deptId] : [], productLines: [], roleIds: [] })
   dialogVisible.value = true
+  guard.markSaved()
 }
 
 async function openEdit(row: User) {
@@ -152,9 +165,10 @@ async function openEdit(row: User) {
     username: row.username, password: '', nickname: row.nickname, phone: row.phone ?? '', status: row.status,
     kind: row.partnerId ? 'FACTORY' : 'INTERNAL', partnerId: row.partnerId, partnerName: row.partnerName,
     defaultCompanyId: row.defaultCompanyId, deptIds: row.depts.map((d) => d.id), post: row.post ?? '',
-    designerNo: row.designerNo ?? '', productLines: [...row.productLines],
+    designerNo: row.designerNo ?? '', productLines: [...row.productLines], roleIds: [],
   })
   dialogVisible.value = true
+  guard.markSaved()
 }
 
 /** 选中的主体停用了：下拉里没有它，只剩一个 id，补一项"已停用"让人看得懂 */
@@ -180,17 +194,30 @@ async function save() {
         productLines: form.productLines,
       }
   saving.value = true
+  let roleAssignError: string | null = null
   try {
     if (editingId.value === null) {
-      await userApi.create({ username: form.username, password: form.password, nickname: form.nickname, phone: form.phone || undefined, ...profile })
+      const userId = await userApi.create({ username: form.username, password: form.password, nickname: form.nickname, phone: form.phone || undefined, ...profile })
+      if (form.kind === 'INTERNAL' && form.roleIds.length > 0) {
+        try {
+          await userApi.assignRoles(userId, [...form.roleIds], { silent: true })
+        } catch (e) {
+          roleAssignError = e instanceof Error ? e.message : String(e)
+        }
+      }
     } else {
       await userApi.update(editingId.value, { nickname: form.nickname, phone: form.phone || null, status: form.status, ...profile })
     }
   } finally {
     saving.value = false
   }
-  ElMessage.success('已保存')
+  guard.markSaved()
   dialogVisible.value = false
+  if (roleAssignError !== null) {
+    ElMessage.warning({ message: formatCreateRoleAssignFailMessage(roleAssignError), duration: 6000 })
+  } else {
+    ElMessage.success('已保存')
+  }
   load()
   deptTreeRef.value?.load()
 }
@@ -280,22 +307,36 @@ const batchActions: BatchAction<User>[] = [
   },
 ]
 
-/** 要先选个值的三种：选角色 / 选品类线的小对话框 */
-type PickMode = 'addRole' | 'removeRole' | 'lines'
-const PICK_TITLES: Record<PickMode, string> = { addRole: '加角色', removeRole: '去角色', lines: '设品类线' }
+/** 要先选个值的四种：选角色（多选）/ 选部门（多选）/ 选品类线的小对话框 */
+type PickMode = 'addRole' | 'removeRole' | 'depts' | 'lines'
+const PICK_TITLES: Record<PickMode, string> = { addRole: '加角色', removeRole: '去角色', depts: '设部门', lines: '设品类线' }
 const pickVisible = ref(false)
 const pickMode = ref<PickMode>('addRole')
-const pickRoleId = ref('')
+const pickRoleIds = ref<string[]>([])
+const pickDeptIds = ref<string[]>([])
 const pickLines = ref<string[]>([])
 
-function openPick(mode: PickMode) {
+async function openPick(mode: PickMode) {
   pickMode.value = mode
-  pickRoleId.value = ''
+  pickRoleIds.value = []
+  pickDeptIds.value = []
   pickLines.value = []
+  if ((mode === 'addRole' || mode === 'removeRole') && !roleOptions.value.length) {
+    roleOptions.value = await roleApi.options()
+  }
   pickVisible.value = true
 }
 
-const pickReady = computed(() => (pickMode.value === 'lines' ? pickLines.value.length > 0 : !!pickRoleId.value))
+const pickReady = computed(() => {
+  if (pickMode.value === 'lines') return pickLines.value.length > 0
+  if (pickMode.value === 'depts') return pickDeptIds.value.length > 0
+  return pickRoleIds.value.length > 0
+})
+
+function onBatchDone() {
+  load()
+  deptTreeRef.value?.load()
+}
 
 function runPick() {
   const mode = pickMode.value
@@ -306,32 +347,47 @@ function runPick() {
     batchRef.value?.run({
       label: '设品类线',
       confirm: `选中的人只能看「${text}」的款式、单据、供应商，原来的品类线换掉。`,
-      can: (u) => !u.partnerId && u.productLines.join() !== lines.join(),
+      can: (u) => !u.partnerId && !sameIdSet(u.productLines, lines),
       run: (u, o) => userApi.update(u.id, { ...userUpdateForm(u), productLines: lines }, o),
     })
     return
   }
-  const role = roleOptions.value.find((r) => r.id === pickRoleId.value)
-  if (!role) return
-  const has = (u: User) => u.roles.some((r) => r.id === role.id)
-  // 角色接口是整体覆盖：先取这个人现在的角色（列表里的可能已经过时），加上或去掉这一个再存
+  if (mode === 'depts') {
+    const deptIds = [...pickDeptIds.value]
+    const text = collectDeptNames(depts.value, deptIds).join('、')
+    batchRef.value?.run({
+      label: '设部门',
+      confirm: `把选中的人的部门设为「${text}」，原来的部门换掉。`,
+      can: (u) => canBatchSetDepts(u, deptIds),
+      run: (u, o) => userApi.update(u.id, { ...userUpdateForm(u), deptIds }, o),
+    })
+    return
+  }
+  const chosenIds = [...pickRoleIds.value]
+  const roleNames = chosenIds
+    .map((id) => roleOptions.value.find((r) => r.id === id)?.name)
+    .filter((name): name is string => Boolean(name))
+  if (!roleNames.length) return
+  const text = roleNames.join('、')
+  // 角色接口是整体覆盖：先取这个人现在的角色（列表里的可能已经过时），加上或去掉选中的再存
   batchRef.value?.run(mode === 'addRole'
     ? {
         label: '加角色',
-        confirm: `给选中的人加上「${role.name}」，原来的角色不动。`,
-        can: (u) => !u.partnerId && !has(u),
+        confirm: `给选中的人加上「${text}」，原来的角色不动。`,
+        can: (u) => canBatchAddRoles(u, chosenIds),
         run: async (u, o) => {
           const ids = await userApi.roleIds(u.id, o)
-          if (!ids.includes(role.id)) await userApi.assignRoles(u.id, [...ids, role.id], o)
+          const next = mergeRoleIds(ids, chosenIds)
+          if (next.length !== ids.length) await userApi.assignRoles(u.id, next, o)
         },
       }
     : {
         label: '去角色',
-        confirm: `去掉选中的人的「${role.name}」，别的角色不动。`,
-        can: (u) => !u.partnerId && has(u),
+        confirm: `去掉选中的人的「${text}」，别的角色不动。`,
+        can: (u) => canBatchRemoveRoles(u, chosenIds),
         run: async (u, o) => {
           const ids = await userApi.roleIds(u.id, o)
-          await userApi.assignRoles(u.id, ids.filter((id) => id !== role.id), o)
+          await userApi.assignRoles(u.id, excludeRoleIds(ids, chosenIds), o)
         },
       })
 }
@@ -438,11 +494,12 @@ function emptyText() {
           :actions="batchActions"
           unit="个人"
           :row-name="(u: User) => `${u.nickname}（${u.username}）`"
-          @done="load"
+          @done="onBatchDone"
         >
           <template #default="{ running }">
             <el-button v-perm="'system:user:edit'" size="small" :disabled="running" @click="openPick('addRole')">加角色</el-button>
             <el-button v-perm="'system:user:edit'" size="small" :disabled="running" @click="openPick('removeRole')">去角色</el-button>
+            <el-button v-perm="'system:user:edit'" size="small" :disabled="running" @click="openPick('depts')">设部门</el-button>
             <el-button v-perm="'system:user:edit'" size="small" :disabled="running" @click="openPick('lines')">设品类线</el-button>
           </template>
         </BatchBar>
@@ -528,6 +585,11 @@ function emptyText() {
         <el-form-item label="品类线" prop="productLines" class="full">
           <DictSelect v-model="form.productLines" :type="PRODUCT_LINE_DICT" multiple placeholder="能看哪几条线的款式、单据、供应商" />
         </el-form-item>
+        <el-form-item v-if="editingId === null" label="角色" class="full">
+          <el-select v-model="form.roleIds" multiple filterable clearable placeholder="选填，建好自动分配">
+            <el-option v-for="r in roleOptions" :key="r.id" :label="r.name" :value="r.id" />
+          </el-select>
+        </el-form-item>
         </template>
         <el-form-item v-if="editingId !== null" label="状态" class="full">
           <el-radio-group v-model="form.status">
@@ -558,10 +620,34 @@ function emptyText() {
       </template>
     </el-dialog>
 
-    <el-dialog v-model="pickVisible" :title="`${PICK_TITLES[pickMode]}：选中的 ${selected.length} 个人`" width="min(420px, 94vw)">
-      <el-select v-if="pickMode !== 'lines'" v-model="pickRoleId" filterable placeholder="选一个角色" class="pick">
+    <el-dialog v-model="pickVisible" :title="`${PICK_TITLES[pickMode]}：选中的 ${selected.length} 个人`" width="min(440px, 94vw)">
+      <el-select
+        v-if="pickMode === 'addRole' || pickMode === 'removeRole'"
+        v-model="pickRoleIds"
+        multiple
+        filterable
+        clearable
+        placeholder="选一个或多个角色"
+        class="pick"
+      >
         <el-option v-for="r in roleOptions" :key="r.id" :label="r.name" :value="r.id" />
       </el-select>
+      <el-tree-select
+        v-else-if="pickMode === 'depts'"
+        v-model="pickDeptIds"
+        :data="depts"
+        :props="{ label: 'name', children: 'children' }"
+        node-key="id"
+        multiple
+        check-strictly
+        filterable
+        clearable
+        default-expand-all
+        :render-after-expand="false"
+        placeholder="选一个或多个部门"
+        no-data-text="还没有部门，先在左边的部门树里建"
+        class="pick"
+      />
       <DictSelect v-else v-model="pickLines" :type="PRODUCT_LINE_DICT" multiple placeholder="选几条品类线" class="pick" />
       <template #footer>
         <el-button @click="pickVisible = false">取消</el-button>

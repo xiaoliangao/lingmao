@@ -22,6 +22,7 @@ import PickProductionDialog from './PickProductionDialog.vue'
 import { bindCompanyApi } from '@/utils/companyScope'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { inList, useLastChoices } from '@/utils/lastChoices'
+import type { InvDocInitialDraft } from '../stock/stockHelpers'
 const { canSeeCost } = useFieldAccess()
 const invDocApi = bindCompanyApi(invDocApiBase, () => head.companyId)
 
@@ -42,6 +43,7 @@ const user = useUserStore()
 const props = defineProps<{
   docType: InvDocType
   editingDoc?: InvDocDetail | null
+  initialDraft?: InvDocInitialDraft | null
 }>()
 
 const emit = defineEmits<{
@@ -110,9 +112,10 @@ const fromLocked = computed(() => isProductionSourceDoc.value && (activeType.val
 const toLocked = computed(() => isProductionSourceDoc.value && activeType.value === 'ISSUE_OUT')
 const isPurchaseDoc = computed(() => activeType.value === 'PURCHASE_IN' || activeType.value === 'PURCHASE_RETURN')
 /** 退料入库新建时能挂源生产单（选了就走生成接口） */
-const canPickSource = computed(() => !props.editingDoc && meta.value.source === 'PRODUCTION_ORDER' && !meta.value.sourceRequired)
+const canPickSource = computed(() => !props.editingDoc && !props.initialDraft && meta.value.source === 'PRODUCTION_ORDER' && !meta.value.sourceRequired)
 const showOverReason = computed(() => activeType.value === 'ISSUE_OUT' || activeType.value === 'CONSUME_OUT')
 const canSplitLot = computed(() => activeType.value === 'PURCHASE_IN')
+const showStockFill = computed(() => Boolean(meta.value.from) && !isPurchaseDoc.value)
 /** 和后端存的一样到分（utils/money），浮点直接乘会差一分 */
 const lineAmount = (l: LineRow) => amountOf(l.qty, l.price)
 const lineStockQty = (l: LineRow) => (isPurchaseDoc.value ? (l.purchaseQty ?? 0) * l.conversionFactor : (l.qty ?? 0))
@@ -144,7 +147,7 @@ async function fillByStock() {
     row.qty = planned[i] ?? null
     if (row.qty != null && row.qty > 0) filled++
   })
-  if (!filled) ElMessage.info('出仓没有可调拨库存')
+  if (!filled) ElMessage.info('出仓没有可用库存')
 }
 
 function splitLot(row: LineRow) {
@@ -249,11 +252,13 @@ async function init() {
       fromStockQty: null,
     }))
   } else {
+    const preset = props.initialDraft
+    const presetFrom = preset && fromOptions.value.some((w) => w.id === preset.fromWarehouseId) ? preset.fromWarehouseId : null
     Object.assign(head, {
       // 默认我的默认主体；没有就先放第一个（下拉里能换）
       companyId: user.defaultCompanyId ?? comps[0]?.id ?? 1,
       docDate: todayStr(),
-      fromWarehouseId: fromOptions.value[0]?.id ?? null,
+      fromWarehouseId: presetFrom ?? fromOptions.value[0]?.id ?? null,
       toWarehouseId: null,
       partnerId: null,
       partnerName: null,
@@ -264,13 +269,36 @@ async function init() {
     })
     head.toWarehouseId = toOptions.value[0]?.id ?? null
     await last.restore(head, {
-      ...(meta.value.from ? { fromWarehouseId: inList(() => fromOptions.value.map((w) => w.id)) } : {}),
+      ...(!presetFrom && meta.value.from ? { fromWarehouseId: inList(() => fromOptions.value.map((w) => w.id)) } : {}),
       ...(meta.value.to ? { toWarehouseId: inList(() => toOptions.value.filter((w) => w.id !== head.fromWarehouseId).map((w) => w.id)) } : {}),
     })
+    if (activeType.value === 'RETURN_IN' && head.fromWarehouseId) {
+      const hit = warehouses.value.find((w) => w.id === head.fromWarehouseId)
+      if (hit?.factoryId) head.partnerId = hit.factoryId
+    }
     if (activeType.value === 'TRANSFER' && head.toWarehouseId && !toOptions.value.some((w) => w.id === head.toWarehouseId)) {
       head.toWarehouseId = toOptions.value[0]?.id ?? null
     }
-    lines.value = []
+    lines.value = (preset?.items ?? []).map((it) => ({
+      uid: nextLineUid(),
+      id: null,
+      posted: false,
+      sourceItemId: null,
+      materialSkuId: it.materialSkuId,
+      skuCode: it.skuCode,
+      materialName: [it.materialName, it.colorName, it.spec].filter(Boolean).join(' '),
+      stockUnit: it.stockUnit,
+      purchaseUnit: null,
+      conversionFactor: 1,
+      qty: null,
+      purchaseQty: null,
+      price: null,
+      dyeLot: '',
+      rolls: null,
+      overReason: '',
+      remark: '',
+      fromStockQty: it.fromStockQty ?? null,
+    }))
   }
   await refreshStocks()
   guard.markSaved()
@@ -464,12 +492,12 @@ async function save() {
         </template>
       </el-table-column>
 
-      <el-table-column :width="activeType === 'TRANSFER' ? 210 : 168" class-name="num" align="right" :show-overflow-tooltip="false">
+      <el-table-column :width="showStockFill ? 210 : 168" class-name="num" align="right" :show-overflow-tooltip="false">
         <template #header>
           <div class="qty-head">
             <span>数量</span>
             <button v-if="lines.length" type="button" class="hdr-btn" @click="clearAllQty">清空</button>
-            <button v-if="activeType === 'TRANSFER' && lines.length" type="button" class="hdr-btn primary" @click="fillByStock">按库存填</button>
+            <button v-if="showStockFill && lines.length" type="button" class="hdr-btn primary" @click="fillByStock">按库存填</button>
           </div>
         </template>
         <template #default="{ row }">

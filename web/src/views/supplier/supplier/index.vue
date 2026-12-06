@@ -2,7 +2,7 @@
 import { computed, onActivated, ref } from 'vue'
 import { useRouter } from 'vue-router'
 import dayjs from 'dayjs'
-import type { TableInstance } from 'element-plus'
+import { ElMessage, type TableInstance } from 'element-plus'
 import { supplierApi } from '@/api/supplier'
 import { SUPPLIER_STATUS, type SupplierRow, type SupplierStatus } from '@/types/supplier'
 import { useTable } from '@/composables/useTable'
@@ -11,14 +11,17 @@ import { useUserStore } from '@/stores/user'
 import PageHeader from '@/components/PageHeader.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
+import LineSelect from '@/components/LineSelect.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
 import type { BatchAction } from '@/components/batchBar'
 import { nextNewPath } from '@/utils/newTab'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
+import { canAuditSupplier, canDeleteSupplier, canSubmitSupplier } from './supplierBatch'
 const { canSeeSupplierContact } = useFieldAccess()
 
 const router = useRouter()
@@ -34,6 +37,7 @@ const { query, page, size, pageSizes, list, total, loading, load, search, export
     category: '',
     status: [] as SupplierStatus[],
     level: undefined as string | undefined,
+    productLine: undefined as string | undefined,
     buyerId: undefined as string | null | undefined,
     toApprove: undefined as boolean | undefined,
     missingCredit: undefined as boolean | undefined,
@@ -85,7 +89,7 @@ const buyerName = computed(() => (query.buyerId ? list.value.find((row) => row.b
 const buyerText = computed(() => (query.buyerId ? (buyerName.value ?? '已选') : ''))
 
 const filtered = computed(
-  () => !!(query.keyword.trim() || query.category || query.status.length || query.level || query.buyerId || flagText.value),
+  () => !!(query.keyword.trim() || query.category || query.status.length || query.level || query.productLine || query.buyerId || flagText.value),
 )
 
 /** 品类线一列：只有一条线的人不显示（RFC 013 §2） */
@@ -136,8 +140,48 @@ function openImport(status: 'ACTIVE' | 'PENDING_ADMIT') {
 
 // ---------- 勾选、批量 ----------
 const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<SupplierRow>) => Promise<void> }>()
 const selected = ref<SupplierRow[]>([])
+const rejectVisible = ref(false)
+const rejectableCount = computed(() => selected.value.filter(canAuditSupplier).length)
+const rejectSkippedCount = computed(() => selected.value.length - rejectableCount.value)
+const rejectDesc = computed(() =>
+  `驳回后回到「待准入」，申请人照着原因改好再提交。${rejectSkippedCount.value ? `另外 ${rejectSkippedCount.value} 家不是审批中，跳过。` : ''}`,
+)
+
+function openReject() {
+  if (!rejectableCount.value) {
+    ElMessage.warning('选中的供应商现在都不能驳回（只有审批中的能驳回）')
+    return
+  }
+  rejectVisible.value = true
+}
+
+function confirmReject(reason: string) {
+  void batchRef.value?.run({
+    label: '驳回',
+    perm: 'supplier:supplier:admit',
+    can: canAuditSupplier,
+    skipConfirm: true,
+    run: (row, options) => supplierApi.reject(row.id, reason, options),
+  })
+}
+
 const batchActions: BatchAction<SupplierRow>[] = [
+  {
+    label: '提交',
+    perm: 'supplier:supplier:edit',
+    can: canSubmitSupplier,
+    confirm: '提交准入审批；缺资料的会列出原因并留着勾。',
+    run: (row, options) => supplierApi.submit(row.id, options),
+  },
+  {
+    label: '通过',
+    perm: 'supplier:supplier:admit',
+    can: canAuditSupplier,
+    confirm: '通过后能选进采购单、生产单；自己申请的不能自己批。',
+    run: (row, options) => supplierApi.audit(row.id, options),
+  },
   {
     label: '停用',
     perm: 'supplier:supplier:edit',
@@ -150,6 +194,14 @@ const batchActions: BatchAction<SupplierRow>[] = [
     perm: 'supplier:supplier:edit',
     can: (row) => row.status === 'DISABLED',
     run: (row, options) => supplierApi.enable(row.id, options),
+  },
+  {
+    label: '删除',
+    perm: 'supplier:supplier:remove',
+    danger: true,
+    can: canDeleteSupplier,
+    confirm: '删除后无法恢复。被物料、价格、单据用过的删不掉，请改成停用。',
+    run: (row, options) => supplierApi.remove(row.id, options),
   },
 ]
 
@@ -203,6 +255,9 @@ async function exportSelected() {
         <el-select v-model="query.level" clearable filterable placeholder="全部">
           <el-option v-for="level in LEVELS" :key="level" :label="`${level} 级`" :value="level" />
         </el-select>
+      </FilterItem>
+      <FilterItem v-if="multiLine" label="品类线" :text="query.productLine ? lines.labelOf(query.productLine) : ''" @clear="query.productLine = undefined">
+        <LineSelect v-model="query.productLine" clearable placeholder="全部品类线" />
       </FilterItem>
       <FilterItem label="负责采购员" :text="buyerText" @clear="query.buyerId = undefined">
         <UserSelect v-model="query.buyerId" :label="buyerName" clearable />
@@ -263,9 +318,22 @@ async function exportSelected() {
       :total="total"
     />
 
-    <BatchBar :rows="selected" :table="tableRef" :actions="batchActions" unit="家" :row-name="(row) => `${row.code} ${row.shortName}`" @done="load">
-      <el-button v-perm="'supplier:supplier:export'" size="small" :loading="exportingSelected" @click="exportSelected">导出选中</el-button>
+    <BatchBar ref="batchRef" :rows="selected" :table="tableRef" :actions="batchActions" unit="家" :row-name="(row) => `${row.code} ${row.shortName}`" @done="load">
+      <template #default="{ running }">
+        <el-button v-perm="'supplier:supplier:admit'" size="small" :disabled="running" @click="openReject">驳回</el-button>
+        <el-button v-perm="'supplier:supplier:export'" size="small" :loading="exportingSelected" :disabled="running" @click="exportSelected">导出选中</el-button>
+      </template>
     </BatchBar>
+
+    <BatchReasonDialog
+      v-model="rejectVisible"
+      :title="`驳回 ${rejectableCount} 家供应商`"
+      :description="rejectDesc"
+      label="驳回原因"
+      placeholder="写清楚要补什么、改什么"
+      confirm-text="驳回"
+      @confirm="confirmReject"
+    />
 
     <ImportDialog
       v-model="importVisible"

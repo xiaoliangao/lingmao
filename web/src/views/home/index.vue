@@ -29,6 +29,7 @@ import {
 import type { BackupStatus } from '@/types/system'
 import { docRoute } from '@/utils/docRoute'
 import { formatDate, formatDateTime, formatFileSize, formatQty } from '@/utils/format'
+import { computeTodoMore, resolveExpandedTodoGroup } from './homeTodo'
 
 defineOptions({ name: 'HomePage' })
 
@@ -64,6 +65,8 @@ const QUICK = [
   { label: '待到料', to: '/stock-in?tab=pending', perm: 'inventory:doc:list', icon: 'Van' },
   { label: '生产看板', to: '/board', perm: 'production:board:list', icon: 'DataBoard' },
   { label: '库存', to: '/stock', perm: 'inventory:stock:list', icon: 'Box' },
+  { label: '质检待检', to: '/qc', perm: 'quality:inspection:list', icon: 'CircleCheck' },
+  { label: '对账单', to: '/statements', perm: 'settle:statement:list', icon: 'Tickets' },
   { label: '手机报工', to: '/mobile', perm: 'production:mobile:list', icon: 'Iphone' },
 ]
 const quickActions = computed(() => QUICK.filter((a) => store.hasPerm(a.perm)))
@@ -256,9 +259,9 @@ const allPreview = computed(() =>
   (todos.value?.groups ?? []).flatMap((g) => g.items.slice(0, 4).map((item) => ({ key: g.key, item }))),
 )
 const activeGroup = computed<TodoGroup | null>(() =>
-  activeTodoGroup.value === 'ALL' ? null : ((todos.value?.groups ?? []).find((g) => g.key === activeTodoGroup.value) ?? null),
+  resolveExpandedTodoGroup(todos.value?.groups ?? [], activeTodoGroup.value),
 )
-const moreOf = (g: TodoGroup) => (g.total > g.items.length ? TODO_GROUP_MORE[g.key] : null)
+const activeGroupMore = computed(() => (activeGroup.value ? computeTodoMore(activeGroup.value, TODO_GROUP_MORE) : null))
 const itemKey = (key: string, item: TodoItem) => `${key}-${item.ref.type}-${item.ref.id}`
 
 function goRef(item: TodoItem | DeliveryRow) {
@@ -431,11 +434,12 @@ const backupLine = computed(() => {
                     <div class="title-txt">{{ item.title }}</div>
                     <div class="t2 dim">{{ item.sub }}</div>
                   </div>
+                  <StatusTag v-if="todos.groups.length === 1" :tone="TODO_GROUP[activeGroup.key].tone">{{ TODO_GROUP[activeGroup.key].label }}</StatusTag>
                   <el-icon class="arrow"><ArrowRight /></el-icon>
                 </li>
               </ul>
-              <button v-if="moreOf(activeGroup)" type="button" class="more-btn" @click="router.push(moreOf(activeGroup)!)">
-                还有 {{ activeGroup.total - activeGroup.items.length }} 条
+              <button v-if="activeGroupMore" type="button" class="more-btn" @click="router.push(activeGroupMore.to)">
+                还有 {{ activeGroupMore.count }} 条
               </button>
             </template>
           </div>

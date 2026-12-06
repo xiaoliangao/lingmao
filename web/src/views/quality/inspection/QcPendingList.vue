@@ -4,14 +4,17 @@ import { ElMessage, type TableInstance } from 'element-plus'
 import { qcApi } from '@/api/quality'
 import BatchBar from '@/components/BatchBar.vue'
 import type { BatchAction, BatchResult } from '@/components/batchBar'
+import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
+import FilterItem from '@/components/FilterItem.vue'
+import SupplierSelect from '@/components/SupplierSelect.vue'
 import { todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
 import { QC_KIND, type QcKind, type QcPendingRow } from '@/types/quality'
 import { isFutureBusinessDay } from '@/utils/businessDate'
-import { formatDate, formatQty } from '@/utils/format'
+import { formatDate, formatDateRange, formatQty } from '@/utils/format'
 import { buildBatchPassQcForm, canBatchPassQcRow } from './qcBatch'
 import { orderLink, sourceLink } from './qcLinks'
 
@@ -83,11 +86,30 @@ const KIND_OPTIONS = [
   { label: '回货', value: 'FINAL' },
   { label: '来料', value: 'INCOMING' },
 ]
+const partnerName = ref<string | null>(null)
+const dates = ref<[string, string] | null>(null)
 
 const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+  normalize: ({ kind, partnerId, ...rest }) => ({
+    ...rest,
+    kind: kind || undefined,
+    partnerId: partnerId || undefined,
+  }),
   fetch: qcApi.pending,
-  query: { keyword: '', kind: '' as '' | 'FINAL' | 'INCOMING' },
+  query: {
+    keyword: '',
+    kind: '' as '' | 'FINAL' | 'INCOMING',
+    partnerId: undefined as string | null | undefined,
+    dateFrom: undefined as string | undefined,
+    dateTo: undefined as string | undefined,
+  },
 })
+
+function onDates(val: [string, string] | null | undefined) {
+  dates.value = val ?? null
+  query.dateFrom = val?.[0]
+  query.dateTo = val?.[1]
+}
 
 let activated = false
 onActivated(() => {
@@ -98,7 +120,7 @@ onActivated(() => {
   void load()
 })
 
-const emptyText = computed(() => (query.keyword.trim() || query.kind
+const emptyText = computed(() => (query.keyword.trim() || query.kind || query.partnerId || query.dateFrom
   ? '没有符合条件的待检单据：清空筛选看全部'
   : '没有待检的：最近 30 天审核过的采购入库、登记的回货都验过了'))
 
@@ -111,6 +133,12 @@ defineExpose({ reload: load })
       <template #left>
         <el-segmented v-model="query.kind" :options="KIND_OPTIONS" @change="search" />
       </template>
+      <FilterItem label="供应商 / 加工厂" :text="query.partnerId ? (partnerName ?? '已选') : ''" @clear="query.partnerId = undefined">
+        <SupplierSelect v-model="query.partnerId" v-model:label="partnerName" clearable placeholder="全部供应商、加工厂" />
+      </FilterItem>
+      <FilterItem label="到货日期" :text="formatDateRange(dates)" @clear="onDates(null)">
+        <DateRange :model-value="dates" @update:model-value="onDates" />
+      </FilterItem>
     </FilterBar>
 
     <el-table

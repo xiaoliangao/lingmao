@@ -69,5 +69,6 @@ export const deductionApi = {
   /** 进了没作废的对账单的不能改（1000）；不能换主体。返回新的 version */
   update: (id: string, data: DeductionForm) => http.put<number>(`${deductionBase}/${id}`, snapshotRequestBody(data)),
   /** 进了没作废的对账单的不能删（1000） */
-  remove: (id: string, companyId: string) => http.delete<void>(`${deductionBase}/${id}`, { companyId }),
+  remove: (id: string, companyId: string, options?: RequestOptions) =>
+    http.delete<void>(`${deductionBase}/${id}`, { ...options, companyId }),
 }

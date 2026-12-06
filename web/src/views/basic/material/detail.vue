@@ -27,6 +27,7 @@ import { confirmRemove, orNull, toggleStatus } from '../common'
 import SkuPicker from './SkuPicker.vue'
 import MaterialStylesTab from './MaterialStylesTab.vue'
 import { invalidSpecs, specsOf, type SpecCodeOverrides } from './sku'
+import { buildSkuPatchForm } from './skuBatch'
 import { useFieldAccess } from '@/composables/useFieldAccess'
 const { canSeeCost } = useFieldAccess()
 
@@ -236,7 +237,35 @@ const SKU_STATUS_OPTIONS = [
 const skuKeyword = ref('')
 const skuStatusFilter = ref<'' | 1 | 0>('')
 const skuTableRef = ref<TableInstance>()
+const skuBatchRef = ref<{ run: (action: BatchAction<MaterialSku>) => Promise<void> }>()
 const selectedSkus = ref<MaterialSku[]>([])
+
+type SkuBatchField = 'price' | 'safetyStock'
+const skuBatchDialog = reactive({
+  visible: false,
+  field: 'price' as SkuBatchField,
+  value: null as number | null,
+})
+
+function openSkuBatch(field: SkuBatchField) {
+  if (!selectedSkus.value.length) return
+  skuBatchDialog.field = field
+  skuBatchDialog.value = null
+  skuBatchDialog.visible = true
+}
+
+function confirmSkuBatch() {
+  const field = skuBatchDialog.field
+  const val = skuBatchDialog.value ?? null
+  skuBatchDialog.visible = false
+  const label = field === 'price' ? '设参考价' : '设最小库存'
+  void skuBatchRef.value?.run({
+    label,
+    perm: 'basic:material:edit',
+    skipConfirm: true,
+    run: (s, o) => materialApi.updateSku(id, s.id, buildSkuPatchForm(s, field === 'price' ? { price: val } : { safetyStock: val }), o),
+  })
+}
 
 const filteredSkus = computed(() => {
   const all = detail.value?.skus ?? []
@@ -395,12 +424,18 @@ const LOG_ACTIONS = {
 
             <BatchBar
               v-if="canManageSkus"
+              ref="skuBatchRef"
               :rows="selectedSkus"
               :table="skuTableRef"
               :actions="skuBatchActions"
               unit="个"
               @done="refresh"
-            />
+            >
+              <template #before="{ running }">
+                <el-button v-if="canEdit && canSeeCost" size="small" :disabled="running" @click="openSkuBatch('price')">设参考价</el-button>
+                <el-button v-if="canEdit" size="small" :disabled="running" @click="openSkuBatch('safetyStock')">设最小库存</el-button>
+              </template>
+            </BatchBar>
           </el-tab-pane>
           <el-tab-pane v-if="canSeeStyles" label="用到的款式" name="styles" lazy>
             <MaterialStylesTab :material-id="id" />
@@ -475,6 +510,33 @@ const LOG_ACTIONS = {
       <template #footer>
         <el-button @click="skuVisible = false">取消</el-button>
         <el-button type="primary" @click="saveSku">保存</el-button>
+      </template>
+    </el-dialog>
+
+    <el-dialog
+      v-model="skuBatchDialog.visible"
+      :title="`批量${skuBatchDialog.field === 'price' ? '设参考价' : '设最小库存'}（${selectedSkus.length} 个 SKU）`"
+      width="min(420px, 94vw)"
+      append-to-body
+    >
+      <el-form label-position="top" @submit.prevent="confirmSkuBatch">
+        <el-form-item
+          :label="skuBatchDialog.field === 'price' ? `单价（元 / ${purchaseUnit}）` : `最小库存（${stockUnit}）`"
+        >
+          <el-input-number
+            v-model="skuBatchDialog.value"
+            :min="0"
+            :precision="skuBatchDialog.field === 'price' ? 4 : 3"
+            :controls="false"
+            :value-on-clear="null"
+            :placeholder="skuBatchDialog.field === 'price' ? '留空 = 同物料参考单价' : '留空 = 清空'"
+            style="width: 100%"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="skuBatchDialog.visible = false">取消</el-button>
+        <el-button type="primary" @click="confirmSkuBatch">应用</el-button>
       </template>
     </el-dialog>
   </div>

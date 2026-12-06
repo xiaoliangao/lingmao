@@ -2,7 +2,7 @@ import { http, type RequestOptions } from '@/utils/request'
 import type { DictOption, FileVO, PageResult } from '@/types/system'
 import type { Attachment, DocLog } from '@/types/biz'
 import type {
-  BomPart, BomPartForm, Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialRow, MaterialSku, MaterialStyleRow, MaterialSource, SizeGroup,
+  BomPart, BomPartForm, Color, ColorOption, Company, CompanyOption, MaterialDetail, MaterialDup, MaterialGroupPickRow, MaterialPickRow, MaterialQuery, MaterialRow, MaterialSku, MaterialStyleRow, MaterialSource, SizeGroup,
   TreeNode, Warehouse, WarehouseOption, WarehouseType,
 } from '@/types/basic'
 import type { PageParams } from './system'
@@ -151,14 +151,7 @@ export const warehouseApi = {
 
 // ---------- 物料 ----------
 
-export interface MaterialQuery {
-  keyword?: string
-  categoryId?: string
-  materialType?: string
-  status?: number
-  /** 导出选中的 */
-  ids?: string[]
-}
+export type { MaterialQuery }
 
 /** 新建、修改物料共用（修改时分类、库存单位要和原来一样，后端不让改） */
 export interface MaterialForm {
@@ -234,7 +227,8 @@ export const materialApi = {
   addType: (data: { label: string; reservePct: number | null }) => http.post<DictOption>('/api/materials/types', data),
   replaceImages: (id: string, files: FileVO[]) => http.put<Attachment[]>(`/api/materials/${id}/images`, attachmentBody(files)),
   addSkus: (id: string, data: { colorIds: string[]; specs: SkuSpec[] }) => http.post<MaterialSku[]>(`/api/materials/${id}/skus`, data),
-  updateSku: (id: string, skuId: string, data: SkuForm) => http.put<void>(`/api/materials/${id}/skus/${skuId}`, data),
+  updateSku: (id: string, skuId: string, data: SkuForm, options?: RequestOptions) =>
+    http.put<void>(`/api/materials/${id}/skus/${skuId}`, data, options),
   removeSku: (id: string, skuId: string, options?: RequestOptions) => http.delete<void>(`/api/materials/${id}/skus/${skuId}`, options),
   enableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`/api/materials/${id}/skus/${skuId}/enable`, undefined, options),
   disableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`/api/materials/${id}/skus/${skuId}/disable`, undefined, options),

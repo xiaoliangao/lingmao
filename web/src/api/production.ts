@@ -115,7 +115,7 @@ export const ledgerApi = {
 /** 工厂产能（PRD 08.02，RFC 028 §1.5）：理单、生产跟单每月登记；排单、改草稿的加工厂或交期时超了只提示 */
 export const capacityApi = {
   list: (params: CapacityQuery) => http.get<CapacityRow[]>('/api/factory-capacities', params),
-  save: (data: CapacityForm) => http.post<string>('/api/factory-capacities', data),
+  save: (data: CapacityForm, options?: RequestOptions) => http.post<string>('/api/factory-capacities', data, options),
   remove: (id: string) => http.delete<void>(`/api/factory-capacities/${id}`),
   /** 排单时看还能排多少；这家厂没登记产能是 [] */
   preview: (params: { factoryId: string; styleId: string; dueDate: string; excludeId?: string }, options?: RequestOptions) =>

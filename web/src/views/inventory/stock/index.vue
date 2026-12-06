@@ -5,9 +5,11 @@ import StockLogExportDialog from '@/components/StockLogExportDialog.vue'
 import { useSeekTable } from '@/composables/useSeekTable'
 import { computed, onActivated, onMounted, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { ElMessage, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { warehouseApi } from '@/api/basic'
 import { stockApi, stockLogApi } from '@/api/inventory'
 import { reorderApi, supplyApi } from '@/api/purchase'
+import BatchBar from '@/components/BatchBar.vue'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -18,13 +20,24 @@ import { useTable } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
 import { WAREHOUSE_TYPE_LABEL, type WarehouseOption } from '@/types/basic'
 import {
+  INV_DOC_TYPE,
   STOCK_CHANGE_TYPE_LABEL,
+  type InvDocType,
   type StockChangeType,
   type StockLogRow,
   type StockMovementRow,
   type StockRow,
   type StockSummaryRow,
 } from '@/types/inventory'
+import InvDocFormDialog from '../doc/InvDocFormDialog.vue'
+import {
+  availableStockDocTypes,
+  buildMovementDrill,
+  buildSummaryDrill,
+  prepareStockDocDraft,
+  type InvDocInitialDraft,
+  type StockDocDraftType,
+} from './stockHelpers'
 import { businessToday } from '@/utils/businessDate'
 import type { SkuSupply } from '@/types/purchase'
 import { docRoute } from '@/utils/docRoute'
@@ -172,6 +185,35 @@ function isBelowSafety(row: StockRow): boolean {
 }
 
 const detailRowClass = ({ row }: { row: StockRow }) => (isBelowSafety(row) ? 'clickable warn-row' : 'clickable')
+const canAddDoc = computed(() => user.hasPerm('inventory:doc:add'))
+const detailTableRef = ref<TableInstance>()
+const selectedStocks = ref<StockRow[]>([])
+const stockDocTypes = computed(() => availableStockDocTypes(selectedStocks.value))
+const docFormVisible = ref(false)
+const docFormType = ref<InvDocType>('TRANSFER')
+const docInitialDraft = ref<InvDocInitialDraft | null>(null)
+
+function onDetailRowClick(row: StockRow, column: TableColumnCtx<StockRow> | null) {
+  if (column?.type !== 'selection') void openCellLogs(row)
+}
+
+function openStockDoc(type: StockDocDraftType) {
+  const res = prepareStockDocDraft(selectedStocks.value, type)
+  if (!res.ok) {
+    ElMessage.warning(res.message)
+    return
+  }
+  docFormType.value = type
+  docInitialDraft.value = res.draft
+  docFormVisible.value = true
+}
+
+function onStockDocSaved(id: string) {
+  detailTableRef.value?.clearSelection()
+  selectedStocks.value = []
+  const base = INV_DOC_TYPE[docFormType.value].kind === 'IN' ? '/stock-in' : '/stock-out'
+  void router.push(`${base}/${id}`)
+}
 
 // ---------- 视图 2：按物料汇总 ----------
 const summaryTable = useTable({
@@ -275,11 +317,54 @@ function onLogDate(val: [string, string] | null | undefined) {
 }
 
 function switchView(v: View) {
+  if (viewMode.value === 'detail' && v !== 'detail') {
+    detailTableRef.value?.clearSelection()
+    selectedStocks.value = []
+  }
   viewMode.value = v
   if (v === 'detail') detailTable.search()
   else if (v === 'summary') summaryTable.search()
   else if (v === 'movement') movementTable.search()
   else logTable.search()
+}
+
+function drillToDetail(q: { keyword: string; whType: '' | 'MATERIAL' | 'FACTORY'; warehouseId: string | undefined; includeZero: boolean }) {
+  detailTable.query.keyword = q.keyword
+  detailTable.query.whType = q.whType
+  detailTable.query.warehouseId = q.warehouseId
+  detailTable.query.includeZero = q.includeZero
+  switchView('detail')
+}
+
+function drillToLogs(q: { keyword: string; warehouseId: string | undefined; dateRange: [string, string] | null }) {
+  logTable.query.keyword = q.keyword
+  logTable.query.warehouseId = q.warehouseId
+  logTable.query.changeType = []
+  onLogDate(q.dateRange)
+  switchView('logs')
+}
+
+function drillFromSummary(row: StockSummaryRow, target: 'detail' | 'logs') {
+  if (target === 'detail') drillToDetail(buildSummaryDrill(row, 'detail', summaryTable.query.includeZero))
+  else drillToLogs(buildSummaryDrill(row, 'logs'))
+}
+
+function onSummaryRowClick(row: StockSummaryRow, column: TableColumnCtx<StockSummaryRow> | null) {
+  if (column?.label !== '操作') drillFromSummary(row, 'detail')
+}
+
+function drillFromMovement(row: StockMovementRow, target: 'detail' | 'logs') {
+  const filter = {
+    whType: movementTable.query.whType,
+    warehouseId: movementTable.query.warehouseId,
+    period: movementTable.query.period,
+  }
+  if (target === 'detail') drillToDetail(buildMovementDrill(row, 'detail', filter))
+  else drillToLogs(buildMovementDrill(row, 'logs', filter))
+}
+
+function onMovementRowClick(row: StockMovementRow, column: TableColumnCtx<StockMovementRow> | null) {
+  if (column?.label !== '操作') drillFromMovement(row, 'logs')
 }
 
 if (viewMode.value === 'logs') logTable.search()
@@ -345,12 +430,16 @@ const exporting = computed(() => {
 const cellLogVisible = ref(false)
 const cellLogTitle = ref('')
 const cellLogRows = ref<StockLogRow[]>([])
+const cellLogTotal = ref(0)
+const cellLogTarget = ref<{ warehouseId: string; skuCode: string } | null>(null)
 const cellLogLoading = ref(false)
 
 const cellRequest = useLatestRequest()
 async function openCellLogs(row: StockRow) {
   const read = cellRequest.begin()
   cellLogTitle.value = `${row.warehouseName} · ${row.skuCode} 库存日志`
+  cellLogTarget.value = { warehouseId: row.warehouseId, skuCode: row.skuCode }
+  cellLogTotal.value = 0
   cellLogVisible.value = true
   cellLogLoading.value = true
   try {
@@ -362,11 +451,19 @@ async function openCellLogs(row: StockRow) {
     }))
     if (!read.current()) return
     cellLogRows.value = res.list
+    cellLogTotal.value = res.total
   } catch (error) {
     if (read.current()) throw error
   } finally {
     if (read.current()) cellLogLoading.value = false
   }
+}
+
+function openFullCellLogs() {
+  const target = cellLogTarget.value
+  if (!target) return
+  cellLogVisible.value = false
+  drillToLogs({ keyword: target.skuCode, warehouseId: target.warehouseId, dateRange: null })
 }
 
 function goLogDoc(row: StockLogRow) {
@@ -422,14 +519,17 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
       </FilterBar>
 
       <el-table
+        ref="detailTableRef"
         v-loading="detailTable.loading.value"
         :data="detailTable.list.value"
         :row-key="stockRowKey"
         :row-class-name="detailRowClass"
         scrollbar-always-on
         :empty-text="detailTable.query.keyword || detailTable.query.warehouseId ? '没有符合条件的库存：换个仓库，或者清空筛选' : '这类仓库里还没有库存、也没有在途：采购入库、录期初库存后就有了'"
-        @row-click="openCellLogs"
+        @selection-change="(rows: StockRow[]) => (selectedStocks = rows)"
+        @row-click="onDetailRowClick"
       >
+        <el-table-column v-if="canAddDoc" type="selection" width="40" fixed="left" reserve-selection />
         <el-table-column label="仓库" width="190" fixed="left">
           <template #default="{ row }">
             {{ row.warehouseName }}
@@ -472,6 +572,14 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         :page-sizes="detailTable.pageSizes"
         :total="detailTable.total.value"
       />
+
+      <BatchBar v-if="canAddDoc" :rows="selectedStocks" :table="detailTableRef" unit="条">
+        <template #default="{ running }">
+          <el-button v-for="t in stockDocTypes" :key="t" size="small" :disabled="running" @click="openStockDoc(t)">
+            {{ INV_DOC_TYPE[t].label }}
+          </el-button>
+        </template>
+      </BatchBar>
     </template>
 
     <!-- 2. 按物料汇总视图 -->
@@ -486,8 +594,10 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         v-loading="summaryTable.loading.value"
         :data="summaryTable.list.value"
         row-key="materialSkuId"
+        row-class-name="clickable"
         scrollbar-always-on
         :empty-text="summaryTable.query.keyword ? '没有符合条件的物料' : '还没有库存，也没有在途的料'"
+        @row-click="onSummaryRowClick"
       >
         <el-table-column label="物料" min-width="240" fixed="left">
           <template #default="{ row }">
@@ -512,6 +622,12 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         </el-table-column>
         <el-table-column v-if="summaryCols.show.safety" label="最小库存" width="120" class-name="num" align="right">
           <template #default="{ row }">{{ row.safetyStock == null ? '—' : formatQty(row.safetyStock) }}</template>
+        </el-table-column>
+        <el-table-column label="操作" width="112" align="right" fixed="right" :show-overflow-tooltip="false">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="drillFromSummary(row as StockSummaryRow, 'detail')">明细</el-button>
+            <el-button link type="primary" @click.stop="drillFromSummary(row as StockSummaryRow, 'logs')">日志</el-button>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -545,8 +661,10 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         v-loading="movementTable.loading.value"
         :data="movementTable.list.value"
         row-key="materialSkuId"
+        row-class-name="clickable"
         scrollbar-always-on
         :empty-text="movementTable.query.keyword || movementTable.query.warehouseId ? '没有符合条件的物料：换个仓库、期间，或者清空筛选' : '这段时间里没有进出，期初也都是 0'"
+        @row-click="onMovementRowClick"
       >
         <el-table-column label="物料" min-width="240" fixed="left">
           <template #default="{ row }">
@@ -579,8 +697,14 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
             <template #default="{ row }">{{ partText((row as StockMovementRow)[p.key] as number) }}</template>
           </el-table-column>
         </template>
-        <el-table-column v-if="movementCols.show.closing" label="期末" width="134" class-name="num" align="right" fixed="right">
+        <el-table-column v-if="movementCols.show.closing" label="期末" width="110" class-name="num" align="right">
           <template #default="{ row }"><strong>{{ formatQty(row.closingQty) }}</strong></template>
+        </el-table-column>
+        <el-table-column label="操作" width="112" align="right" fixed="right" :show-overflow-tooltip="false">
+          <template #default="{ row }">
+            <el-button link type="primary" @click.stop="drillFromMovement(row as StockMovementRow, 'detail')">明细</el-button>
+            <el-button link type="primary" @click.stop="drillFromMovement(row as StockMovementRow, 'logs')">日志</el-button>
+          </template>
         </el-table-column>
       </el-table>
 
@@ -668,12 +792,42 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
           <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
         </el-table-column>
       </el-table>
+      <template #footer>
+        <div class="cell-log-foot">
+          <span v-if="cellLogTotal > cellLogRows.length" class="dim small">仅显示最近 {{ cellLogRows.length }} 条（共 {{ cellLogTotal }} 条）</span>
+          <span v-else />
+          <div class="cell-log-acts">
+            <el-button v-if="cellLogTarget" link type="primary" @click="openFullCellLogs">去库存日志看全部</el-button>
+            <el-button @click="cellLogVisible = false">关闭</el-button>
+          </div>
+        </div>
+      </template>
     </el-dialog>
+
+    <InvDocFormDialog
+      v-if="canAddDoc"
+      v-model="docFormVisible"
+      :doc-type="docFormType"
+      :initial-draft="docInitialDraft"
+      @saved="onStockDocSaved"
+    />
   </div>
 </template>
 
 <style scoped>
 .seek-pagination { display: flex; align-items: center; gap: 12px; }
+.cell-log-foot {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.cell-log-acts {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+}
 .small {
   font-size: 11.5px;
 }

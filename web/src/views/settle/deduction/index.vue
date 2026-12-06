@@ -1,7 +1,9 @@
 <script setup lang="ts">
-import { computed, onActivated, reactive, ref } from 'vue'
-import { ElMessage, type FormInstance, type FormRules } from 'element-plus'
+import { computed, nextTick, onActivated, reactive, ref } from 'vue'
+import { ElMessage, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { deductionApi } from '@/api/settle'
+import BatchBar from '@/components/BatchBar.vue'
+import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -16,6 +18,7 @@ import { useUserStore } from '@/stores/user'
 import { STATEMENT_STATUS, type DeductionRow } from '@/types/settle'
 import { formatDate, formatDateRange, formatDateTime, formatMoney } from '@/utils/format'
 import { confirmRemove } from '@/views/basic/common'
+import { canDeleteDeduction } from '../settleHelpers'
 
 /**
  * 扣款登记（/deductions，RFC 019 §5.2）：延期、质量问题这类要扣的钱，发生了就登记；月底生成对账单时按日期拉进去。
@@ -24,8 +27,11 @@ import { confirmRemove } from '@/views/basic/common'
  */
 const user = useUserStore()
 const canEdit = computed(() => user.hasPerm('settle:deduction:edit'))
+const companyName = ref<string | null>(null)
 const partnerName = ref<string | null>(null)
 const dates = ref<[string, string] | null>(null)
+const tableRef = ref<TableInstance>()
+const selected = ref<DeductionRow[]>([])
 
 const SETTLED_OPTIONS = [
   { label: '全部', value: '' },
@@ -35,11 +41,16 @@ const SETTLED_OPTIONS = [
 
 const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
   // 空值在这之前已经去掉了：「全部」到这里是 undefined，不能当成 false（只看没对账的）
-  normalize: ({ settledTab, ...rest }) => ({ ...rest, settled: settledTab ? settledTab === 'yes' : undefined }),
+  normalize: ({ settledTab, companyId, ...rest }) => ({
+    ...rest,
+    companyId: companyId || undefined,
+    settled: settledTab ? settledTab === 'yes' : undefined,
+  }),
   fetch: deductionApi.page,
   query: {
     keyword: '',
     settledTab: '' as '' | 'yes' | 'no',
+    companyId: undefined as string | null | undefined,
     partnerId: undefined as string | null | undefined,
     dateFrom: undefined as string | undefined,
     dateTo: undefined as string | undefined,
@@ -62,10 +73,21 @@ function onDates(val: [string, string] | null | undefined) {
 }
 
 const emptyText = computed(() =>
-  query.keyword.trim() || query.settledTab || query.partnerId || query.dateFrom
+  query.keyword.trim() || query.settledTab || query.companyId || query.partnerId || query.dateFrom
     ? '没有符合条件的扣款：清空筛选看全部'
     : '还没有登记扣款：延期、质量问题要扣钱的，点「登记扣款」；回货的次品生成对账单时自动扣，不用登记',
 )
+
+const batchActions: BatchAction<DeductionRow>[] = [
+  {
+    label: '删除',
+    perm: 'settle:deduction:edit',
+    danger: true,
+    can: canDeleteDeduction,
+    confirm: '删除后无法恢复，对账单里不会再扣这些钱。',
+    run: (r, o) => deductionApi.remove(r.id, r.companyId, o),
+  },
+]
 
 // ---------- 登记、改 ----------
 const visible = ref(false)
@@ -115,7 +137,7 @@ const afterToday = (d: Date) => {
   return s > todayStr()
 }
 
-async function save() {
+async function save(keepOpen = false) {
   await formRef.value?.validate()
   if (!form.companyId || !form.partnerId || !form.amount) return
   const body = {
@@ -127,8 +149,15 @@ async function save() {
     if (editing.value) await deductionApi.update(editing.value.id, { ...body, version: editing.value.version })
     else await deductionApi.create(body)
     ElMessage.success(editing.value ? '改好了' : `登记了：${form.partnerName ?? ''} ${formatMoney(form.amount)} 元`)
-    guard.markSaved()
-    visible.value = false
+    if (!editing.value && keepOpen) {
+      Object.assign(form, { amount: undefined, reason: '', refNo: '' })
+      await nextTick()
+      formRef.value?.clearValidate()
+      guard.markSaved()
+    } else {
+      guard.markSaved()
+      visible.value = false
+    }
     void load()
   } catch (e) {
     if (reloadOnConflict(e, () => { visible.value = false; void load() })) return
@@ -158,6 +187,9 @@ async function remove(row: DeductionRow) {
       <template #left>
         <el-segmented v-model="query.settledTab" :options="SETTLED_OPTIONS" @change="search" />
       </template>
+      <FilterItem label="主体" :text="query.companyId ? (companyName ?? '已选') : ''" @clear="query.companyId = undefined">
+        <CompanySelect v-model="query.companyId" v-model:label="companyName" clearable placeholder="全部主体" />
+      </FilterItem>
       <FilterItem label="供应商" :text="query.partnerId ? (partnerName ?? '已选') : ''" @clear="query.partnerId = undefined">
         <SupplierSelect v-model="query.partnerId" v-model:label="partnerName" clearable placeholder="全部供应商、加工厂" />
       </FilterItem>
@@ -166,7 +198,16 @@ async function remove(row: DeductionRow) {
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" row-key="id" scrollbar-always-on :empty-text="emptyText">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      row-key="id"
+      scrollbar-always-on
+      :empty-text="emptyText"
+      @selection-change="(rows: DeductionRow[]) => (selected = rows)"
+    >
+      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canDeleteDeduction" />
       <el-table-column label="日期" width="120" class-name="num" fixed="left">
         <template #default="{ row }">{{ formatDate(row.bizDate) }}</template>
       </el-table-column>
@@ -212,6 +253,16 @@ async function remove(row: DeductionRow) {
     <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
 
+    <BatchBar
+      v-if="canEdit"
+      :rows="selected"
+      :table="tableRef"
+      :actions="batchActions"
+      unit="笔"
+      :row-name="(r: DeductionRow) => `${r.partnerName} ${formatMoney(r.amount)} 元`"
+      @done="load"
+    />
+
     <el-dialog v-model="visible" :title="editing ? '改扣款' : '登记扣款'" width="min(560px, 94vw)" :before-close="guard.beforeClose">
       <el-form ref="formRef" class="form-grid" :model="form" :rules="rules" label-position="top">
         <el-form-item label="主体" prop="companyId">
@@ -235,7 +286,8 @@ async function remove(row: DeductionRow) {
       </el-form>
       <template #footer>
         <el-button @click="visible = false">取消</el-button>
-        <el-button type="primary" :loading="saving" @click="save">保存</el-button>
+        <el-button v-if="!editing" :loading="saving" @click="save(true)">保存并继续</el-button>
+        <el-button type="primary" :loading="saving" @click="save(false)">保存</el-button>
       </template>
     </el-dialog>
   </div>

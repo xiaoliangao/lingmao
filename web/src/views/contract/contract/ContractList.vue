@@ -1,7 +1,11 @@
 <script setup lang="ts">
 import { computed, onActivated, ref } from 'vue'
 import { useRouter } from 'vue-router'
+import { ElMessage, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { contractApi } from '@/api/contract'
+import BatchBar from '@/components/BatchBar.vue'
+import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
+import type { BatchAction } from '@/components/batchBar'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
@@ -12,6 +16,8 @@ import { useTable } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
 import { CONTRACT_SOURCE, CONTRACT_STATUS, type ContractRow, type ContractSource, type ContractStatus } from '@/types/contract'
 import { formatDate, formatDateRange, formatDateTime, formatMoney } from '@/utils/format'
+import { download } from '@/utils/request'
+import { canVoidContractRow, contractDownloadName } from './contractBatch'
 
 /**
  * 合同列表（RFC 020）：资料 › 合同的「合同」页签；供应商详情的「合同」页签也用它（传 supplierId，不显示供应商筛选和列）。
@@ -23,6 +29,12 @@ const props = defineProps<{ supplierId?: string; compact?: boolean }>()
 
 const router = useRouter()
 const user = useUserStore()
+const canEdit = computed(() => user.hasPerm('contract:contract:edit'))
+const tableRef = ref<TableInstance>()
+const batchRef = ref<{ run: (action: BatchAction<ContractRow>) => Promise<void> }>()
+const selected = ref<ContractRow[]>([])
+const voidVisible = ref(false)
+const downloadingId = ref<string | null>(null)
 
 const cols = useColumns(props.compact ? 'supplier-contracts' : 'contracts', [
   { key: 'company', label: '甲方（主体）' },
@@ -75,6 +87,45 @@ onActivated(() => {
   activated = true
 })
 
+function onRowClick(row: ContractRow, column: TableColumnCtx<ContractRow> | null) {
+  if (column?.type === 'selection' || column?.label === '操作') return
+  void router.push(`/contracts/${row.id}`)
+}
+
+async function downloadFile(row: ContractRow) {
+  if (!row.fileUrl || downloadingId.value) return
+  downloadingId.value = row.id
+  try {
+    await download(row.fileUrl, undefined, contractDownloadName(row))
+  } finally {
+    downloadingId.value = null
+  }
+}
+
+const voidableCount = computed(() => selected.value.filter(canVoidContractRow).length)
+const voidSkippedCount = computed(() => selected.value.length - voidableCount.value)
+const voidDesc = computed(() =>
+  `作废后合同失效，需要重出请到原单据重新生成。${voidSkippedCount.value ? `另外 ${voidSkippedCount.value} 份已作废，跳过。` : ''}`,
+)
+
+function openBatchVoid() {
+  if (!voidableCount.value) {
+    ElMessage.warning('选中的合同均已作废')
+    return
+  }
+  voidVisible.value = true
+}
+
+function confirmBatchVoid(reason: string) {
+  void batchRef.value?.run({
+    label: '作废',
+    perm: 'contract:contract:edit',
+    can: canVoidContractRow,
+    skipConfirm: true,
+    run: (r, o) => contractApi.void(r.id, { version: r.version, reason }, { ...o, companyId: r.companyId }),
+  })
+}
+
 defineExpose({ reload: load })
 </script>
 
@@ -100,8 +151,18 @@ defineExpose({ reload: load })
       </template>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText"
-      @row-click="(row: ContractRow) => router.push(`/contracts/${row.id}`)">
+    <el-table
+      ref="tableRef"
+      v-loading="loading"
+      :data="list"
+      row-key="id"
+      row-class-name="clickable"
+      scrollbar-always-on
+      :empty-text="emptyText"
+      @selection-change="(rows: ContractRow[]) => (selected = rows)"
+      @row-click="onRowClick"
+    >
+      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canVoidContractRow" />
       <el-table-column label="合同编号" prop="no" width="150" fixed="left" class-name="code" />
       <el-table-column label="类型" width="96">
         <template #default="{ row }">{{ CONTRACT_SOURCE[(row as ContractRow).sourceType].label }}</template>
@@ -124,15 +185,54 @@ defineExpose({ reload: load })
       <el-table-column v-if="cols.show.created" label="生成" width="190">
         <template #default="{ row }">{{ (row as ContractRow).createByName ?? '—' }} <span class="dim small">{{ formatDateTime((row as ContractRow).createTime) }}</span></template>
       </el-table-column>
-      <el-table-column label="状态" width="104" fixed="right">
+      <el-table-column label="状态" width="104">
         <template #default="{ row }">
           <StatusTag :tone="CONTRACT_STATUS[(row as ContractRow).status].tone">{{ CONTRACT_STATUS[(row as ContractRow).status].label }}</StatusTag>
+        </template>
+      </el-table-column>
+      <el-table-column label="操作" width="90" align="right" fixed="right" :show-overflow-tooltip="false">
+        <template #default="{ row }">
+          <el-button
+            v-if="(row as ContractRow).fileUrl"
+            link
+            type="primary"
+            :loading="downloadingId === (row as ContractRow).id"
+            :disabled="downloadingId !== null && downloadingId !== (row as ContractRow).id"
+            @click.stop="downloadFile(row as ContractRow)"
+          >
+            下载
+          </el-button>
+          <span v-else class="dim">—</span>
         </template>
       </el-table-column>
     </el-table>
 
     <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
+
+    <BatchBar
+      v-if="canEdit"
+      ref="batchRef"
+      :rows="selected"
+      :table="tableRef"
+      unit="份"
+      :row-name="(r: ContractRow) => r.no"
+      @done="load"
+    >
+      <template #default="{ running }">
+        <el-button size="small" :disabled="running" @click="openBatchVoid">作废</el-button>
+      </template>
+    </BatchBar>
+
+    <BatchReasonDialog
+      v-model="voidVisible"
+      :title="`作废 ${voidableCount} 份合同`"
+      :description="voidDesc"
+      label="作废原因"
+      placeholder="为什么作废，如：数量改了要重出"
+      confirm-text="作废"
+      @confirm="confirmBatchVoid"
+    />
   </div>
 </template>
 

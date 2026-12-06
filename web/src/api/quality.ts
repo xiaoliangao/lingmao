@@ -1,7 +1,7 @@
 import { http, snapshotRequestBody, type RequestOptions } from '@/utils/request'
 import type { PageResult } from '@/types/system'
 import type {
-  QcCreated, QcForm, QcKind, QcOrderOption, QcPendingRow, QcQuery, QcRow, QcSource, QcSupplierStat,
+  QcCreated, QcForm, QcKind, QcOrderOption, QcPendingQuery, QcPendingRow, QcQuery, QcRow, QcSource, QcSupplierStat,
 } from '@/types/quality'
 import type { PageParams } from './system'
 
@@ -15,7 +15,7 @@ export const qcApi = {
   /** 要 quality:inspection:list */
   page: (params: PageParams & QcQuery) => http.get<PageResult<QcRow>>(base, params),
   /** 待检：最近 30 天已审核还没验的采购入库、回货，加上返修完成等再验的回货 */
-  pending: (params: PageParams & { kind?: QcKind; companyId?: string; keyword?: string }) =>
+  pending: (params: PageParams & QcPendingQuery) =>
     http.get<PageResult<QcPendingRow>>(`${base}/pending`, params),
   /** 不合格、返修：尾期验货不合格还没返修完的 */
   reworks: () => http.get<QcRow[]>(`${base}/reworks`),

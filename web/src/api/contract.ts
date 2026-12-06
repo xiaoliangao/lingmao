@@ -28,7 +28,8 @@ export const contractApi = {
   sign: (id: string, body: { version: number; files: FileVO[]; signedDate?: string }) =>
     http.put<number>(`${base}/${id}/signed`, snapshotRequestBody(body)),
   /** 作废，reason 必填 */
-  void: (id: string, body: DocActionReq) => http.post<void>(`${base}/${id}/void`, snapshotRequestBody(body)),
+  void: (id: string, body: DocActionReq, options?: RequestOptions) =>
+    http.post<void>(`${base}/${id}/void`, snapshotRequestBody(body), options),
 }
 
 export const contractTemplateApi = {

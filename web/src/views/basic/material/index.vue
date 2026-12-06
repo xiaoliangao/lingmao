@@ -10,6 +10,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import DictSelect from '@/components/DictSelect.vue'
+import SupplierSelect from '@/components/SupplierSelect.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BatchBar from '@/components/BatchBar.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
@@ -29,10 +30,22 @@ const router = useRouter()
 const types = useDict('material_type')
 const units = useDict('unit')
 
+const defaultSupplierName = ref<string | null>(null)
+
 const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
-  normalize: ({ status, ...rest }) => ({ ...rest, status: statusParam(status) }),
+  normalize: ({ status, defaultSupplierId, ...rest }) => ({
+    ...rest,
+    defaultSupplierId: defaultSupplierId || undefined,
+    status: statusParam(status),
+  }),
   fetch: materialApi.page,
-  query: { keyword: '', categoryId: undefined as string | undefined, materialType: '', status: 1 as StatusFilter },
+  query: {
+    keyword: '',
+    categoryId: undefined as string | undefined,
+    materialType: '',
+    defaultSupplierId: undefined as string | null | undefined,
+    status: 1 as StatusFilter,
+  },
   exportUrl: '/api/materials/export',
   exportName: '物料.xlsx',
 })
@@ -67,7 +80,7 @@ function manageCategories() {
 }
 
 const emptyText = () => {
-  if (query.keyword || query.materialType) return '没有符合条件的物料'
+  if (query.keyword || query.materialType || query.defaultSupplierId) return '没有符合条件的物料'
   if (query.categoryId !== undefined) return '这个分类下没有物料'
   return query.status === 0 ? '没有停用的物料' : '还没有物料，新建一个或者从领猫导入'
 }
@@ -164,6 +177,9 @@ const importVisible = ref(false)
           </template>
           <FilterItem label="物料类型" :text="types.labelOf(query.materialType)" @clear="query.materialType = ''">
             <DictSelect v-model="query.materialType" type="material_type" clearable placeholder="全部类型" />
+          </FilterItem>
+          <FilterItem label="默认供应商" :text="query.defaultSupplierId ? (defaultSupplierName ?? '已选') : ''" @clear="query.defaultSupplierId = undefined">
+            <SupplierSelect v-model="query.defaultSupplierId" v-model:label="defaultSupplierName" clearable placeholder="全部供应商" />
           </FilterItem>
         </FilterBar>
 

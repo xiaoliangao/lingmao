@@ -31,6 +31,7 @@ import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
 import LineSelect from '@/components/LineSelect.vue'
 import { inList, useLastChoices } from '@/utils/lastChoices'
+import { applyBatchPriceToLine, countLinesNeedingPriceReason } from '../purchaseHelpers'
 const { canSeeCost } = useFieldAccess()
 const purchaseApi = bindCompanyApi(purchaseApiBase, () => savedCompanyId.value ?? head.companyId)
 
@@ -127,19 +128,24 @@ const skuPicking = ref(false)
 const stylePicking = ref(false)
 const guard = useUnsavedChanges(() => ({ head, lines: lines.value }))
 
-type BatchField = 'lineDueDate' | 'expectDate' | 'priceChangeReason'
+type BatchField = 'lineDueDate' | 'expectDate' | 'price' | 'priceChangeReason'
 const BATCH_FIELD_LABEL: Record<BatchField, string> = {
   lineDueDate: '行交期',
   expectDate: '预计到货',
+  price: '单价',
   priceChangeReason: '改价原因',
 }
 const batchDialog = reactive({
   visible: false,
   field: 'lineDueDate' as BatchField,
   dateValue: null as string | null,
+  priceValue: null as number | null,
   reasonValue: '',
 })
 const selectedChangedCount = computed(() => selectedLines.value.filter(priceChanged).length)
+const batchPriceNeedsReasonCount = computed(() =>
+  batchDialog.field === 'price' && canSeeCost.value ? countLinesNeedingPriceReason(selectedLines.value, batchDialog.priceValue) : 0,
+)
 
 function openBatchSet(field: BatchField) {
   if (!selectedLines.value.length) return
@@ -149,6 +155,7 @@ function openBatchSet(field: BatchField) {
   }
   batchDialog.field = field
   batchDialog.dateValue = null
+  batchDialog.priceValue = null
   batchDialog.reasonValue = ''
   batchDialog.visible = true
 }
@@ -156,6 +163,33 @@ function openBatchSet(field: BatchField) {
 async function applyBatchSet() {
   const field = batchDialog.field
   const label = BATCH_FIELD_LABEL[field]
+  if (field === 'price') {
+    const price = batchDialog.priceValue
+    if (price === null || price === undefined || price < 0) {
+      ElMessage.warning('先填单价')
+      return
+    }
+    const reason = batchDialog.reasonValue.trim()
+    if (batchPriceNeedsReasonCount.value > 0 && !reason) {
+      ElMessage.warning('和档案价不一样，要填改价原因')
+      return
+    }
+    batchDialog.visible = false
+    let count = 0
+    await batchRef.value?.run({
+      label: `设置${label}`,
+      skipConfirm: true,
+      keepSelection: true,
+      silentSuccess: true,
+      run: (row) => {
+        applyBatchPriceToLine(row, price, reason)
+        count++
+        return Promise.resolve()
+      },
+    })
+    if (count > 0) ElMessage.success(`已设置 ${count} 行的${label}，保存后生效`)
+    return
+  }
   if (field === 'priceChangeReason') {
     const reason = batchDialog.reasonValue.trim()
     if (!reason) {
@@ -194,6 +228,25 @@ async function applyBatchSet() {
     },
   })
   if (count > 0) ElMessage.success(value ? `已设置 ${count} 行的${label}，保存后生效` : `已清空 ${count} 行的${label}，保存后生效`)
+}
+
+async function batchRemoveLines() {
+  const picked = [...selectedLines.value]
+  if (!picked.length) return
+  try {
+    await ElMessageBox.confirm(`删掉这 ${picked.length} 行明细，点「保存」后生效。`, `删除 ${picked.length} 行`, {
+      confirmButtonText: '删除',
+      cancelButtonText: '取消',
+      confirmButtonClass: 'el-button--danger',
+    })
+  } catch {
+    return
+  }
+  const drop = new Set(picked.map((r) => r.materialSkuId))
+  lines.value = lines.value.filter((l) => !drop.has(l.materialSkuId))
+  lineTableRef.value?.clearSelection()
+  selectedLines.value = []
+  ElMessage.success(`已删除 ${picked.length} 行，保存后生效`)
 }
 
 const TYPE_OPTIONS = Object.entries(PURCHASE_TYPE_LABEL).map(([value, label]) => ({ value: value as PurchaseType, label }))
@@ -721,13 +774,17 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
         <template #before="{ running }">
           <el-button size="small" :disabled="running" @click="openBatchSet('lineDueDate')">设行交期</el-button>
           <el-button size="small" :disabled="running" @click="openBatchSet('expectDate')">设预计到货</el-button>
+          <el-button v-if="canSeeCost" size="small" :disabled="running" @click="openBatchSet('price')">设单价</el-button>
           <el-button v-if="canSeeCost" size="small" :disabled="running" @click="openBatchSet('priceChangeReason')">设改价原因</el-button>
+        </template>
+        <template #default="{ running }">
+          <el-button size="small" :disabled="running" @click="batchRemoveLines">删行</el-button>
         </template>
       </BatchBar>
     </div>
 
-    <el-dialog v-model="batchDialog.visible" :title="`批量设置${BATCH_FIELD_LABEL[batchDialog.field]}`" width="400px" append-to-body>
-      <p class="dim batch-tip">
+    <el-dialog v-model="batchDialog.visible" :title="`批量设置${BATCH_FIELD_LABEL[batchDialog.field]}`" width="420px" append-to-body>
+      <p v-if="batchDialog.field !== 'price'" class="dim batch-tip">
         <template v-if="batchDialog.field === 'priceChangeReason'">
           将应用到已选中的 {{ selectedChangedCount }} 个已改价行<template v-if="selectedLines.length > selectedChangedCount">，其余 {{ selectedLines.length - selectedChangedCount }} 行未改价将跳过</template>。
         </template>
@@ -735,8 +792,24 @@ const backTo = editing ? `/purchases/${id}` : copyFrom ? `/purchases/${copyFrom}
           将应用到已选中的 {{ selectedLines.length }} 行，留空表示清空。
         </template>
       </p>
+      <el-form v-if="batchDialog.field === 'price'" label-position="top" @submit.prevent="applyBatchSet">
+        <el-form-item label="单价" required>
+          <el-input-number
+            v-model="batchDialog.priceValue"
+            :min="0"
+            :precision="4"
+            :controls="false"
+            :value-on-clear="null"
+            placeholder="填写单价"
+            style="width: 100%"
+          />
+        </el-form-item>
+        <el-form-item v-if="batchPriceNeedsReasonCount > 0" :label="`改价原因（${batchPriceNeedsReasonCount} 行与档案价不同）`" required>
+          <el-input v-model="batchDialog.reasonValue" maxlength="100" clearable placeholder="填写改价原因" />
+        </el-form-item>
+      </el-form>
       <el-input
-        v-if="batchDialog.field === 'priceChangeReason'"
+        v-else-if="batchDialog.field === 'priceChangeReason'"
         v-model="batchDialog.reasonValue"
         maxlength="100"
         clearable

@@ -1,13 +1,15 @@
 <script setup lang="ts">
 import { computed, onActivated, onMounted, reactive, ref } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { ElMessage, ElMessageBox, type FormInstance, type FormRules } from 'element-plus'
+import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { statementApi as statementApiBase } from '@/api/settle'
+import BatchBar from '@/components/BatchBar.vue'
 import BlankState from '@/components/BlankState.vue'
 import DocLogList from '@/components/DocLogList.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import RecognizeDialog from '@/components/RecognizeDialog.vue'
+import { canEditCompareNote, filterStatementItems, isMissingStatementPrice } from '../settleHelpers'
 import { promptReason, showSilentError, todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useFileDrop } from '@/composables/useFileDrop'
@@ -45,7 +47,15 @@ const detail = ref<StatementDetail | null>(null)
 const notFound = ref(false)
 const theirFiles = ref<Attachment[]>([])
 const logRef = ref<InstanceType<typeof DocLogList>>()
+const itemTableRef = ref<TableInstance>()
 const selected = ref<StatementItem[]>([])
+const itemKeyword = ref('')
+const onlyMissingPrice = ref(false)
+const compareTableRef = ref<TableInstance>()
+const selectedCompare = ref<CompareRow[]>([])
+const compareNoteVisible = ref(false)
+const compareNoteForm = reactive({ note: '' })
+const compareNoteGuard = useUnsavedChanges(compareNoteForm, compareNoteVisible)
 const statementApi = bindCompanyApi(statementApiBase, () => detail.value?.companyId)
 
 const can = (a: StatementAction) => detail.value?.actions.includes(a) ?? false
@@ -64,7 +74,10 @@ async function load() {
     const mine = notesDirty.value ? { ...notes } : null
     detail.value = d
     theirFiles.value = files
+    itemTableRef.value?.clearSelection()
     selected.value = []
+    compareTableRef.value?.clearSelection()
+    selectedCompare.value = []
     Object.keys(notes).forEach((k) => delete notes[k])
     d.compare?.rows.forEach((r) => (notes[r.key] = r.note ?? ''))
     notesGuard.markSaved()
@@ -284,6 +297,34 @@ const compareRows = computed(() => {
   return onlyDiff.value ? rows.filter((r) => r.outcome !== 'MATCH') : rows
 })
 const diffCount = computed(() => detail.value?.compare?.rows.filter((r) => r.outcome !== 'MATCH').length ?? 0)
+const editableSelectedCompare = computed(() => selectedCompare.value.filter(canEditCompareNote))
+
+function openBatchCompareNote() {
+  if (!editableSelectedCompare.value.length) {
+    ElMessage.warning('选中的行都是一致的，不用填说明')
+    return
+  }
+  compareNoteForm.note = ''
+  compareNoteGuard.markSaved()
+  compareNoteVisible.value = true
+}
+
+function applyBatchCompareNote() {
+  const text = compareNoteForm.note.trim()
+  if (!text) {
+    ElMessage.warning('先填说明')
+    return
+  }
+  const targets = editableSelectedCompare.value
+  for (const row of targets) {
+    notes[row.key] = text
+  }
+  compareNoteGuard.markSaved()
+  compareNoteVisible.value = false
+  compareTableRef.value?.clearSelection()
+  selectedCompare.value = []
+  ElMessage.success(`已填入 ${targets.length} 处说明，点「保存说明」生效`)
+}
 /** 两边的数量：一眼看出是件数对不上还是单价对不上；两边都没数量就空着 */
 function qtyText(r: CompareRow): string {
   const t = r.their?.qty
@@ -332,7 +373,18 @@ const sourceLink = (it: StatementItem) =>
       ? docRoute({ type: 'PRODUCTION_RECEIPT', kind: null, id: it.sourceId, parentId: it.parentId })
       : docRoute({ type: 'INV_DOC', kind: it.sourceType === 'PURCHASE_RETURN' ? 'OUT' : 'IN', id: it.sourceId, parentId: null })
 const unitText = (it: StatementItem) => (it.unit ? units.labelOf(it.unit) : it.sourceType === 'PRODUCTION_RECEIPT' ? '件' : '')
-const missingPrice = (it: StatementItem) => it.sourceType !== 'DEDUCTION' && it.price == null
+const missingPrice = isMissingStatementPrice
+const missingPriceCount = computed(() => detail.value?.items.filter(missingPrice).length ?? 0)
+const filteredItems = computed(() =>
+  filterStatementItems(detail.value?.items ?? [], { keyword: itemKeyword.value, onlyMissingPrice: onlyMissingPrice.value }),
+)
+const itemFiltering = computed(() => Boolean(itemKeyword.value.trim() || onlyMissingPrice.value))
+const itemEmptyText = computed(() => {
+  if (detail.value?.items.length && itemFiltering.value) {
+    return onlyMissingPrice.value && !itemKeyword.value.trim() ? '没有缺单价的明细' : '没有符合条件的明细'
+  }
+  return '这张对账单没有明细：点「刷新」把这段时间里后来审核的单据加进来，或者作废'
+})
 const canRemove = computed(() => can('removeItems'))
 const diffText = (r: CompareRow) => (r.outcome === 'MATCH' ? '' : `${r.diffAmount > 0 ? '+' : ''}${formatMoney(r.diffAmount)}`)
 const headerSub = computed(() => {
@@ -380,12 +432,28 @@ const loadLogs = () => statementApiBase.logs(id)
 
         <section class="block">
           <div class="block-head">
-            <span>明细 {{ detail.items.length }} 行</span>
+            <span>
+              明细 {{ detail.items.length }} 行
+              <span v-if="itemFiltering" class="dim small">（筛出 {{ filteredItems.length }} 行）</span>
+            </span>
             <el-button v-if="canRemove && selected.length" size="small" @click="removeSelected">移出选中的 {{ selected.length }} 行</el-button>
+            <span class="grow" />
+            <el-checkbox v-if="detail.items.length" v-model="onlyMissingPrice" size="small">
+              只看缺单价<span v-if="missingPriceCount" class="danger">（{{ missingPriceCount }}）</span>
+            </el-checkbox>
+            <el-input
+              v-if="detail.items.length"
+              v-model="itemKeyword"
+              class="item-search"
+              size="small"
+              clearable
+              prefix-icon="Search"
+              placeholder="单号、送货单号、订单号、摘要"
+            />
           </div>
-          <el-table :data="detail.items" row-key="id" scrollbar-always-on
-            empty-text="这张对账单没有明细：点「刷新」把这段时间里后来审核的单据加进来，或者作废" @selection-change="selected = $event">
-            <el-table-column v-if="canRemove" type="selection" width="40" fixed="left" />
+          <el-table ref="itemTableRef" :data="filteredItems" row-key="id" scrollbar-always-on
+            :empty-text="itemEmptyText" @selection-change="selected = $event">
+            <el-table-column v-if="canRemove" type="selection" width="40" fixed="left" reserve-selection />
             <el-table-column label="类型" width="96">
               <template #default="{ row }">
                 <StatusTag :tone="STATEMENT_SOURCE[(row as StatementItem).sourceType].tone">{{ STATEMENT_SOURCE[(row as StatementItem).sourceType].label }}</StatusTag>
@@ -444,7 +512,22 @@ const loadLogs = () => statementApiBase.logs(id)
             <template v-if="diffCount">；还有 <b>{{ unexplained }}</b> 处没写说明（每处都写了才能确认）</template>
             <template v-if="notesDirty">；<span class="warn-text">改的说明还没保存</span></template>
           </p>
-          <el-table :data="compareRows" row-key="key" scrollbar-always-on :empty-text="onlyDiff ? '全部一致' : '对方的表里没有能比的行'">
+          <el-table
+            ref="compareTableRef"
+            :data="compareRows"
+            row-key="key"
+            scrollbar-always-on
+            :empty-text="onlyDiff ? '全部一致' : '对方的表里没有能比的行'"
+            @selection-change="(rows: CompareRow[]) => (selectedCompare = rows)"
+          >
+            <el-table-column
+              v-if="can('notes')"
+              type="selection"
+              width="40"
+              fixed="left"
+              reserve-selection
+              :selectable="canEditCompareNote"
+            />
             <el-table-column label="结果" width="168" fixed="left">
               <template #default="{ row }">
                 <StatusTag :tone="COMPARE_OUTCOME[(row as CompareRow).outcome].tone">{{ COMPARE_OUTCOME[(row as CompareRow).outcome].label }}</StatusTag>
@@ -491,6 +574,16 @@ const loadLogs = () => statementApiBase.logs(id)
               </template>
             </el-table-column>
           </el-table>
+          <BatchBar
+            v-if="can('notes')"
+            :rows="selectedCompare"
+            :table="compareTableRef"
+            unit="处"
+          >
+            <template #default="{ running }">
+              <el-button size="small" :disabled="running" @click="openBatchCompareNote">填说明</el-button>
+            </template>
+          </BatchBar>
         </section>
         <p v-else-if="can('compare')" class="dim small hint">
           对方发来 Excel 的对账单，点「上传对方对账单」或直接拖进来，自动比对（按单号、送货单号对，对不上的按日期和数量、金额找）。
@@ -571,6 +664,30 @@ const loadLogs = () => statementApiBase.logs(id)
         <el-button type="primary" :loading="dedSaving" @click="saveDeduction">加上</el-button>
       </template>
     </el-dialog>
+    <el-dialog
+      v-model="compareNoteVisible"
+      :title="`批量填说明（${editableSelectedCompare.length} 处）`"
+      width="min(460px, 94vw)"
+      append-to-body
+      :before-close="compareNoteGuard.beforeClose"
+    >
+      <el-form label-position="top" @submit.prevent="applyBatchCompareNote">
+        <el-form-item label="说明" required>
+          <el-input
+            v-model="compareNoteForm.note"
+            type="textarea"
+            :rows="3"
+            maxlength="255"
+            show-word-limit
+            placeholder="和对方谈的结果"
+          />
+        </el-form-item>
+      </el-form>
+      <template #footer>
+        <el-button @click="compareNoteVisible = false">取消</el-button>
+        <el-button type="primary" :disabled="!compareNoteForm.note.trim()" @click="applyBatchCompareNote">填入</el-button>
+      </template>
+    </el-dialog>
     <RecognizeDialog v-if="detail" v-model="recognizeVisible" :title="`识别对方的对账单：${detail.no}`" submit-text="用这个表比对"
       check-hint="对着原件改，第一行是表头。合计行留着也行，比的时候会跳过" :recognize="recognizeFiles" :submit="compareChecked"
       @done="onCompared" />
@@ -629,10 +746,15 @@ const loadLogs = () => statementApiBase.logs(id)
 
 .block-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 10px;
   margin-bottom: 8px;
   font-size: 13px;
+}
+
+.item-search {
+  width: 240px;
 }
 
 .grow {

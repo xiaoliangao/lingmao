@@ -196,6 +196,7 @@ export interface SupplierQuery {
   category?: string
   status?: SupplierStatus[]
   level?: string
+  productLine?: string
   buyerId?: string | null
   toApprove?: boolean
   missingCredit?: boolean
