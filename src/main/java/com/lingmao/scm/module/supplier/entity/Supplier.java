@@ -43,7 +43,7 @@ public class Supplier extends AuditEntity {
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private String creditCode;
 
-    /** 等级 A / B / C / D */
+    /** 等级 A / B / C / N（领猫的 N、A、B、C 级，用户 12-09 定） */
     private String level;
 
     /** 做哪几条品类线（字典 product_line 的 value，RFC 013 §2），至少一条：和我的线有交集才看得到；单据的线要在里面 */
@@ -58,9 +58,13 @@ public class Supplier extends AuditEntity {
     private String wechat;
     private String address;
 
-    /** ★ 字典 settle_method */
+    /** ★ 结算方式：什么时候付（月结、现结、货到付款、预付），字典 settle_method */
     @TableField(updateStrategy = FieldStrategy.NEVER)
     private String settleMethod;
+
+    /** ★ 付款方式：怎么付（银行转账、线上支付、现金、承兑），字典 pay_method（V79） */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private String payMethod;
 
     /** ★ 账期（天） */
     @TableField(updateStrategy = FieldStrategy.NEVER)

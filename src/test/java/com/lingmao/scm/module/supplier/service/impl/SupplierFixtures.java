@@ -67,6 +67,7 @@ final class SupplierFixtures {
         s.setContact("联系人甲");
         s.setPhone("13800000000");
         s.setSettleMethod("MONTHLY");
+        s.setPayMethod("TRANSFER");
         s.setCreditDays(30);
         s.setInvoiceType("SPECIAL");
         s.setTaxPct(new BigDecimal("13.00"));
@@ -88,6 +89,7 @@ final class SupplierFixtures {
         req.setContact(s.getContact());
         req.setPhone(s.getPhone());
         req.setSettleMethod(s.getSettleMethod());
+        req.setPayMethod(s.getPayMethod());
         req.setCreditDays(s.getCreditDays());
         req.setInvoiceType(s.getInvoiceType());
         req.setTaxPct(s.getTaxPct());

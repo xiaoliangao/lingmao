@@ -31,6 +31,8 @@ export interface SupplierRow {
   contact?: string | null
   phone?: string | null
   settleMethod: string | null
+  /** 付款方式（银行转账、线上支付……），字典 pay_method；结算方式管什么时候付，它管怎么付 */
+  payMethod: string | null
   creditDays: number | null
   taxPct: number | null
   buyerId: string | null
@@ -92,6 +94,8 @@ export interface SupplierDetail {
   wechat?: string | null
   address?: string | null
   settleMethod: string | null
+  /** 付款方式（银行转账、线上支付……），字典 pay_method；结算方式管什么时候付，它管怎么付 */
+  payMethod: string | null
   creditDays: number | null
   invoiceType: string | null
   taxPct: number | null
@@ -133,6 +137,8 @@ export interface SupplierForm {
   wechat?: string | null
   address?: string | null
   settleMethod: string | null
+  /** 付款方式（银行转账、线上支付……），字典 pay_method；结算方式管什么时候付，它管怎么付 */
+  payMethod: string | null
   creditDays: number | null
   invoiceType: string | null
   taxPct: number | null

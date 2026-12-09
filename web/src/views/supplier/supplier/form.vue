@@ -23,7 +23,7 @@ const { canSeeSupplierContact } = useFieldAccess()
  * 新建、编辑供应商（RFC 004 §12）：/suppliers/new、/suppliers/new/2、/suppliers/:id/edit。RFC 023 §2 从对话框改成整页，
  * 能并排开几个新建；一个地址一个页签（router/index.ts 的 DETAIL_ROUTES），id 在这里取一次。
  * 编码自动编、状态走准入审批和停用拉黑，都不在这里改。
- * 待准入以外的状态，★ 字段（全称、信用代码、结算、账期、发票、税率、银行三项）改了先挂起，另一个有准入权限的人批了才生效：
+ * 待准入以外的状态，★ 字段（全称、信用代码、结算、账期、付款方式、发票、税率、银行三项）改了先挂起，另一个有准入权限的人批了才生效：
  * 这些字段旁边标"改了要审批"。信用代码原来是空的，补上直接生效（11-15 用户定），不标。
  * 账号：没有 bank 权限的人只读（后端也不收）；有的人打开编辑时取一次全号填进来（会记一条"查看银行账号"的日志）
  */
@@ -46,7 +46,7 @@ function blank(): SupplierForm {
   return {
     name: '', shortName: '', creditCode: null, level: null, categories: [], productLines: [], goodAtIds: [],
     contact: null, phone: null, wechat: null, address: null,
-    settleMethod: null, creditDays: null, invoiceType: null, taxPct: null,
+    settleMethod: null, payMethod: null, creditDays: null, invoiceType: null, taxPct: null,
     bankName: null, bankAccount: null, bankAccountName: null, buyerId: null, remark: null,
   }
 }
@@ -54,7 +54,7 @@ function blank(): SupplierForm {
 const form = reactive<SupplierForm>(blank())
 const guard = useUnsavedChanges(form)
 const last = useLastChoices('supplier')
-const REMEMBERED = ['categories', 'productLines', 'level', 'settleMethod', 'invoiceType'] as const
+const REMEMBERED = ['categories', 'productLines', 'level', 'settleMethod', 'payMethod', 'invoiceType'] as const
 
 const rules: FormRules = {
   name: [{ required: true, message: '请填全称', trigger: 'blur' }],
@@ -75,7 +75,8 @@ const lineOptions = computed(() => {
 })
 const hiddenLines = computed(() => (editing.value?.productLines ?? []).filter((l) => !lines.canSee(l)).map((l) => lines.labelOf(l)).join('、'))
 
-const LEVELS = ['A', 'B', 'C', 'D']
+/** 等级：领猫的 N、A、B、C 级（用户 12-09 定，原来误写成 A–D） */
+const LEVELS = ['A', 'B', 'C', 'N']
 
 /** 关键字段改了要审批：编辑、而且不是待准入 */
 const gate = computed(() => editing.value !== null && editing.value.status !== 'PENDING_ADMIT')
@@ -125,7 +126,7 @@ async function open(detail?: SupplierDetail) {
       categories: [...detail.categories], goodAtIds: detail.goodAt.map((item) => item.id),
       productLines: detail.productLines.filter((l) => lines.canSee(l)),
       contact: detail.contact, phone: detail.phone, wechat: detail.wechat, address: detail.address,
-      settleMethod: detail.settleMethod, creditDays: detail.creditDays, invoiceType: detail.invoiceType, taxPct: detail.taxPct,
+      settleMethod: detail.settleMethod, payMethod: detail.payMethod, creditDays: detail.creditDays, invoiceType: detail.invoiceType, taxPct: detail.taxPct,
       bankName: detail.bankName, bankAccount: detail.bankAccount, bankAccountName: detail.bankAccountName,
       buyerId: detail.buyerId, remark: detail.remark,
     })
@@ -148,6 +149,7 @@ async function open(detail?: SupplierDetail) {
         v.every((x) => typeof x === 'string' && lines.options.value.some((o) => o.value === x)),
       level: inList(() => LEVELS),
       settleMethod: dictHas('settle_method'),
+      payMethod: dictHas('pay_method'),
       invoiceType: dictHas('invoice_type'),
     })
     values.categories = [...values.categories]
@@ -302,7 +304,7 @@ function onSaveCommand(cmd: string) {
         <span v-if="hiddenLines" class="dim hint">还做{{ hiddenLines }}：你看不到这条线，保存时原样留着</span>
       </el-form-item>
       <el-form-item label="等级">
-        <el-select v-model="form.level" clearable filterable placeholder="A–D">
+        <el-select v-model="form.level" clearable filterable placeholder="A、B、C、N">
           <el-option v-for="level in LEVELS" :key="level" :label="`${level} 级`" :value="level" />
         </el-select>
       </el-form-item>
@@ -352,6 +354,11 @@ function onSaveCommand(cmd: string) {
         <template #label>税率（%）<i v-if="gate" class="kmark">改了要审批</i></template>
         <el-input-number v-model="form.taxPct" :min="0" :max="100" :precision="2" :controls="false" align="left" class="num-input" placeholder="如 13" />
       </el-form-item>
+      <!-- 付款方式和银行三项放一起，都是"怎么付"；账号原来占一整行，现在和收款户名并排 -->
+      <el-form-item>
+        <template #label>付款方式<i v-if="gate" class="kmark">改了要审批</i></template>
+        <DictSelect v-model="form.payMethod" type="pay_method" clearable />
+      </el-form-item>
       <el-form-item v-if="canSeeBank">
         <template #label>开户行<i v-if="gate" class="kmark">改了要审批</i></template>
         <el-input v-model="form.bankName" maxlength="100" />
@@ -360,7 +367,7 @@ function onSaveCommand(cmd: string) {
         <template #label>收款户名<i v-if="gate" class="kmark">改了要审批</i></template>
         <el-input v-model="form.bankAccountName" maxlength="100" placeholder="一般和全称一样" />
       </el-form-item>
-      <el-form-item v-if="canSeeBank" class="full">
+      <el-form-item v-if="canSeeBank">
         <template #label>账号<i v-if="gate" class="kmark">改了要审批</i></template>
         <el-input
           v-model="form.bankAccount"

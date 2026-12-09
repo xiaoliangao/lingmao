@@ -39,6 +39,7 @@ const store = useUserStore()
 const tabs = useTabsStore()
 const categoryDict = useDict('supplier_category')
 const settleDict = useDict('settle_method')
+const payDict = useDict('pay_method')
 const invoiceDict = useDict('invoice_type')
 const certDict = useDict('cert_type')
 
@@ -523,6 +524,7 @@ onActivated(() => {
           <dt>微信</dt><dd>{{ supplier.wechat || '—' }}</dd>
           <dt>地址</dt><dd>{{ supplier.address || '—' }}</dd></template>
           <dt>结算</dt><dd>{{ settleText || '—' }}</dd>
+          <dt>付款方式</dt><dd>{{ payDict.labelOf(supplier.payMethod) || '—' }}</dd>
           <dt>发票</dt><dd>{{ invoiceText || '—' }}</dd>
           <template v-if="canSeeBank"><dt>开户行</dt><dd>{{ supplier.bankName || '—' }}</dd>
           <dt>账号</dt>

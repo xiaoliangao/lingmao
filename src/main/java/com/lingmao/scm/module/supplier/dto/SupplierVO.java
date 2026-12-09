@@ -31,6 +31,8 @@ public class SupplierVO {
     private String wechat;
     private String address;
     private String settleMethod;
+    /** 付款方式，字典 pay_method 的 value */
+    private String payMethod;
     private Integer creditDays;
     private String invoiceType;
     private BigDecimal taxPct;

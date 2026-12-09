@@ -93,6 +93,8 @@ class SupplierImportTest {
                 new DictOption("其他", "OTHER", 1)));
         lenient().when(dicts.options(SupplierDicts.SETTLE_METHOD)).thenReturn(List.of(
                 new DictOption("月结", "MONTHLY", 1), new DictOption("预付", "PREPAID", 1)));
+        lenient().when(dicts.options(SupplierDicts.PAY_METHOD)).thenReturn(List.of(
+                new DictOption("银行转账", "TRANSFER", 1), new DictOption("现金", "CASH", 1)));
         lenient().when(dicts.options(SupplierDicts.INVOICE_TYPE)).thenReturn(List.of(
                 new DictOption("专票", "SPECIAL", 1), new DictOption("普票", "GENERAL", 1)));
         AtomicLong ids = new AtomicLong(100);
@@ -112,7 +114,8 @@ class SupplierImportTest {
     /**
      * 规则：领猫的两张表能导。分类按 Q34 对照（面料 → 面料商，成品加工 → 成衣厂）；"是否冻结"为是的导成停用；
      * 主表没账户的从银行表取启用的、默认排序最前的那个；账号按 xlsx 里存的原文读（19 位不丢）；
-     * 导成合作中的记准入人；GYS 流水推到导入的最大号；对不上的等级、占位的发票类型、没用上的账户进提示
+     * 导成合作中的记准入人；GYS 流水推到导入的最大号；占位的发票类型、没用上的账户进提示。
+     * 等级 N 照导（领猫的 N、A、B、C 级）；"结算方式"填的是付款方式（领猫的现金、银行转账）导进付款方式、进提示
      */
     @Test
     void import_lingmaoTwoSheets_ok() throws IOException {
@@ -121,7 +124,7 @@ class SupplierImportTest {
         ImportResult result = service.importExcel(file(true,
                 new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料", "A级", "月结", "否",
                         "测试面料有限公司甲", "测试银行甲支行", new RawNumber(LONG_ACCOUNT), null, "***", "联系人甲", 13800000000L, "2025-01-01"},
-                new Object[]{"GYS0102", "测试成衣厂乙", "测试乙", null, "成品加工、辅料", "N级", "月结", "是",
+                new Object[]{"GYS0102", "测试成衣厂乙", "测试乙", null, "成品加工、辅料", "N级", "现金", "是",
                         null, null, null, "91000000MA0000001R", "专票", "联系人乙", null, null}), ACTIVE);
 
         assertThat(result.total()).isEqualTo(2);
@@ -138,7 +141,9 @@ class SupplierImportTest {
 
         Supplier second = inserted.get(1);
         assertThat(second.getStatus()).isEqualTo(DISABLED);
-        assertThat(second.getLevel()).isNull();
+        assertThat(second.getLevel()).isEqualTo("N");
+        assertThat(second.getSettleMethod()).isNull();
+        assertThat(second.getPayMethod()).isEqualTo("CASH");
         assertThat(second.getCreditCode()).isEqualTo("91000000MA0000001R");
         assertThat(second.getInvoiceType()).isEqualTo("SPECIAL");
         assertThat(second.getBankName()).isEqualTo("测试银行乙二");
@@ -150,7 +155,7 @@ class SupplierImportTest {
         assertThat(categories.getAllValues().get(0)).extracting(SupplierCategoryRow::getCategory).containsExactly("FABRIC");
         assertThat(categories.getAllValues().get(1)).extracting(SupplierCategoryRow::getCategory).containsExactly("GARMENT", "TRIM");
         verify(serialNoGenerator).raiseTo("GYS", 102);
-        assertThat(result.notes()).extracting(ImportError::column).contains("发票类型", "等级", "账号");
+        assertThat(result.notes()).extracting(ImportError::column).contains("发票类型", "结算方式", "账号").doesNotContain("等级");
     }
 
     /** 规则：选导成合作中，但没有准入权限 → 403，文件都不读 */

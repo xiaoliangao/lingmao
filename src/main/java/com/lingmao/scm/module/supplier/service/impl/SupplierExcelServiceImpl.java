@@ -143,9 +143,15 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
         columns.add(ExcelColumn.text("擅长类目", SupplierExcelRow::getGoodAt, SupplierExcelRow::setGoodAt)
                 .maxLength(500).note("按名称对品类，对不上的存进领猫附加属性"));
         columns.add(ExcelColumn.text("等级", SupplierExcelRow::getLevel, SupplierExcelRow::setLevel)
-                .maxLength(10).note("A、B、C、D，带\"级\"字也行"));
-        columns.add(ExcelColumn.choice("结算方式", options(SupplierDicts.SETTLE_METHOD),
-                SupplierExcelRow::getSettleMethod, SupplierExcelRow::setSettleMethod));
+                .maxLength(10).note("A、B、C、N，带\"级\"字也行"));
+        // 领猫的"结算方式"里填的多是银行转账、现金、承兑，其实是付款方式（用户 12-09）：这一列两个字典都认，
+        // 是付款方式的放进付款方式。所以是文字列，不是只认结算方式的选项列
+        columns.add(ExcelColumn.text("结算方式", SupplierExcelRow::getSettleMethod, SupplierExcelRow::setSettleMethod)
+                .maxLength(64).example("月结")
+                .note("可选：" + labels(SupplierDicts.SETTLE_METHOD) + "；填的是" + labels(SupplierDicts.PAY_METHOD)
+                        + "这种付款方式的，导进付款方式"));
+        columns.add(ExcelColumn.choice("付款方式", options(SupplierDicts.PAY_METHOD),
+                SupplierExcelRow::getPayMethod, SupplierExcelRow::setPayMethod));
         columns.add(ExcelColumn.text("是否指定", SupplierExcelRow::getDesignated, SupplierExcelRow::setDesignated).maxLength(100));
         columns.add(ExcelColumn.text("采购员", SupplierExcelRow::getBuyer, SupplierExcelRow::setBuyer)
                 .maxLength(50).note("填用户的显示名，对不上的留空"));
@@ -297,6 +303,8 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
         Set<String> existing = codes.isEmpty() ? Set.of() : Set.copyOf(supplierMapper.selectExistingCodes(codes));
         Map<String, String> categoryMap = categoryMap();
         Map<String, String> invoiceMap = dictMap(SupplierDicts.INVOICE_TYPE);
+        Map<String, String> settleMap = dictMap(SupplierDicts.SETTLE_METHOD);
+        Map<String, String> payMap = dictMap(SupplierDicts.PAY_METHOD);
         CategoryMatcher goodAt = new CategoryMatcher(goodAtCategories.enabled());
         Map<String, Long> buyers = userService.idsByNickname(lines.stream().map(l -> l.data().getBuyer())
                 .filter(Objects::nonNull).collect(Collectors.toSet()));
@@ -346,12 +354,12 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
             }
 
             String level = r.getLevel() == null ? null : r.getLevel().replace("级", "").strip().toUpperCase(Locale.ROOT);
-            if (level != null && !level.matches("[ABCD]")) {
-                notes.add(row, "等级", "的等级不是 A–D，没导", r.getLevel());
+            if (level != null && !level.matches("[ABCN]")) {
+                notes.add(row, "等级", "的等级不是 A、B、C、N，没导", r.getLevel());
                 level = null;
             }
             s.setLevel(level);
-            s.setSettleMethod(r.getSettleMethod());
+            settleAndPay(r, s, settleMap, payMap, main, notes, row);
 
             if (r.getBuyer() != null) {
                 s.setBuyerId(buyers.get(r.getBuyer()));
@@ -494,6 +502,30 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
     }
 
     /** 字典的显示文字、value → value，只要启用的 */
+    /**
+     * 结算方式一格：结算方式的名称或值放进结算方式；付款方式的（领猫导出的银行转账、现金、承兑）放进付款方式，
+     * 付款方式那一列另外填了的以那一列为准；两边都对不上的报错
+     */
+    private void settleAndPay(SupplierExcelRow r, Supplier s, Map<String, String> settleMap, Map<String, String> payMap,
+                              ExcelImport<SupplierExcelRow> main, Notes notes, int row) {
+        s.setPayMethod(r.getPayMethod());
+        String settle = r.getSettleMethod();
+        if (settle == null) {
+            return;
+        }
+        if (settleMap.containsKey(settle)) {
+            s.setSettleMethod(settleMap.get(settle));
+        } else if (payMap.containsKey(settle)) {
+            if (s.getPayMethod() == null) {
+                s.setPayMethod(payMap.get(settle));
+                notes.add(row, "结算方式", "的结算方式填的是付款方式，导进了付款方式，结算方式空着待补", settle);
+            }
+        } else {
+            main.error(row, "结算方式", "「" + settle + "」不在选项里，可选：" + labels(SupplierDicts.SETTLE_METHOD)
+                    + "；付款方式（" + labels(SupplierDicts.PAY_METHOD) + "）也认");
+        }
+    }
+
     private Map<String, String> dictMap(String type) {
         Map<String, String> map = new HashMap<>();
         for (DictOption option : dicts.options(type)) {
@@ -590,7 +622,8 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
         row.setProductLines(s.getProductLines() == null ? null : s.getProductLines().stream()
                 .map(l -> dicts.labelOf(LineScope.DICT_TYPE, l)).collect(Collectors.joining("、")));
         row.setLevel(s.getLevel());
-        row.setSettleMethod(s.getSettleMethod());
+        row.setSettleMethod(s.getSettleMethod() == null ? null : dicts.labelOf(SupplierDicts.SETTLE_METHOD, s.getSettleMethod()));
+        row.setPayMethod(s.getPayMethod());
         row.setBuyer(buyer);
         row.setFrozen(s.getStatus() == DISABLED ? "是" : "否");
         row.setCreditCode(s.getCreditCode());

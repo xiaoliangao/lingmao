@@ -14,7 +14,7 @@ import java.util.Objects;
 import java.util.Optional;
 
 /**
- * 供应商的九个关键字段（★，PRD §6.8.1、§6.8.2）：准入过的供应商改了要审批，待准入的直接改。
+ * 供应商的十个关键字段（★，PRD §6.8.1、§6.8.2）：准入过的供应商改了要审批，待准入的直接改。付款方式是 12-09 加的（V79）。
  * 原型的 SUP_KEY 漏了收款户名，这里照 PRD。顺序照 PRD 的字段表，改动清单、提示都按这个顺序。
  * <p>
  * 改动表里的值一律存成文字（ChangeItem），这里管文字和实体字段之间的来回：
@@ -25,6 +25,7 @@ enum SupplierKeyField {
     NAME("name", "全称", Supplier::getName),
     CREDIT_CODE("creditCode", "统一社会信用代码", Supplier::getCreditCode),
     SETTLE_METHOD("settleMethod", "结算方式", Supplier::getSettleMethod),
+    PAY_METHOD("payMethod", "付款方式", Supplier::getPayMethod),
     CREDIT_DAYS("creditDays", "账期", Supplier::getCreditDays),
     TAX_PCT("taxPct", "税率", Supplier::getTaxPct),
     INVOICE_TYPE("invoiceType", "发票类型", Supplier::getInvoiceType),

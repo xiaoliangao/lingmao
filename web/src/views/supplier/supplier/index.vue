@@ -28,6 +28,7 @@ const router = useRouter()
 const store = useUserStore()
 const categoryDict = useDict('supplier_category')
 const settleDict = useDict('settle_method')
+const payDict = useDict('pay_method')
 
 // ---------- 列表 ----------
 const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected: exportSelectedRows } = useTable({
@@ -63,7 +64,8 @@ const categoryOptions = computed(() => [
 ])
 
 const STATUS_OPTIONS = Object.entries(SUPPLIER_STATUS).map(([value, { label }]) => ({ value: value as SupplierStatus, label }))
-const LEVELS = ['A', 'B', 'C', 'D']
+/** 等级：领猫的 N、A、B、C 级（用户 12-09 定） */
+const LEVELS = ['A', 'B', 'C', 'N']
 
 /** "只看"里的三个开关：勾了是 true，没勾不发（undefined），后端不按它筛 */
 const FLAGS = [
@@ -301,6 +303,9 @@ async function exportSelected() {
       <el-table-column v-if="canSeeSupplierContact" prop="contact" label="联系人" width="90" />
       <el-table-column label="结算" width="110">
         <template #default="{ row }">{{ settleText(row as SupplierRow) }}</template>
+      </el-table-column>
+      <el-table-column label="付款方式" width="88">
+        <template #default="{ row }">{{ payDict.labelOf((row as SupplierRow).payMethod) }}</template>
       </el-table-column>
       <el-table-column prop="buyerName" label="负责采购员" width="100" />
       <el-table-column label="证照" width="150">

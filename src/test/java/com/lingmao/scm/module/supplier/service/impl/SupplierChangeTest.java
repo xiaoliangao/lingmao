@@ -125,6 +125,26 @@ class SupplierChangeTest {
         assertThat(result.pending()).containsExactly(new ChangeItem("creditDays", "账期", "30 天", "60 天"));
     }
 
+    /** 规则：付款方式（12-09 加的）和结算方式一样是关键字段：合作中的改了挂起审批，不直接生效 */
+    @Test
+    void update_active_payMethodPending() {
+        SupplierFixtures.loginAs(7, "edit");
+        Supplier current = SupplierFixtures.supplier(1, ACTIVE);
+        stubLoaded(current);
+        when(supplierMapper.update(any(Supplier.class), any())).thenReturn(1);
+        when(changeMapper.exists(any())).thenReturn(false);
+        SupplierSaveReq req = SupplierFixtures.reqOf(current);
+        req.setPayMethod("ONLINE");
+
+        SupplierSaveResult result = supplierService.update(1L, req);
+
+        ArgumentCaptor<SupplierChange> change = ArgumentCaptor.forClass(SupplierChange.class);
+        verify(changeMapper).insert(change.capture());
+        assertThat(change.getValue().getChanges()).containsExactly(new ChangeItem("payMethod", "付款方式", "TRANSFER", "ONLINE"));
+        assertThat(result.applied()).isEmpty();
+        assertThat(result.pending()).extracting(ChangeItem::field).containsExactly("payMethod");
+    }
+
     /** 规则：已经有一份待批的，再改关键字段被拒（1000），不插第二份 */
     @Test
     void update_secondPendingChange_rejected() {

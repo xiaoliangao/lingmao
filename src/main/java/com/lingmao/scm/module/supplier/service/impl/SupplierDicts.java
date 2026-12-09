@@ -26,6 +26,7 @@ class SupplierDicts {
 
     static final String SUPPLIER_CATEGORY = "supplier_category";
     static final String SETTLE_METHOD = "settle_method";
+    static final String PAY_METHOD = "pay_method";
     static final String INVOICE_TYPE = "invoice_type";
     static final String CERT_TYPE = "cert_type";
 

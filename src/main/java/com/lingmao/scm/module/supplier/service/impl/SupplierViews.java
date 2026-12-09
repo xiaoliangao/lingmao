@@ -43,6 +43,7 @@ class SupplierViews {
         }
         return switch (key) {
             case SETTLE_METHOD -> dicts.labelOf(SupplierDicts.SETTLE_METHOD, value);
+            case PAY_METHOD -> dicts.labelOf(SupplierDicts.PAY_METHOD, value);
             case INVOICE_TYPE -> dicts.labelOf(SupplierDicts.INVOICE_TYPE, value);
             case TAX_PCT -> value + "%";
             case CREDIT_DAYS -> value + " 天";

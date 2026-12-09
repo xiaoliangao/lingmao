@@ -20,8 +20,10 @@ public class SupplierExcelRow {
     private String goodAtTop;
     private String goodAt;
     private String level;
-    /** 结算方式（字典 value） */
+    /** 结算方式：写的文字；领猫导出的"银行转账、现金、承兑"其实是付款方式，导入时放进付款方式 */
     private String settleMethod;
+    /** 付款方式（字典 value） */
+    private String payMethod;
     private String designated;
     private String buyer;
     private String frozen;

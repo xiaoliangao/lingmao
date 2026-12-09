@@ -36,7 +36,7 @@ public class SupplierSaveReq {
     @Size(max = 40, message = "统一社会信用代码是 18 位")
     private String creditCode;
 
-    @Pattern(regexp = "^[ABCD]?$", message = "等级只能是 A、B、C、D")
+    @Pattern(regexp = "^[ABCN]?$", message = "等级只能是 A、B、C、N")
     private String level;
 
     @NotEmpty(message = "至少选一个分类")
@@ -62,9 +62,13 @@ public class SupplierSaveReq {
     @Size(max = 255, message = "地址最多 255 个字")
     private String address;
 
-    /** 字典 settle_method */
+    /** 结算方式：什么时候付，字典 settle_method 的 value（月结 MONTHLY、现结 SPOT……） */
     @Size(max = 64, message = "结算方式不对")
     private String settleMethod;
+
+    /** 付款方式：怎么付，字典 pay_method 的 value（银行转账 TRANSFER、线上支付 ONLINE……） */
+    @Size(max = 64, message = "付款方式不对")
+    private String payMethod;
 
     @Min(value = 0, message = "账期不能是负数")
     @Max(value = 3650, message = "账期最多 3650 天")

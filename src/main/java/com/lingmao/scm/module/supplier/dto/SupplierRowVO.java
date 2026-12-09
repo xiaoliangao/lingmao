@@ -26,6 +26,8 @@ public class SupplierRowVO {
     private String contact;
     private String phone;
     private String settleMethod;
+    /** 付款方式，字典 pay_method 的 value */
+    private String payMethod;
     private Integer creditDays;
     private BigDecimal taxPct;
     private Long buyerId;

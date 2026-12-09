@@ -395,6 +395,7 @@ public class SupplierServiceImpl implements SupplierService {
         s.setName(trim(req.getName()));
         s.setCreditCode(CreditCode.normalize(req.getCreditCode()));
         s.setSettleMethod(trim(req.getSettleMethod()));
+        s.setPayMethod(trim(req.getPayMethod()));
         s.setCreditDays(req.getCreditDays());
         s.setInvoiceType(trim(req.getInvoiceType()));
         s.setTaxPct(req.getTaxPct());
@@ -421,6 +422,8 @@ public class SupplierServiceImpl implements SupplierService {
         }
         dicts.check(SupplierDicts.SETTLE_METHOD, target.getSettleMethod(),
                 current == null ? null : current.getSettleMethod(), "结算方式");
+        dicts.check(SupplierDicts.PAY_METHOD, target.getPayMethod(),
+                current == null ? null : current.getPayMethod(), "付款方式");
         dicts.check(SupplierDicts.INVOICE_TYPE, target.getInvoiceType(),
                 current == null ? null : current.getInvoiceType(), "发票类型");
         dicts.checkAll(SupplierDicts.SUPPLIER_CATEGORY, categories, currentCategories, "分类");
