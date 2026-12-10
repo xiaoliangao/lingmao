@@ -136,4 +136,10 @@ export const styleApi = {
   removeSku: (id: string, skuId: string, options?: RequestOptions) => http.delete<void>(`${base}/${id}/skus/${skuId}`, options),
   enableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/skus/${skuId}/enable`, undefined, options),
   disableSku: (id: string, skuId: string, options?: RequestOptions) => http.post<void>(`${base}/${id}/skus/${skuId}/disable`, undefined, options),
+  /**
+   * 一步换尺码组（RFC 033 §3.1，上传工艺单认出尺码组不对时用）：一个事务里删掉全部 SKU、换尺码组、按启用的颜色重新生成 SKU，
+   * 每个颜色原来几个 SKU 价格都一样的照带。要 style:style:edit 和 style:style:remove。
+   * 有 SKU 删不掉（下过单、有库存）整个不换，回 1000 说原因；返回新生成了几个 SKU
+   */
+  switchSizeGroup: (id: string, sizeGroupId: string) => http.post<number>(`${base}/${id}/switch-size-group`, { sizeGroupId }),
 }

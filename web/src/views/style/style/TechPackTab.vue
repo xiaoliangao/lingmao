@@ -442,6 +442,8 @@ function buildSaveForm(): TechPackSaveForm {
       skus: b.skus.map((sk) => ({ colorId: sk.colorId, sizeCode: sk.sizeCode, materialSkuId: sk.materialSkuId, refPrice: sk.refPrice })),
     })),
     files: draft.files,
+    // 工艺单（RFC 033）页面接上之前不动
+    craft: null,
     // 未载入核价时不构造它；无权限时请求层完全省略 cost，服务器保留既有值。
     cost: canSeeCost.value && costDraftPackId.value === d.id
       ? {

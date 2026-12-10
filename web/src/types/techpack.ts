@@ -2,6 +2,7 @@
 // 字段名照数据库设计 §9 的列名转 camelCase；可能为 null 的地方都写了。用量、单价、金额是后端的 BigDecimal，到前端是 JSON 数字
 import type { Attachment, StatusTone } from '@/types/biz'
 import type { ColorOption, EnableStatus, MaterialSource } from '@/types/basic'
+import type { FileVO } from '@/types/system'
 
 // ---------------------------------------------------------------- 枚举和叫法
 
@@ -66,17 +67,21 @@ export const COST_MODE: Record<CostMode, string> = {
 }
 
 /**
- * 工艺单页签的文件分组（biz_attachment.category，RFC 011 §2）：工艺单、纸样和其他、导入的 BOM 表。
- * 顺序就是页面上的顺序；types 是这一组收的扩展名（后端同样查一遍）
+ * 工艺单页签的文件分组（biz_attachment.category，RFC 011 §2、RFC 033 §5）：导入的工艺单、纸样和其他、导入的 BOM 表、工艺图。
+ * 顺序就是页面上的顺序；types 是这一组收的扩展名（后端同样查一遍）。
+ * CRAFT_SHEET 12-10 起叫"导入的工艺单"（上传工艺单 Excel 认尺寸表时自动加，以前传的文件照旧在里面）；
+ * CRAFT_IMAGE 工艺图只收图片，画在尺寸表下面（CraftImages），不在文件那几组里
  */
-export type PackFileCategory = 'CRAFT_SHEET' | 'PATTERN' | 'BOM_SOURCE'
+export type PackFileCategory = 'CRAFT_SHEET' | 'PATTERN' | 'BOM_SOURCE' | 'CRAFT_IMAGE'
 
 const SHEET_TYPES = ['xls', 'xlsx', 'pdf', 'jpg', 'jpeg', 'png', 'webp']
+export const IMAGE_TYPES = ['jpg', 'jpeg', 'png', 'webp']
 
 export const PACK_FILE_GROUPS: { category: PackFileCategory; label: string; types: string[] }[] = [
-  { category: 'CRAFT_SHEET', label: '工艺单', types: SHEET_TYPES },
+  { category: 'CRAFT_SHEET', label: '导入的工艺单', types: SHEET_TYPES },
   { category: 'PATTERN', label: '纸样和其他', types: [...SHEET_TYPES, 'prj', 'plt'] },
   { category: 'BOM_SOURCE', label: '导入的 BOM 表', types: SHEET_TYPES },
+  { category: 'CRAFT_IMAGE', label: '工艺图', types: IMAGE_TYPES },
 ]
 
 /** 一组最多挂几个 */
@@ -291,6 +296,221 @@ export interface PackFileForm {
   size: number
 }
 
+// ---------------------------------------------------------------- 工艺单：尺寸表、工艺说明（RFC 033）
+
+/**
+ * 工艺说明的段落（tp_craft_text.section）。包装方式不在这里（packingMode，字典 packing_mode）。
+ * own：本款填的，没有公司标准；其余默认用公司标准，这一款不一样才改
+ */
+export type CraftSection =
+  | 'CUT' | 'SEW' | 'DETAIL' | 'QUALITY' | 'BUTTON' | 'PRESS' | 'LABEL' | 'LABEL_POS' | 'HEAT_LABEL' | 'PACK_NOTE' | 'NOTE'
+
+export const CRAFT_SECTIONS: { section: CraftSection; label: string; own?: boolean }[] = [
+  { section: 'CUT', label: '裁剪要求' },
+  { section: 'SEW', label: '缝制要求' },
+  { section: 'DETAIL', label: '部位工艺细则', own: true },
+  { section: 'QUALITY', label: '做工品质' },
+  { section: 'BUTTON', label: '锁钉要求' },
+  { section: 'PRESS', label: '整烫说明' },
+  { section: 'LABEL', label: '缝制唛' },
+  { section: 'LABEL_POS', label: '洗唛位置', own: true },
+  { section: 'HEAT_LABEL', label: '烫标' },
+  { section: 'PACK_NOTE', label: '包装说明', own: true },
+  { section: 'NOTE', label: '注意' },
+]
+
+/**
+ * 导出的第 2、3 页怎么排（照甲方原来的工艺单，RFC 033 §4.1）：一页几组，一组左边一个组名、右边几项。
+ * PACK 是包装方式（packingMode），其余是 CraftSection。页面上的工艺说明也照这个分块
+ */
+export const CRAFT_PAGES: { title: string; groups: { label: string; items: (CraftSection | 'PACK')[] }[] }[] = [
+  { title: '车间缝制', groups: [
+    { label: '车间缝制 / 裁剪', items: ['CUT', 'SEW', 'DETAIL', 'QUALITY'] },
+    { label: '注意', items: ['NOTE'] },
+  ] },
+  { title: '后道', groups: [
+    { label: '锁钉 / 后道', items: ['BUTTON', 'PRESS'] },
+    { label: '洗唛 / 烫标', items: ['LABEL', 'LABEL_POS', 'HEAT_LABEL'] },
+    { label: '包装', items: ['PACK', 'PACK_NOTE'] },
+    { label: '注意', items: ['NOTE'] },
+  ] },
+]
+
+/**
+ * 尺寸表的一行：一个部位（tp_size_chart_row + tp_size_chart_value）。
+ * 公差：tolPlus 往上、tolMinus 往下，都是正数；上下一样两个数相同（显示 ±1）；没写两个都是 null。
+ * 输入、显示的写法见 views/style/style/craftTol.ts
+ */
+export interface SizeChartRow {
+  /** 部位，1–32 个字，一张表里不重复 */
+  part: string
+  tolPlus: number | null
+  tolMinus: number | null
+  /** 测量方法，最多 100 字 */
+  method: string | null
+  /** 尺码 → 数（cm，最多两位小数，0–1000）或 '/'（这个码没有这个部位）。没填的码不出现 */
+  values: Record<string, number | '/'>
+  /** 拆开过的码：和前一个码数一样也不合成一格（RFC 033 §3.5）。前一个码指尺码组顺序里的前一个 */
+  splits: string[]
+}
+
+/** 工艺说明的一段 */
+export interface CraftText {
+  section: CraftSection
+  content: string
+  /**
+   * true：这一款用公司标准，content 是标准的字（草稿给现在的标准，生效版给生效时存下的）；
+   * false：本款填的、本款改过的。本款填的段（own）总是 false
+   */
+  standard: boolean
+}
+
+/** 资料包详情里的工艺单 */
+export interface CraftContent {
+  /** 按排的顺序 */
+  sizeChart: SizeChartRow[]
+  /** 11 段都给，按 CRAFT_SECTIONS 的顺序；没写的 content 是 '' */
+  texts: CraftText[]
+  /** 包装方式，字典 packing_mode 的值；没选是 null */
+  packingMode: string | null
+  /** 用的公司标准是哪天改的（草稿是现在的，生效版是生效时的）；没设过公司标准是 null */
+  standardTime: string | null
+}
+
+/** 保存时发的工艺单。null = 不动（老页面） */
+export interface CraftForm {
+  /** 整张覆盖。尺码要在款式的尺码组里（不在的 1000 列出来）；最多 60 行 */
+  sizeChart: SizeChartRow[]
+  /** 只发本款填的、本款改过的段；用标准的不发。和现在的公司标准一字不差的，后端当成用标准、不存。每段最多 4000 字 */
+  texts: { section: CraftSection; content: string }[]
+  packingMode: string | null
+}
+
+/** 加部位的下拉：以前工艺单里用过的部位（GET /api/tech-packs/size-parts），方法、公差取最近一次用的 */
+export interface SizePartOption {
+  name: string
+  method: string | null
+  tolPlus: number | null
+  tolMinus: number | null
+  /** 用过的款数，下拉按它排 */
+  styleCount: number
+}
+
+/** 新草稿的尺寸表空着时，照同品类上一款带部位（GET /api/tech-packs/{id}/size-parts-suggest；没有是 null） */
+export interface SizePartSuggest {
+  styleId: string
+  styleCode: string
+  /** 那一款的品类（本品类没有、往上一级找到的写上一级） */
+  categoryName: string
+  /** 只有部位、方法、公差，values 是空的 */
+  rows: SizeChartRow[]
+}
+
+// ---------------------------------------------------------------- 从工艺单 Excel 认（POST /api/tech-packs/{id}/craft-import）
+
+/** 认出来的那一栏的一条：ok 打勾、info 灰点、warn 琥珀 */
+export interface CraftImportNote {
+  level: 'ok' | 'info' | 'warn'
+  text: string
+}
+
+/** 文件里一张像尺寸表的表 */
+export interface CraftImportTable {
+  index: number
+  /** 在哪一页（sheet 名）、哪里：「尺寸标准指示」第 4 行是尺码（尺码横排） */
+  where: string
+  /** 表上方标题里的款号，没有是 null（同一页并排着另一款的表时靠它分） */
+  code: string | null
+}
+
+/**
+ * 认出来的尺码组（RFC 033 §3.1）。表里的码先规整再比：全角半角、大小写、空格；2XL = XXL、3XL = XXXL、4XL = XXXXL。
+ * MATCH：都在款式的尺码组里；OTHER_GROUP：有不在里面的码，找到了装得下的尺码组（码一样的优先，其次多出来的最少）；
+ * NO_GROUP：一个尺码组都装不下
+ */
+export interface CraftSizeGroupMatch {
+  status: 'MATCH' | 'OTHER_GROUP' | 'NO_GROUP'
+  /** 表里的码，按表里的顺序，写法照款式尺码组的（对得上的）或规整过的（对不上的） */
+  sizes: string[]
+  /** 不在款式尺码组里的码：页面上标红"不在尺码组里"，保存时不存 */
+  extra: string[]
+  /** OTHER_GROUP：对上的尺码组 */
+  groupId: string | null
+  groupName: string | null
+  /** 款式能一步换成这个尺码组：有 style:style:edit 和 style:style:remove。真换的时候 SKU 删不掉（下过单）还是 1000 */
+  canSwitch: boolean
+  /** NO_GROUP：有 basic:basics:add，能"用这些码建尺码组" */
+  canCreate: boolean
+  /** 建尺码组时带的基码：表里标了"基码"的那个，没标取中间那个 */
+  baseSize: string | null
+}
+
+/** 认出来的一行。values、splits 的意思和 SizeChartRow 一样（values 的键是款式尺码组的写法，extra 的码照原样） */
+export interface CraftImportRow extends SizeChartRow {
+  /** 从合并单元格读出来的码 */
+  merged: string[]
+  /** 号型同身高、空着，沿用了上一码的码（页面上浅色标） */
+  filled: string[]
+  /** 读不出来的格子：码 → 原样的字（不进 values） */
+  bad: Record<string, string>
+  /** 公差格原样的字；读不出来时 tolPlus、tolMinus 是 null、tolBad 是 true */
+  tolText: string | null
+  tolBad: boolean
+}
+
+/** 认的结果：只解析、不写库。页面把它填进草稿（保存才算数），能撤销 */
+export interface CraftImport {
+  fileName: string
+  /** 认出来的那一栏，按顺序显示 */
+  notes: CraftImportNote[]
+  /** 文件里像尺寸表的几张（至少 3 个数的） */
+  tables: CraftImportTable[]
+  /** 用的是 tables 里的第几张；一张都没认出来是 null（notes 里说为什么），这时 sizeChart 是空的 */
+  table: number | null
+  /** 表里的方向：H 尺码横排、V 尺码竖排（页面上怎么排照款式的码数，不照它） */
+  direction: 'H' | 'V' | null
+  /** 表上的款号、款式名称（没有取文件名里的），和这一款对不上时 notes 里有一条 warn */
+  code: string | null
+  name: string | null
+  sizeGroup: CraftSizeGroupMatch
+  sizeChart: CraftImportRow[]
+  /** 认出来的段落（没认出来的段不在里面）；standard = 和现在的公司标准一字不差 */
+  texts: CraftText[]
+  /** 包装方式（"平铺""挂装"后面打了 √ 的），字典值；没有是 null */
+  packingMode: string | null
+}
+
+// ---------------------------------------------------------------- 公司标准（GET / PUT /api/craft-standard）
+
+export interface CraftStandard {
+  /** 有标准的 8 段（CRAFT_SECTIONS 里不是 own 的），按顺序；没写的 content 是 '' */
+  texts: { section: CraftSection; content: string }[]
+  /** 标题格式：{yy} 款式年份后两位、{season} 季节的名字；默认 "{yy}{season}工艺单" */
+  titleFormat: string
+  /** 导出时每页标题左边的 logo */
+  logo: FileVO | null
+  /** 测量方法、用针与针距两份参考文件（不进导出，工厂要的话从这里下载） */
+  refMeasure: FileVO | null
+  refNeedle: FileVO | null
+  updateByName: string | null
+  /** 没设过是 null */
+  updateTime: string | null
+}
+
+export interface CraftStandardForm {
+  texts: { section: CraftSection; content: string }[]
+  titleFormat: string
+  logo: FileVO | null
+  refMeasure: FileVO | null
+  refNeedle: FileVO | null
+}
+
+/** 从一份工艺单 Excel 取公司标准（POST /api/craft-standard/from-excel）：各段文字；不写库，看过再保存 */
+export interface CraftStandardFromExcel {
+  texts: { section: CraftSection; content: string }[]
+  notes: CraftImportNote[]
+}
+
 /** GET /api/tech-packs/{id}：一个版本的单头、物料清单、工艺单文件。核价另取（要看成本的权限） */
 export interface TechPackDetail {
   /** 物料清单能从照片、PDF 识别（AI 功能开着、配了识别模型，RFC 023 §3）：导入对话框里多一个"传照片、PDF" */
@@ -326,6 +546,8 @@ export interface TechPackDetail {
   bomItems: BomItem[]
   /** 工艺单页签的文件，按组（PACK_FILE_GROUPS 的顺序）、组里按排的顺序 */
   files: PackFile[]
+  /** 工艺单：尺寸表、工艺说明、包装方式（RFC 033） */
+  craft: CraftContent
   /** 单件成本（和核价页签的合计一样）。没有看成本权限时字段省略，页面不显示 */
   unitCost?: number | null
   actions: TechPackAction[]
@@ -438,14 +660,25 @@ export interface TechPackSaveForm {
   bomItems: BomItemForm[]
   /** 工艺单页签的全部文件，按组整组替换；放错组、一组超过 20 个回 1000 */
   files: PackFileForm[]
+  /** 工艺单（RFC 033）。null = 不动 */
+  craft: CraftForm | null
   /** 核价的手填部分。null = 这次不动核价（没有看成本权限的人省略该字段）；有权限的人发整份 */
   cost: TechPackCostForm | null
 }
 
-/** 生效没通过（1000）时 data 里的一条：row 是物料清单第几行（从 1 起），0 说的是整个资料包（如"V2 起要写本版说明"） */
+/**
+ * 生效前检查、生效没通过（1000）时 data 里的一条：row 是物料清单第几行（从 1 起），0 说的是整个资料包（如"V2 起要写本版说明"）。
+ * 工艺单的几条（RFC 033 §3.4）是提醒，blocking = false，不拦生效、生效接口的 1000 里没有它们
+ */
 export interface PublishProblem {
   row: number
   message: string
+  /** BOM_ROW 物料清单的行或整版（row）；SIZE_CHART 尺寸表（size 是哪个码，null 是整张表）；CRAFT_TEXT 工艺说明（section 是哪一段） */
+  kind: 'BOM_ROW' | 'SIZE_CHART' | 'CRAFT_TEXT'
+  /** false：提醒，不拦生效 */
+  blocking: boolean
+  size: string | null
+  section: CraftSection | null
 }
 
 // ---------------------------------------------------------------- 从 BOM 表导入（POST /api/tech-packs/{id}/bom-import）

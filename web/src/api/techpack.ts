@@ -1,9 +1,10 @@
-import { http, upload, type RequestOptions } from '@/utils/request'
+import { download, http, upload, type RequestOptions } from '@/utils/request'
 import type { DictOption, FileVO, PageResult } from '@/types/system'
 import type { OcrTask } from '@/types/ocr'
 import type { DocLog } from '@/types/biz'
 import type {
-  BomDefault, BomDefaultReq, BomImport, ExcelBook, PackFile, PublishProblem, StyleCostQuery, StyleCostRow,
+  BomDefault, BomDefaultReq, BomImport, CraftImport, CraftStandard, CraftStandardForm, CraftStandardFromExcel, ExcelBook,
+  PackFile, PublishProblem, SizePartOption, SizePartSuggest, StyleCostQuery, StyleCostRow,
   TechPackCost, TechPackDetail, TechPackOverview, TechPackSaveForm,
 } from '@/types/techpack'
 import type { PageParams } from './system'
@@ -72,6 +73,31 @@ export const techPackApi = {
   files: (id: string) => http.get<PackFile[]>(`${base}/${id}/files`),
   /** 工艺单页签上一个 Excel 的表格数据。不是 Excel 回 1000 */
   preview: (id: string, fileId: string) => http.get<ExcelBook>(`${base}/${id}/files/${fileId}/preview`),
+
+  // ------------------------------------------------------------ 工艺单（RFC 033）
+  /**
+   * 从工艺单 Excel（xls、xlsx）认出尺寸表、工艺说明、包装方式：只解析、不写库，只有草稿能调。
+   * table 用文件里第几张像尺寸表的表（CraftImport.tables 的 index），不给 = 第一张。
+   * 认不出尺寸表不报错（notes 里说）；文件打不开、不是 Excel 回 1000
+   */
+  craftImport: (id: string, file: File, table?: number | null) =>
+    upload<CraftImport>(`${base}/${id}/craft-import${table != null ? `?table=${table}` : ''}`, file),
+  /** 导出工艺单 Excel（尺寸表、车间缝制、后道三页），按已保存的内容。生产单上用锁定版本的 id */
+  craftExcel: (id: string) => download(`${base}/${id}/craft-excel`),
+  /** 导出工艺单 PDF（和 Excel 一样三页），按已保存的内容；withBom 带物料清单（不带价格）。草稿也能导，页脚写"草稿" */
+  craftPdf: (id: string, withBom = false) => download(`${base}/${id}/craft-pdf`, { withBom }),
+  /** 加部位的下拉：以前工艺单里用过的部位，按用过的款数排 */
+  sizeParts: (keyword?: string) => http.get<SizePartOption[]>(`${base}/size-parts`, { keyword }),
+  /** 尺寸表空着时，同品类上一款的部位（只有部位、方法、公差）；没有返回 null */
+  sizePartsSuggest: (id: string) => http.get<SizePartSuggest | null>(`${base}/${id}/size-parts-suggest`),
+}
+
+/** 工艺单的公司标准（RFC 033 §6）：看要 techpack:pack:list，改要 techpack:craft:standard */
+export const craftStandardApi = {
+  get: () => http.get<CraftStandard>('/api/craft-standard'),
+  save: (form: CraftStandardForm) => http.put<void>('/api/craft-standard', form),
+  /** 从一份工艺单 Excel 取各段文字，不写库 */
+  fromExcel: (file: File) => upload<CraftStandardFromExcel>('/api/craft-standard/from-excel', file),
 }
 
 /** 按款看成本（/costing，要 techpack:cost:query） */
