@@ -181,6 +181,19 @@
   - 图片：JSON 表带不了文件里的图片（物料的"图片"列）。对话框的做法：表没改过、列和页都是全自动认的，导入时传原文件（multipart 老调法），图片一起进来；改过的发 JSON 表，不带图片（预览时文件里有图片，`notes` 里有一条 warn 说清楚）。
 - **别名**：各导入的列定义上补 `aliases(…)`（领猫导出的叫法、常见叫法），模板、导入、预览一处用。3 个字以上的别名才参与"唯一包含"，两个字的（"电话""名称"）只认一模一样的；和别的列名重了的别名，`ExcelSchema` 启动时就拦住。认识、但不导的列（`ExcelSchema.ignore`）`field` 照样是 null，`notes` 里和真不认识的分开写（"认识、不导的列""没用上的列"）。
 
+### 3.9 钉钉机器人（RFC 035）
+
+类型在 `types/notify.ts`，接口在 `api/notify.ts`。
+
+- **我和钉钉的绑定**（登录的人，只管自己；工厂账号调不到）：
+  - `GET /api/auth/dingtalk` → `MyDingTalk { robotEnabled, bind, dingName }`。`bind`：`CONFIRMED` 本人确认（机器人问数、审单只认它）/ `NAME` 按名字 / `MANUAL` 管理员手动选（这两种只收通知）/ null。
+  - `POST /api/auth/dingtalk/code` → `{ code, expiresAt }`：6 位数字，10 分钟，每人同时一个（再要一个旧的作废）。机器人没开 1000。本人在钉钉里私聊把数字发给机器人就绑上；对话框每 3 秒 `GET` 一次看绑好没有。
+  - `DELETE /api/auth/dingtalk`：解绑（不管怎么对上的都清掉；以后发通知时可能又按名字对上，但机器人不再认）。
+- `GET /api/auth/me` 的 `features.dingtalkBind`：机器人开着、钉钉配好了、不是工厂账号也不是要先改密码的账号，头像菜单才出"绑定钉钉"。
+- **管理后台 › 消息推送**（超级管理员）：`GET /api/admin/notify/robot` → `RobotSettings { enabled, cardTemplateId, configured, state, error, since, lastMessageAt, confirmedCount }`，`state`：`OFF` / `CONNECTING` / `CONNECTED` / `ERROR`；`PUT /api/admin/notify/robot` 收 `{ enabled, cardTemplateId }`（模板 ID 只有字母、数字、点、横线，最多 100 个字，空串是不用卡片）。
+- 消息种类（`NotifyEvent`）多两种：`AUDIT_PENDING` 待你审核、`DOC_APPROVED` 审核通过，V81 默认开。账号列表的 `bind` 多一个 `CONFIRMED`。
+- 钉钉里能回的话、审单和问数怎么走，见 RFC 035 §3.3、§3.4；页面不用管。
+
 ## 4. 单据公共
 
 需求订单、变更单、算料单、采购单、物料入库单、出库单、盘点单、外发加工单、成品采购单、成品入库单、出库单都套这一套（架构 §4）。类型在 `types/biz.ts`，接口在 `api/biz.ts` 的 `docApi(base)`。
@@ -331,3 +344,4 @@ cd web && pnpm dev:mock
 | 12-06 | RFC 032 第 2 批（只改前端）：供应商列表批量条加「提交」「通过」「驳回」（原因填一次）「删除」，筛选加品类线（几条线的人才有）；物料详情 SKU 批量「设参考价」「设最小库存」（逐条调 SKU 修改，带齐原字段）；物料列表筛选加默认供应商；新建用户能直接选角色（建好再分配，分配失败明说），批量加角色、去角色能多选，加「设部门」；角色权限树加搜索（搜到页面连它的按钮一起显示）、全部展开 / 收起、「从别的角色复制」（只勾上，不保存） |
 | 12-10 | RFC 034：§3.8 Excel 导入先认再导——每个导入加 `…/import-preview`（只认只查），`…/import` 多收 JSON 表；类型 `types/excelImport.ts` |
 | 12-10 | RFC 034 后端做完补进 §3.8：没认出表头 / 没找到必须有的表在 `errors` 里另放一条行号 0 的问题，`errors` 最多 1000 条；`options` 放查询串也收；JSON 表本身不对回 1000，`…/import` 的 JSON 上限 20MB；两个字的别名只认一模一样的；没改过的表传原文件导入（带物料图片）；盘点单预览不查期初账面库存 |
+| 12-10 | §3.9 钉钉机器人（RFC 035）：`/api/auth/dingtalk`（看绑定、拿 6 位数字、解绑），`/api/admin/notify/robot`（开关、卡片模板、连接状态），`features.dingtalkBind`，`NotifyEvent` 加 `AUDIT_PENDING`、`DOC_APPROVED`，绑定方式加 `CONFIRMED` |
