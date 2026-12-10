@@ -14,8 +14,14 @@ const POLL_MS = 3000
 const mine = ref<MyDingTalk | null>(null)
 const code = ref<DingTalkBindCode | null>(null)
 const loading = ref(false)
+const busy = ref(false)
 const now = ref(Date.now())
 let timer: ReturnType<typeof setInterval> | null = null
+/** 每开一次对话框加 1，关掉也加 1：关了以后才回来的请求（拿数字、轮询）一律不要 */
+let session = 0
+/** 拿数字的请求编号：连着要了几次，只认最后一次（前面的在后端已经作废了） */
+let codeSeq = 0
+let polling = false
 
 const confirmed = computed(() => mine.value?.bind === 'CONFIRMED')
 const expired = computed(() => code.value !== null && new Date(code.value.expiresAt).getTime() <= now.value)
@@ -25,37 +31,53 @@ const minutesLeft = computed(() => {
 })
 
 async function onOpen() {
+  const s = ++session
   loading.value = true
   try {
-    mine.value = await myDingTalkApi.get()
-    if (mine.value.robotEnabled && !confirmed.value) {
-      await newCode()
-    }
+    const m = await myDingTalkApi.get()
+    if (s !== session) return
+    mine.value = m
+    if (m.robotEnabled && m.bind !== 'CONFIRMED') await newCode()
   } finally {
-    loading.value = false
+    if (s === session) loading.value = false
   }
-  start()
+  if (s === session && !confirmed.value) start()
 }
 
 async function newCode() {
-  code.value = await myDingTalkApi.code()
-  now.value = Date.now()
+  const s = session
+  const seq = ++codeSeq
+  busy.value = true
+  try {
+    const c = await myDingTalkApi.code()
+    if (s !== session || seq !== codeSeq) return
+    code.value = c
+    now.value = Date.now()
+    if (!timer) start()
+  } finally {
+    if (seq === codeSeq) busy.value = false
+  }
 }
 
 function start() {
   stop()
+  const s = session
   timer = setInterval(async () => {
     now.value = Date.now()
-    if (confirmed.value || !code.value || expired.value) return
+    if (s !== session) return stop()
+    if (polling || confirmed.value || !code.value || expired.value) return
+    polling = true
     try {
       const v = await myDingTalkApi.get()
-      if (v.bind === 'CONFIRMED') {
-        mine.value = v
-        code.value = null
-        ElMessage.success('钉钉绑好了')
-      }
+      if (s !== session || v.bind !== 'CONFIRMED') return
+      mine.value = v
+      code.value = null
+      stop()
+      ElMessage.success('钉钉绑好了')
     } catch {
       // 网络抖一下不管，下一轮再问
+    } finally {
+      polling = false
     }
   }, POLL_MS)
 }
@@ -71,16 +93,27 @@ async function unbind() {
     cancelButtonText: '取消',
     type: 'warning',
   })
-  await myDingTalkApi.unbind()
-  ElMessage.success('解绑了')
-  mine.value = await myDingTalkApi.get()
-  if (mine.value.robotEnabled) await newCode()
+  const s = session
+  busy.value = true
+  try {
+    await myDingTalkApi.unbind()
+    ElMessage.success('解绑了')
+    const m = await myDingTalkApi.get()
+    if (s !== session) return
+    mine.value = m
+  } finally {
+    busy.value = false
+  }
+  if (mine.value?.robotEnabled) await newCode()
 }
 
 function onClosed() {
+  session++
   stop()
   code.value = null
   mine.value = null
+  loading.value = false
+  busy.value = false
 }
 
 onBeforeUnmount(stop)
@@ -107,8 +140,8 @@ onBeforeUnmount(stop)
       </template>
     </div>
     <template #footer>
-      <el-button v-if="confirmed" @click="unbind">解绑</el-button>
-      <el-button v-if="mine?.robotEnabled && !confirmed && expired" @click="newCode">换一个数字</el-button>
+      <el-button v-if="confirmed" :loading="busy" @click="unbind">解绑</el-button>
+      <el-button v-if="mine?.robotEnabled && !confirmed && expired" :loading="busy" @click="newCode">换一个数字</el-button>
       <el-button type="primary" @click="visible = false">好</el-button>
     </template>
   </el-dialog>
@@ -123,19 +156,19 @@ onBeforeUnmount(stop)
   line-height: 1.6;
 }
 .state {
-  color: var(--text-1);
+  color: var(--lm-ink);
 }
 .dim {
-  color: var(--text-2);
+  color: var(--lm-muted);
   font-size: 13px;
 }
 .code {
   margin: 4px 0 12px;
-  font-family: var(--font-mono);
+  font-family: var(--lm-font-mono);
   font-size: 32px;
   font-weight: 600;
   letter-spacing: 8px;
-  color: var(--text-1);
+  color: var(--lm-ink);
   text-align: center;
   user-select: all;
 }

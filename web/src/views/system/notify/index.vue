@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onMounted, reactive, ref } from 'vue'
+import { computed, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { notifyApi } from '@/api/notify'
 import PageHeader from '@/components/PageHeader.vue'
@@ -95,12 +95,25 @@ async function saveRobot() {
   try {
     fillRobot(await notifyApi.saveRobot(robotForm))
     ElMessage.success(robotForm.enabled ? '保存了，几秒内连上钉钉' : '保存了，机器人不再收消息')
-    // 连钉钉要几秒：过一会儿自己再看一次
-    setTimeout(() => void loadRobot(), 4000)
+    recheckRobot()
   } finally {
     savingRobot.value = false
   }
 }
+
+/** 连钉钉要几秒：过一会儿自己再看一次（钉钉参数改了也是） */
+let robotTimer: ReturnType<typeof setTimeout> | null = null
+function recheckRobot() {
+  void loadRobot()
+  if (robotTimer) clearTimeout(robotTimer)
+  robotTimer = setTimeout(() => {
+    robotTimer = null
+    void loadRobot()
+  }, 4000)
+}
+onBeforeUnmount(() => {
+  if (robotTimer) clearTimeout(robotTimer)
+})
 
 function robotText() {
   const r = robot.value
@@ -212,6 +225,7 @@ async function saveDing() {
     ElMessage.success('钉钉认了这对 Client ID、Secret，存好了，立刻生效：点「给我发一条测试消息」试试')
     void loadSettings()
     void loadBindings()
+    recheckRobot()
   } finally {
     savingDing.value = false
   }
@@ -225,6 +239,7 @@ async function clearDing() {
   ElMessage.success('清掉了')
   void loadSettings()
   void loadBindings()
+  recheckRobot()
 }
 
 async function toggle(event: NotifyEvent, on: boolean) {
@@ -366,7 +381,7 @@ function errorText(row: NotifyMessageRow) {
             :empty-text="todoOnly ? '都对上了' : '没有能收钉钉消息的账号（启用的内部账号）'">
             <el-table-column prop="nickname" label="系统里的名字" min-width="120" />
             <el-table-column prop="username" label="账号" width="120" class-name="code" />
-            <el-table-column label="钉钉里的人" width="140">
+            <el-table-column label="钉钉里的人" width="190">
               <template #default="{ row }">
                 <template v-if="row.dingName">{{ row.dingName }}<span v-if="row.bind && row.bind !== 'NAME'" class="dim">（{{ DINGTALK_BIND_LABEL[row.bind as keyof typeof DINGTALK_BIND_LABEL] }}）</span></template>
               </template>
