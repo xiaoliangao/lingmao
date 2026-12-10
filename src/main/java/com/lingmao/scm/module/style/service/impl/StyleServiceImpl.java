@@ -2,6 +2,7 @@ package com.lingmao.scm.module.style.service.impl;
 
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
+import org.springframework.dao.DataIntegrityViolationException;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lingmao.scm.common.doc.FieldChange;
 import com.lingmao.scm.common.doc.FieldDiff;
@@ -510,6 +511,97 @@ public class StyleServiceImpl implements StyleService {
             docLogService.add(BizType.STYLE, id, "generate", codesText(created));
         }
         return created.size();
+    }
+
+    @Override
+    @Transactional
+    public int switchSizeGroup(long id, long sizeGroupId) {
+        lock(id);
+        Style s = getEntity(id);
+        SizeGroupVO to = sizeGroupService.getById(sizeGroupId);
+        if (Objects.equals(s.getSizeGroupId(), sizeGroupId)) {
+            throw new BizException("款式现在就是「" + to.name() + "」，不用换");
+        }
+        if (to.status() == null || to.status() != ENABLED_FLAG) {
+            throw new BizException("尺码组「" + to.name() + "」已经停用了，请换一个");
+        }
+        String from = s.getSizeGroupId() == null ? "" : sizeGroupName(s.getSizeGroupId());
+        List<StyleSku> old = styleSkuMapper.selectList(new LambdaQueryWrapper<StyleSku>()
+                .eq(StyleSku::getStyleId, id).orderByAsc(StyleSku::getId));
+        Map<Long, Map<String, BigDecimal>> prices = uniformPrices(old);
+        Map<Long, Color> colorNames = colorService.byIds(old.stream().map(StyleSku::getColorId).distinct().toList());
+        for (StyleSku sku : old) {
+            try {
+                styleSkuMapper.deleteById(sku.getId());
+            } catch (DataIntegrityViolationException e) {
+                // 被需求订单、生产单、库存这些引用了（外键拦住），整个回滚；说是哪个 SKU
+                Color c = colorNames.get(sku.getColorId());
+                throw new BizException(sku.getSizeCode() + " " + (c == null ? sku.getCode() : c.getName())
+                        + " 已经下过单，不能换尺码组");
+            }
+        }
+        styleMapper.update(new Style(), new LambdaUpdateWrapper<Style>().set(Style::getSizeGroupId, sizeGroupId).eq(Style::getId, id));
+        s.setSizeGroupId(sizeGroupId);
+
+        List<StyleColor> enabled = styleColors(id).stream().filter(sc -> sc.getStatus() == ENABLED_FLAG).toList();
+        Map<Long, Color> found = colorService.byIds(enabled.stream().map(StyleColor::getColorId).toList());
+        List<Color> colors = enabled.stream().map(sc -> found.get(sc.getColorId()))
+                .filter(c -> c != null && c.getStatus() == ENABLED_FLAG).toList();
+        List<String> created = colors.isEmpty() ? List.of() : skuGenerator.generate(s, colors, to.sizes(), null);
+        prices.forEach((colorId, values) -> {
+            if (values.isEmpty()) {
+                return;
+            }
+            LambdaUpdateWrapper<StyleSku> update = new LambdaUpdateWrapper<StyleSku>().eq(StyleSku::getStyleId, id)
+                    .eq(StyleSku::getColorId, colorId);
+            values.forEach((field, value) -> update.set(PRICE_COLUMNS.get(field), value));
+            styleSkuMapper.update(new StyleSku(), update);
+        });
+        styleMapper.refreshTagPrice(id);
+        docLogService.add(BizType.STYLE, id, "update", "换尺码组 " + from + " → " + to.name() + "，重新生成 " + created.size() + " 个 SKU");
+        return created.size();
+    }
+
+    /** 每个颜色的哪几项价格在原来的 SKU 上都一样（都没填的不算）：颜色 id → 价格字段 → 那个价 */
+    static Map<Long, Map<String, BigDecimal>> uniformPrices(List<StyleSku> skus) {
+        Map<Long, Map<String, BigDecimal>> out = new LinkedHashMap<>();
+        Map<Long, List<StyleSku>> byColor = skus.stream().collect(Collectors.groupingBy(StyleSku::getColorId, LinkedHashMap::new,
+                Collectors.toList()));
+        byColor.forEach((colorId, list) -> {
+            Map<String, BigDecimal> same = new LinkedHashMap<>();
+            PRICE_GETTERS.forEach((field, getter) -> {
+                BigDecimal first = getter.apply(list.getFirst());
+                boolean uniform = first != null && list.stream().allMatch(k -> {
+                    BigDecimal v = getter.apply(k);
+                    return v != null && v.compareTo(first) == 0;
+                });
+                if (uniform) {
+                    same.put(field, first);
+                }
+            });
+            out.put(colorId, same);
+        });
+        return out;
+    }
+
+    private static final Map<String, java.util.function.Function<StyleSku, BigDecimal>> PRICE_GETTERS = new LinkedHashMap<>();
+    private static final Map<String, com.baomidou.mybatisplus.core.toolkit.support.SFunction<StyleSku, ?>> PRICE_COLUMNS = new HashMap<>();
+
+    static {
+        PRICE_GETTERS.put("tagPrice", StyleSku::getTagPrice);
+        PRICE_GETTERS.put("listPrice", StyleSku::getListPrice);
+        PRICE_GETTERS.put("costPrice", StyleSku::getCostPrice);
+        PRICE_GETTERS.put("agentPrice", StyleSku::getAgentPrice);
+        PRICE_GETTERS.put("barePrice", StyleSku::getBarePrice);
+        PRICE_GETTERS.put("baseSalePrice", StyleSku::getBaseSalePrice);
+        PRICE_GETTERS.put("guidePrice", StyleSku::getGuidePrice);
+        PRICE_COLUMNS.put("tagPrice", StyleSku::getTagPrice);
+        PRICE_COLUMNS.put("listPrice", StyleSku::getListPrice);
+        PRICE_COLUMNS.put("costPrice", StyleSku::getCostPrice);
+        PRICE_COLUMNS.put("agentPrice", StyleSku::getAgentPrice);
+        PRICE_COLUMNS.put("barePrice", StyleSku::getBarePrice);
+        PRICE_COLUMNS.put("baseSalePrice", StyleSku::getBaseSalePrice);
+        PRICE_COLUMNS.put("guidePrice", StyleSku::getGuidePrice);
     }
 
     @Override

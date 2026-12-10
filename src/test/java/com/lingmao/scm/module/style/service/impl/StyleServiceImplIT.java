@@ -496,6 +496,78 @@ class StyleServiceImplIT {
         assertThat(jdbcTemplate.queryForObject("SELECT ref_cost FROM sty_style WHERE id = ?", BigDecimal.class, id)).isEqualByComparingTo("88.50");
     }
 
+    /**
+     * 规则（RFC 033 §3.1，docs/api/01 §3.17.6）：一步换尺码组——删掉全部 SKU、按启用的颜色 × 新尺码组重新生成；
+     * 每个颜色原来几个 SKU 哪一项价格都一样的照带，不一样的空着；吊牌价刷新；操作记录写换了什么。
+     * 和现在一样、停用的尺码组 1000；有一个 SKU 被引用（成品库存）删不掉：1000 说是哪个码哪个颜色，整个回滚
+     */
+    @Test
+    void switchSizeGroup_carriesUniformPrices_rollsBackWhenReferenced() {
+        Fixture f = fixture();
+        StyleCreateResult r = styleService.create(req(f, "换尺码组测试款"));
+        long second = color();
+        styleService.addColors(r.id(), TestStyleColors.colors(second));
+        styleService.generateSkus(r.id(), null);
+        assertThat(count("SELECT count(*) FROM sty_style_sku WHERE style_id = ?", r.id())).isEqualTo(10);
+        // 第一个颜色：吊牌价都是 199、成本价有一个不一样；第二个颜色：吊牌价不一样、零售价都是 299
+        jdbcTemplate.update("UPDATE sty_style_sku SET tag_price = 199, cost_price = CASE WHEN size_code = 'S' THEN 51 ELSE 50 END "
+                + "WHERE style_id = ? AND color_id = ?", r.id(), f.colorId());
+        jdbcTemplate.update("UPDATE sty_style_sku SET tag_price = CASE WHEN size_code = 'XXL' THEN 219 ELSE 209 END, list_price = 299 "
+                + "WHERE style_id = ? AND color_id = ?", r.id(), second);
+        String suffix = Long.toString(ThreadLocalRandom.current().nextLong(1_000_000_000L), 36);
+        long target = jdbcTemplate.queryForObject("INSERT INTO bas_size_group (name, base_size) VALUES (?, 'L') RETURNING id",
+                Long.class, "IT换码" + suffix);
+        jdbcTemplate.update("INSERT INTO bas_size_group_item (size_group_id, seq, size_code) VALUES (?, 1, 'M'), (?, 2, 'L'), (?, 3, 'XL')",
+                target, target, target);
+        long off = jdbcTemplate.queryForObject("INSERT INTO bas_size_group (name, base_size, status) VALUES (?, 'M', 0) RETURNING id",
+                Long.class, "IT停用码" + suffix);
+        jdbcTemplate.update("INSERT INTO bas_size_group_item (size_group_id, seq, size_code) VALUES (?, 1, 'M'), (?, 2, 'L'), (?, 3, 'XL')",
+                off, off, off);
+
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.switchSizeGroup(r.id(), f.sizeGroupId())))
+                .satisfies(e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.BIZ_ERROR)).hasMessageContaining("不用换");
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.switchSizeGroup(r.id(), off)))
+                .hasMessage("尺码组「IT停用码" + suffix + "」已经停用了，请换一个");
+
+        // 被成品库存引用的 SKU：删不掉，整个回滚（一个 SKU 都没少、尺码组没换）
+        long warehouse = jdbcTemplate.queryForObject("INSERT INTO bas_warehouse (code, name, type) VALUES (?, ?, 'FINISHED') RETURNING id",
+                Long.class, "ITSW" + suffix, "IT换码成品仓" + suffix);
+        long referenced = jdbcTemplate.queryForObject("SELECT id FROM sty_style_sku WHERE style_id = ? AND color_id = ? AND size_code = 'L'",
+                Long.class, r.id(), second);
+        jdbcTemplate.update("INSERT INTO fg_stock (warehouse_id, style_sku_id, qty) VALUES (?, ?, 3)", warehouse, referenced);
+        String secondName = jdbcTemplate.queryForObject("SELECT name FROM bas_color WHERE id = ?", String.class, second);
+        assertThat(catchThrowableOfType(BizException.class, () -> styleService.switchSizeGroup(r.id(), target)))
+                .satisfies(e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.BIZ_ERROR))
+                .hasMessage("L " + secondName + " 已经下过单，不能换尺码组");
+        assertThat(count("SELECT count(*) FROM sty_style_sku WHERE style_id = ?", r.id())).isEqualTo(10);
+        assertThat(jdbcTemplate.queryForObject("SELECT size_group_id FROM sty_style WHERE id = ?", Long.class, r.id())).isEqualTo(f.sizeGroupId());
+
+        jdbcTemplate.update("DELETE FROM fg_stock WHERE style_sku_id = ?", referenced);
+        jdbcTemplate.update("DELETE FROM bas_warehouse WHERE id = ?", warehouse);
+        assertThat(styleService.switchSizeGroup(r.id(), target)).isEqualTo(6);
+
+        assertThat(jdbcTemplate.queryForObject("SELECT size_group_id FROM sty_style WHERE id = ?", Long.class, r.id())).isEqualTo(target);
+        List<Map<String, Object>> skus = jdbcTemplate.queryForList("""
+                SELECT color_id, size_code, code, tag_price, cost_price, list_price FROM sty_style_sku WHERE style_id = ?
+                ORDER BY color_id = ? DESC, size_code""", r.id(), f.colorId());
+        assertThat(skus).extracting(m -> m.get("size_code")).containsExactly("L", "M", "XL", "L", "M", "XL");
+        assertThat(skus).extracting(m -> m.get("code")).contains(r.code() + "-" + f.colorCode() + "-M");
+        assertThat(skus.subList(0, 3)).allSatisfy(m -> {
+            assertThat((BigDecimal) m.get("tag_price")).isEqualByComparingTo("199");
+            assertThat(m.get("cost_price")).isNull();
+            assertThat(m.get("list_price")).isNull();
+        });
+        assertThat(skus.subList(3, 6)).allSatisfy(m -> {
+            assertThat(m.get("tag_price")).isNull();
+            assertThat((BigDecimal) m.get("list_price")).isEqualByComparingTo("299");
+        });
+        assertThat(jdbcTemplate.queryForObject("SELECT tag_price FROM sty_style WHERE id = ?", BigDecimal.class, r.id()))
+                .isEqualByComparingTo("199");
+        assertThat(jdbcTemplate.queryForObject(
+                "SELECT remark FROM biz_doc_log WHERE doc_type = 'STYLE' AND doc_id = ? ORDER BY id DESC LIMIT 1", String.class, r.id()))
+                .isEqualTo("换尺码组 " + f.sizeGroupName() + " → IT换码" + suffix + "，重新生成 6 个 SKU");
+    }
+
     private record Fixture(long parentCategoryId, long leafId, String leafName, String leafPath, long sizeGroupId,
                            String sizeGroupName, long designerId, String designerName, String designerNo, String brand,
                            String brandLabel, long colorId, String colorCode) {

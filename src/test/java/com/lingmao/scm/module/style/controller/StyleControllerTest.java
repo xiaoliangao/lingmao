@@ -173,6 +173,24 @@ class StyleControllerTest {
                 .andExpect(content().bytes(book));
     }
 
+    /** 规则（RFC 033 §3.1）：一步换尺码组要改款式、删款式两个权限，只有改的 403；没给尺码组 400；返回新生成的 SKU 个数 */
+    @Test
+    void switchSizeGroup_needsEditAndRemove() throws Exception {
+        mockMvc.perform(post("/api/styles/5/switch-size-group").with(loginAs("style:style:edit"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"sizeGroupId\": 9}"))
+                .andExpect(jsonPath("$.code").value(403));
+        verify(styleService, never()).switchSizeGroup(anyLong(), anyLong());
+        mockMvc.perform(post("/api/styles/5/switch-size-group").with(loginAs("style:style:edit", "style:style:remove"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{}"))
+                .andExpect(jsonPath("$.code").value(400));
+
+        when(styleService.switchSizeGroup(5L, 9L)).thenReturn(6);
+        mockMvc.perform(post("/api/styles/5/switch-size-group").with(loginAs("style:style:edit", "style:style:remove"))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"sizeGroupId\": 9}"))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data").value(6));
+    }
+
     private static RequestPostProcessor loginAs(String... permissions) {
         return authentication(new UsernamePasswordAuthenticationToken(new LoginUser(2L, "jti-2"), null,
                 Arrays.stream(permissions).map(SimpleGrantedAuthority::new).toList()));

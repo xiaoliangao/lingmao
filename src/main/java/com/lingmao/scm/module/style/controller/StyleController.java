@@ -12,6 +12,7 @@ import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
 import com.lingmao.scm.module.style.dto.SkuPriceBatch;
 import com.lingmao.scm.module.style.dto.SkuSelection;
+import com.lingmao.scm.module.style.dto.SwitchSizeGroupReq;
 import com.lingmao.scm.module.style.dto.StyleAddColorsReq;
 import com.lingmao.scm.module.style.dto.StyleColorImageReq;
 import com.lingmao.scm.module.style.dto.StyleColorsReq;
@@ -251,6 +252,14 @@ public class StyleController extends IdempotencyReplayGuard {
     @IdempotentCreate("STYLE_GENERATE_SKUS")
     public R<Integer> generateSkus(@PathVariable("id") Long id, @RequestBody(required = false) SkuSelection selection) {
         return R.ok(styleService.generateSkus(id, selection));
+    }
+
+    @Operation(summary = "一步换尺码组：删掉全部 SKU、按启用的颜色 × 新尺码组重新生成（有 SKU 下过单整个不换），返回新生成的 SKU 个数")
+    @PostMapping("/{id:\\d+}/switch-size-group")
+    @PreAuthorize("hasAuthority('style:style:edit') and hasAuthority('style:style:remove')")
+    @OperLog(module = "款式", action = "换尺码组")
+    public R<Integer> switchSizeGroup(@PathVariable("id") Long id, @Valid @RequestBody SwitchSizeGroupReq req) {
+        return R.ok(styleService.switchSizeGroup(id, req.getSizeGroupId()));
     }
 
     @Operation(summary = "批量修改选中的 SKU 价格")

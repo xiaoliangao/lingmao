@@ -91,6 +91,14 @@ public interface StyleService {
     /** 一键生成：选中的启用颜色 × 选中的尺码，各自不选表示全部；已有的跳过。返回新建了几个；调几次结果都一样 */
     int generateSkus(long id, SkuSelection selection);
 
+    /**
+     * 一步换尺码组（RFC 033 §3.1，docs/api/01 §3.17.6）：一个事务里删掉全部 SKU（有一个被引用、删不掉的，整个回滚，
+     * 1000"175/84 黑色 已经下过单，不能换尺码组"）→ 换尺码组 → 启用的颜色 × 新尺码组重新生成 SKU → 每个颜色原来几个 SKU
+     * 哪一项价格都一样的照带、不一样的空着 → 刷新吊牌价 → 写操作记录。返回新生成的 SKU 个数。
+     * 尺码组停用了、和现在的一样 1000；不存在 404
+     */
+    int switchSizeGroup(long id, long sizeGroupId);
+
     int updatePrices(long id, SkuPriceBatch req);
 
     /** 整体覆盖条码和 SKU 价格。条码重复 → 1000 */
