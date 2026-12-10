@@ -1,5 +1,10 @@
 package com.lingmao.scm.module.inventory.controller;
 
+import io.swagger.v3.oas.annotations.Parameter;
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.idempotency.IdempotentCreate;
 import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
 import tools.jackson.databind.JsonNode;
@@ -186,7 +191,23 @@ public class CountController extends IdempotencyReplayGuard {
     @PreAuthorize("hasAuthority('inventory:count:import')")
     @OperLog(module = "物料盘点单", action = "导回实盘数")
     public R<ImportResult> importSheet(@PathVariable("id") long id, @RequestParam("file") MultipartFile file) {
-        return R.ok(countService.importSheet(id, file));
+        return R.ok(countService.importSheet(id, ImportSource.file(file)));
+    }
+
+    @Operation(summary = "导回页面上改好的表（RFC 034）：JSON 的 ImportTableForm；检查、写入和传文件一样")
+    @PostMapping(value = "/{id:\\d+}/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('inventory:count:import')")
+    @OperLog(module = "物料盘点单", action = "导回实盘数")
+    public R<ImportResult> importTable(@PathVariable("id") long id, @RequestBody ImportTableForm form) {
+        return R.ok(countService.importSheet(id, ImportSource.table(form)));
+    }
+
+    @Operation(summary = "导回前预览（RFC 034）：认表，查 SKU 码重复、在不在物料库，不写库")
+    @PostMapping(value = "/{id:\\d+}/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('inventory:count:import')")
+    public R<ImportPreview> importPreview(@PathVariable("id") long id, @RequestParam("file") MultipartFile file,
+                                          @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(countService.importSheetPreview(id, ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 
     @Operation(summary = "导出列表：一行一张单")

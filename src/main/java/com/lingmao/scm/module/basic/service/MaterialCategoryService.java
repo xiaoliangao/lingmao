@@ -1,11 +1,12 @@
 package com.lingmao.scm.module.basic.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.module.basic.dto.MaterialCategorySaveReq;
 import com.lingmao.scm.module.basic.dto.TreeNode;
 import com.lingmao.scm.module.basic.entity.MaterialCategory;
 
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Collection;
@@ -41,5 +42,8 @@ public interface MaterialCategoryService {
     byte[] importTemplate();
 
     /** 导入物料分类：按路径对，已有的改编码、状态，没有的建上；有一行不对整批不导（RFC 018 §8.7） */
-    ImportResult importExcel(MultipartFile file);
+    ImportResult importExcel(ImportSource source);
+
+    /** 导入前预览（RFC 034）：认表、照导入的规则查一遍，不写库 */
+    ImportPreview importPreview(ImportSource source);
 }

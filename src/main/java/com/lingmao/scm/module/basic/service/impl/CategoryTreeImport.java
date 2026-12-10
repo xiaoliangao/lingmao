@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
 import com.lingmao.scm.common.excel.ExcelImport;
@@ -15,7 +17,6 @@ import com.lingmao.scm.module.basic.mapper.MaterialCategoryMapper;
 import com.lingmao.scm.module.system.service.FileImportService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Arrays;
@@ -94,10 +95,10 @@ class CategoryTreeImport {
     ExcelSchema<CategoryExcelRow> schema(Kind kind) {
         boolean material = kind == Kind.MATERIAL;
         return ExcelSchema.of(kind.label, CategoryExcelRow::new,
-                        ExcelColumn.text("分类名称", CategoryExcelRow::getPath, CategoryExcelRow::setPath).required().maxLength(200)
+                        ExcelColumn.text("分类名称", CategoryExcelRow::getPath, CategoryExcelRow::setPath).aliases("名称", "类目名称", "品类名称", "分类", "类目").required().maxLength(200)
                                 .example(material ? "拉链>金属拉链" : "女装>外套>风衣")
                                 .note("从一级写到这一级，用 > 隔开；上级要么系统里已经有，要么也写在表里"),
-                        ExcelColumn.text("分类编码", CategoryExcelRow::getCode, CategoryExcelRow::setCode).code().maxLength(8)
+                        ExcelColumn.text("分类编码", CategoryExcelRow::getCode, CategoryExcelRow::setCode).aliases("编码", "类目编码", "品类编码").code().maxLength(8)
                                 .example(material ? "03" : "95")
                                 .note(material ? "2 位字母或数字，二级必填；同一个上级下不能一样。空着的，已有的编码不动"
                                         : "选填，1-8 位字母、数字；款号规则里用到品类编码时要填。空着的，已有的编码不动"),
@@ -113,9 +114,14 @@ class CategoryTreeImport {
         return Excel.template(schema(kind));
     }
 
-    ImportResult importExcel(Kind kind, MultipartFile file) {
-        return imports.execute(kind.operation, "global", kind.permission, file, Map.of(),
-                () -> prepare(kind, Excel.read(schema(kind), file)), this::write);
+    ImportResult importExcel(Kind kind, ImportSource source) {
+        return imports.execute(kind.operation, "global", kind.permission, source, Map.of(),
+                () -> prepare(kind, source.read(schema(kind))), this::write);
+    }
+
+    /** 导入前预览（RFC 034）：和导入同一条路，到 dataOrThrow 就停，不写库 */
+    ImportPreview preview(Kind kind, ImportSource source) {
+        return imports.preview(kind.permission, source, () -> prepare(kind, source.read(schema(kind))));
     }
 
     /** 逐行对上已有的节点、查格式和上级；问题记进 file，有问题整批不导 */

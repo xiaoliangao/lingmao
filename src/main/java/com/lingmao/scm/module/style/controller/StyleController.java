@@ -1,5 +1,9 @@
 package com.lingmao.scm.module.style.controller;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
@@ -99,7 +103,23 @@ public class StyleController extends IdempotencyReplayGuard {
     @PreAuthorize("hasAuthority('style:style:import')")
     @OperLog(module = "款式", action = "导入")
     public R<ImportResult> importExcel(@RequestParam("file") MultipartFile file) {
-        return R.ok(styleService.importExcel(file));
+        return R.ok(styleService.importExcel(ImportSource.file(file)));
+    }
+
+    @Operation(summary = "导入页面上改好的表（RFC 034）：JSON 的 ImportTableForm；检查、写入和传文件一样")
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('style:style:import')")
+    @OperLog(module = "款式", action = "导入")
+    public R<ImportResult> importTable(@RequestBody ImportTableForm form) {
+        return R.ok(styleService.importExcel(ImportSource.table(form)));
+    }
+
+    @Operation(summary = "导入前预览（RFC 034）：认表（标题行、叫法不一样的列、合计行、合并格、公式取结果），照导入的规则查一遍，不写库")
+    @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('style:style:import')")
+    public R<ImportPreview> importPreview(@RequestParam("file") MultipartFile file,
+                                          @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(styleService.importPreview(ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 
     @Operation(summary = "导出：和列表一样的条件，ids 是导出选中的；款式一张表、SKU 一张表")

@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.fg.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.update.UpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
@@ -73,7 +75,6 @@ import com.lingmao.scm.security.LoginUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.math.RoundingMode;
@@ -881,18 +882,40 @@ public class FgDocServiceImpl implements FgDocService {
     }
 
     @Override
-    public ImportResult importItems(long id, MultipartFile file) {
+    public ImportResult importItems(long id, ImportSource source) {
+        FgDoc doc = importTarget(id);
+        return imports.execute("fg-items", "fg-doc:" + id, PERM + "edit", source, Map.of("companyId", doc.getCompanyId()),
+                () -> excel.readItems(source), rows -> writeImport(id, rows));
+    }
+
+    @Override
+    public ImportPreview importItemsPreview(long id, ImportSource source) {
+        importTarget(id);
+        return imports.preview(PERM + "edit", source, () -> {
+            ExcelImport<FgExcel.ItemRow> rows = excel.readItems(source);
+            checkSkus(rows);
+            return rows.dataOrThrow();
+        });
+    }
+
+    private FgDoc importTarget(long id) {
         FgDoc doc = getVisible(id);
         FLOW.next("edit", doc.getStatus());
         if (doc.getDocType() != FgDocType.OTHER_IN) {
             throw new BizException("只有其他入库能从 Excel 导入明细");
         }
-        return imports.execute("fg-items", "fg-doc:" + id, PERM + "edit", file, Map.of("companyId", doc.getCompanyId()),
-                () -> excel.readItems(file), rows -> writeImport(id, rows));
+        return doc;
     }
 
     /** 按 SKU 码对上（停用的也收）：单上已有的改成表里的件数，没有的加一行。有一行对不上整批不导（1003） */
     private ImportResult writeImport(long id, ExcelImport<FgExcel.ItemRow> rows) {
+        Map<String, Long> skuIds = checkSkus(rows);
+        rows.dataOrThrow();
+        return write(id, rows, skuIds);
+    }
+
+    /** 导入明细的检查，导入、预览都跑：同一个 SKU 码只能一行，SKU 码要在款式库里。返回 SKU 码 → id */
+    private Map<String, Long> checkSkus(ExcelImport<FgExcel.ItemRow> rows) {
         rows.checkUnique(r -> FgExcel.code(r.getSkuCode()), "SKU 码");
         Map<String, Long> skuIds = new HashMap<>();
         List<String> codes = rows.lines().stream().map(l -> FgExcel.code(l.data().getSkuCode())).filter(Objects::nonNull).distinct().toList();
@@ -905,8 +928,10 @@ public class FgDocServiceImpl implements FgDocService {
                 rows.error(line.row(), "SKU 码", "款式库里没有这个 SKU 码");
             }
         }
-        rows.dataOrThrow();
+        return skuIds;
+    }
 
+    private ImportResult write(long id, ExcelImport<FgExcel.ItemRow> rows, Map<String, Long> skuIds) {
         FgDoc doc = lock(id);
         FLOW.next("edit", doc.getStatus());
         List<FgDocItem> existing = itemMapper.selectByDoc(id);

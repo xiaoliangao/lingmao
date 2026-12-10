@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.fg.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
@@ -18,7 +19,6 @@ import com.lingmao.scm.security.FieldPermissions;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -158,9 +158,9 @@ class FgExcel {
     }
 
     private static final ExcelSchema<ItemRow> ITEMS = ExcelSchema.of("成品入库明细", ItemRow::new,
-            ExcelColumn.text(SKU_CODE, ItemRow::getSkuCode, ItemRow::setSkuCode).required().code()
+            ExcelColumn.text(SKU_CODE, ItemRow::getSkuCode, ItemRow::setSkuCode).aliases("SKU编码", "SKU编号").required().code()
                     .example("A2611001-BK-M").note("款式库里 SKU 一页的 SKU 码；停用的也能填"),
-            ExcelColumn.integer("件数", ItemRow::getQty, ItemRow::setQty).required()
+            ExcelColumn.integer("件数", ItemRow::getQty, ItemRow::setQty).aliases("数量", "入库数量").required()
                     .check(q -> q < 1 ? "要大于 0" : q > 99_999_999 ? "不能超过 99,999,999" : null),
             ExcelColumn.text("备注", ItemRow::getRemark, ItemRow::setRemark).maxLength(255))
             .ignore("款号", "款名", "颜色", "尺码");
@@ -169,8 +169,8 @@ class FgExcel {
         return Excel.template(ITEMS);
     }
 
-    ExcelImport<ItemRow> readItems(MultipartFile file) {
-        return Excel.read(ITEMS, file);
+    ExcelImport<ItemRow> readItems(ImportSource source) {
+        return source.read(ITEMS);
     }
 
     static String code(String s) {

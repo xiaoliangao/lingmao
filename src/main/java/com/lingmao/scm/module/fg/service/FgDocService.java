@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.fg.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
@@ -18,7 +20,6 @@ import com.lingmao.scm.module.fg.dto.FgShipOrderOptionVO;
 import com.lingmao.scm.module.fg.dto.FgShipPrefillVO;
 import com.lingmao.scm.module.fg.dto.FgShippedRow;
 import com.lingmao.scm.module.fg.dto.FgStyleOptionVO;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Collection;
 import java.util.List;
@@ -63,7 +64,10 @@ public interface FgDocService {
     byte[] itemsTemplate();
 
     /** 其他入库的草稿导入明细（有一行不对整批不导，1003） */
-    ImportResult importItems(long id, MultipartFile file);
+    ImportResult importItems(long id, ImportSource source);
+
+    /** 导入明细前预览（RFC 034）：认表，查 SKU 码重复、在不在款式库，不写库 */
+    ImportPreview importItemsPreview(long id, ImportSource source);
 
     /** 订单详情的"发 n"：看不见这张订单 404 */
     List<FgShippedRow> shipped(long orderId);

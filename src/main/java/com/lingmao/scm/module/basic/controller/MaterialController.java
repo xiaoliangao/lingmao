@@ -1,5 +1,9 @@
 package com.lingmao.scm.module.basic.controller;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
@@ -108,7 +112,23 @@ public class MaterialController extends IdempotencyReplayGuard {
     @PreAuthorize("hasAuthority('basic:material:import')")
     @OperLog(module = "物料", action = "导入")
     public R<ImportResult> importExcel(@RequestParam("file") MultipartFile file) {
-        return R.ok(materialService.importExcel(file));
+        return R.ok(materialService.importExcel(ImportSource.file(file)));
+    }
+
+    @Operation(summary = "导入页面上改好的表（RFC 034）：JSON 的 ImportTableForm，几张表按名字（物料信息、物料信息SKU……）；检查、写入和传文件一样")
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('basic:material:import')")
+    @OperLog(module = "物料", action = "导入")
+    public R<ImportResult> importTable(@RequestBody ImportTableForm form) {
+        return R.ok(materialService.importExcel(ImportSource.table(form)));
+    }
+
+    @Operation(summary = "导入前预览（RFC 034）：几张表先按页名、再按表头认，照导入的规则查一遍，不写库、不存图片")
+    @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('basic:material:import')")
+    public R<ImportPreview> importPreview(@RequestParam("file") MultipartFile file,
+                                          @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(materialService.importPreview(ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 
     @Operation(summary = "导出：和列表一样的条件，ids 是导出选中的")

@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.excel.Excel;
@@ -170,13 +171,13 @@ class BasicMasterDataIT {
         String name = "导入尺码" + System.nanoTime();
         try {
             var invalid = sizeSheet(name, "M L", "M", "新组" + name, "1 1", "");
-            assertThatThrownBy(() -> sizeGroupService.importExcel(invalid)).isInstanceOfSatisfying(BizException.class, e -> {
+            assertThatThrownBy(() -> sizeGroupService.importExcel(ImportSource.file(invalid))).isInstanceOfSatisfying(BizException.class, e -> {
                 assertThat(e.getCode()).isEqualTo(1003);
                 assertThat(e.getData().toString()).contains("1 填了两次");
             });
             assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM bas_size_group WHERE name = ?", Integer.class, name)).isZero();
             var file = sizeSheet(name, "XS　S；M|L", "", name, "L、160/64A", "L");
-            var result = sizeGroupService.importExcel(file);
+            var result = sizeGroupService.importExcel(ImportSource.file(file));
             assertThat(result.total()).isEqualTo(2);
             assertThat(result.notes().getFirst().message()).isEqualTo("新建 1 组、加了 5 个尺码");
             long id = jdbcTemplate.queryForObject("SELECT id FROM bas_size_group WHERE name = ?", Long.class, name);

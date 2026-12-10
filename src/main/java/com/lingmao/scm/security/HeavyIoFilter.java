@@ -23,8 +23,8 @@ public final class HeavyIoFilter extends OncePerRequestFilter {
                 || path.endsWith("/import-template") || path.matches("/api/inventory-counts/[1-9][0-9]*/sheet")
                 || path.matches("/api/tech-packs/[1-9][0-9]*/files/[1-9][0-9]*/preview")
                 || path.matches("/api/tech-packs/[1-9][0-9]*/craft-(excel|pdf)")))
-                && !(request.getMethod().equals("POST") && (path.equals("/api/files") || path.matches("/api/(materials|styles|suppliers|orders)/import")
-                || path.matches("/api/inventory-counts/[1-9][0-9]*/import") || path.matches("/api/tech-packs/[1-9][0-9]*/(bom|craft)-import")
+                && !(request.getMethod().equals("POST") && (path.equals("/api/files") || path.matches("/api/(materials|styles|suppliers|orders)/import(-preview)?")
+                || path.matches("/api/inventory-counts/[1-9][0-9]*/import(-preview)?") || path.matches("/api/tech-packs/[1-9][0-9]*/(bom|craft)-import")
                 || path.equals("/api/craft-standard/from-excel")));
     }
 

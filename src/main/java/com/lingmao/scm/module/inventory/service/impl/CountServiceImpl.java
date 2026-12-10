@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.inventory.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
@@ -60,7 +62,6 @@ import com.lingmao.scm.security.LoginUser;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -740,18 +741,41 @@ public class CountServiceImpl implements CountService {
      * 表里有、单上没有的加一行（账面数取现在的库存，期初录入是 0、有库存的不行）。有一处不对整批不导（1003）
      */
     @Override
-    public ImportResult importSheet(long id, MultipartFile file) {
+    public ImportResult importSheet(long id, ImportSource source) {
         InvCount count = find(id, false);
         FLOW.next("edit", count.getStatus());
-        return imports.execute("count", "count:" + id, "inventory:count:import", file, Map.of("companyId", count.getCompanyId()),
-                () -> excel.read(file), rows -> writeImport(count, rows));
+        return imports.execute("count", "count:" + id, "inventory:count:import", source, Map.of("companyId", count.getCompanyId()),
+                () -> excel.read(source), rows -> writeImport(count, rows));
+    }
+
+    @Override
+    public ImportPreview importSheetPreview(long id, ImportSource source) {
+        InvCount count = find(id, false);
+        FLOW.next("edit", count.getStatus());
+        return imports.preview("inventory:count:import", source, () -> {
+            ExcelImport<CountExcel.SheetRow> rows = excel.read(source);
+            checkSkus(rows);
+            return rows.dataOrThrow();
+        });
+    }
+
+    /** 导回的检查，导入、预览都跑：同一个 SKU 码只能一行，SKU 码要在物料库里。返回 SKU 码 → id */
+    private Map<String, Long> checkSkus(ExcelImport<CountExcel.SheetRow> rows) {
+        rows.checkUnique(CountServiceImpl::codeOf, "SKU 码");
+        Map<String, Long> skuIds = materialService.skuIdsByCodes(rows.lines().stream().map(l -> codeOf(l.data()))
+                .filter(Objects::nonNull).toList());
+        for (ExcelImport.Line<CountExcel.SheetRow> line : rows.lines()) {
+            String code = codeOf(line.data());
+            if (code != null && !skuIds.containsKey(code)) {
+                rows.error(line.row(), "SKU 码", "物料库里没有这个 SKU 码");
+            }
+        }
+        return skuIds;
     }
 
     private ImportResult writeImport(InvCount count, ExcelImport<CountExcel.SheetRow> rows) {
         long id = count.getId();
-        rows.checkUnique(CountServiceImpl::codeOf, "SKU 码");
-        Map<String, Long> skuIds = materialService.skuIdsByCodes(rows.lines().stream().map(l -> codeOf(l.data()))
-                .filter(Objects::nonNull).toList());
+        Map<String, Long> skuIds = checkSkus(rows);
         List<InvCountItem> existing = itemMapper.selectByCount(id);
         Map<Long, InvCountItem> bySku = existing.stream().collect(Collectors.toMap(InvCountItem::getMaterialSkuId, Function.identity()));
 
@@ -761,10 +785,8 @@ public class CountServiceImpl implements CountService {
         for (ExcelImport.Line<CountExcel.SheetRow> line : rows.lines()) {
             String code = codeOf(line.data());
             Long skuId = code == null ? null : skuIds.get(code);
-            if (code == null) {
+            if (code == null || skuId == null) {
                 continue;
-            } else if (skuId == null) {
-                rows.error(line.row(), "SKU 码", "物料库里没有这个 SKU 码");
             } else if (line.data().getCountedQty() == null) {
                 skipped++;
             } else if (!bySku.containsKey(skuId) && !newRowOf.containsKey(skuId)) {

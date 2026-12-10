@@ -1,5 +1,9 @@
 package com.lingmao.scm.module.supplier.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.IntegrationTest;
 import static org.assertj.core.api.Assertions.tuple;
 import com.lingmao.scm.module.biz.service.DocLogService;
@@ -49,6 +53,7 @@ import java.io.IOException;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.List;
+import java.util.Map;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -367,9 +372,9 @@ class SupplierServiceImplIT {
         String code = "ITS" + suffix;
         String code2 = "ITT" + suffix;
 
-        ImportResult result = excelService.importExcel(workbook(
+        ImportResult result = excelService.importExcel(ImportSource.file(workbook(
                 new String[]{code, "IT导入品类" + suffix, "IT采购" + suffix},
-                new String[]{code2, null, "IT重名" + suffix}), SupplierStatus.ACTIVE);
+                new String[]{code2, null, "IT重名" + suffix})), SupplierStatus.ACTIVE);
 
         assertThat(result.total()).isEqualTo(2);
         Long id = jdbcTemplate.queryForObject("SELECT id FROM sup_supplier WHERE code = ?", Long.class, code);
@@ -379,8 +384,60 @@ class SupplierServiceImplIT {
         assertThat(jdbcTemplate.queryForObject("SELECT buyer_id FROM sup_supplier WHERE id = ?", Long.class, id)).isEqualTo(buyer);
         assertThat(jdbcTemplate.queryForObject("SELECT buyer_id FROM sup_supplier WHERE code = ?", Long.class, code2)).isNull();
         assertThat(result.notes()).anySatisfy(note -> assertThat(note.message()).contains("IT重名" + suffix));
-        assertThatThrownBy(() -> excelService.importExcel(workbook(new String[]{code, null, null}), SupplierStatus.ACTIVE))
+        assertThatThrownBy(() -> excelService.importExcel(ImportSource.file(workbook(new String[]{code, null, null})), SupplierStatus.ACTIVE))
                 .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID));
+    }
+
+    /**
+     * 规则（RFC 034）：预览 → 页面发回 JSON 表 → 导入，一整条在真库上走通。文件有标题行、列名是"供应商编码""供应商名称"这种叫法、
+     * 页名不是"供应商管理"也认得出；预览照导入的规则查（编码已存在报出来）但不写库；同一张 JSON 表发两次只导一次，
+     * 第二次原样返回第一次的结果
+     */
+    @Test
+    void preview_thenJsonTable_importsOnce() throws IOException {
+        String suffix = suffix();
+        String code = "ITJ" + suffix;
+        byte[] bytes;
+        try (XSSFWorkbook book = new XSSFWorkbook(); ByteArrayOutputStream out = new ByteArrayOutputStream()) {
+            XSSFSheet sheet = book.createSheet("Sheet1");
+            sheet.createRow(0).createCell(0).setCellValue("供应商资料");
+            String[][] rows = {{"供应商编码", "供应商名称", "简称", "分类", "联系人电话"},
+                    {code, "测试导入有限公司" + code, "测试导入" + code, "面料", "13800000000"}};
+            for (int r = 0; r < rows.length; r++) {
+                XSSFRow row = sheet.createRow(r + 1);
+                for (int c = 0; c < rows[r].length; c++) {
+                    row.createCell(c).setCellValue(rows[r][c]);
+                }
+            }
+            book.write(out);
+            bytes = out.toByteArray();
+        }
+        MockMultipartFile file = new MockMultipartFile("file", "供应商.xlsx", "application/octet-stream", bytes);
+
+        ImportPreview preview = excelService.importPreview(ImportSource.preview(file, ImportPreviewOptions.AUTO), SupplierStatus.ACTIVE);
+
+        assertThat(preview.errors()).isEmpty();
+        assertThat(preview.sheets().getFirst().sourceSheet()).isEqualTo("Sheet1");
+        assertThat(preview.sheets().getFirst().headerRow()).isEqualTo(2);
+        assertThat(preview.sheets().getFirst().rows()).singleElement()
+                .satisfies(row -> assertThat(row.cells()).containsEntry("全称", "测试导入有限公司" + code).containsEntry("联系电话", "13800000000"));
+        assertThat(count("sup_supplier WHERE code = ?", code)).isZero();
+
+        ImportTableForm form = new ImportTableForm(preview.sheets().stream().filter(sheet -> !sheet.rows().isEmpty())
+                .map(sheet -> new ImportTableForm.Sheet(sheet.name(), sheet.rows())).toList(), Map.of());
+        ImportResult first = excelService.importExcel(ImportSource.table(form), SupplierStatus.ACTIVE);
+        ImportResult again = excelService.importExcel(ImportSource.table(form), SupplierStatus.ACTIVE);
+
+        assertThat(first.total()).isEqualTo(1);
+        assertThat(again).isEqualTo(first);
+        assertThat(count("sup_supplier WHERE code = ?", code)).isEqualTo(1);
+        assertThat(jdbcTemplate.queryForObject("SELECT phone FROM sup_supplier WHERE code = ?", String.class, code)).isEqualTo("13800000000");
+
+        ImportPreview duplicate = excelService.importPreview(ImportSource.preview(file, ImportPreviewOptions.AUTO), SupplierStatus.ACTIVE);
+        assertThat(duplicate.errors()).singleElement().satisfies(error -> {
+            assertThat(error.row()).isEqualTo(3);
+            assertThat(error.column()).isEqualTo("编码");
+        });
     }
 
     // ---------------------------------------------------------------- 造数据

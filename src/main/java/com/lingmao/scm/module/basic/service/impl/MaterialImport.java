@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
@@ -37,7 +39,6 @@ import com.lingmao.scm.security.FieldPermissions;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.security.MessageDigest;
@@ -301,14 +302,20 @@ public class MaterialImport {
     // ---------- 导入 ----------
 
     /** 先解析、校验；颜色、物料、SKU、流水号和成功回执一起提交。 */
-    public ImportResult importFile(MultipartFile file) {
-        return imports.execute("material", "global", "basic:material:import", file, Map.of(), () -> parseFile(file), plan -> {
+    public ImportResult importFile(ImportSource source) {
+        return imports.execute("material", "global", "basic:material:import", source, Map.of(), () -> parse(source), plan -> {
             write(plan); return plan.result;
         });
     }
 
-    private Plan parseFile(MultipartFile file) {
-        try (ExcelBook book = Excel.open(file)) {
+    /** 导入前预览（RFC 034）：解析、检查和导入同一条路，到 throwIfInvalid 就停：不存图片、不写库 */
+    public ImportPreview preview(ImportSource source) {
+        return imports.preview("basic:material:import", source, () -> parse(source));
+    }
+
+    /** 读表、检查；文件传上来的还把"图片"列里的图存好（页面上改好发回来的 JSON 表没有图片） */
+    private Plan parse(ImportSource source) {
+        try (ExcelBook book = source.book(MATERIAL_SHEET, SKU_SHEET, UNIT_SHEET, MULTI_SUPPLIER_SHEET, MULTI_SUPPLIER_UNIT_SHEET)) {
             ExcelImport<MaterialRow> materials = book.sheet(materialSchema());
             ExcelImport<SkuRow> skus = book.optionalSheet(skuSchema());
             ExcelImport<UnitRow> units = book.optionalSheet(unitSchema());
@@ -322,6 +329,14 @@ public class MaterialImport {
             applyUnits(units, plan);
             notSkipped(multiSupplier, "多供应商的报价进价格档案，等价格档案的导入（数据库设计附录 A.2）");
             notSkipped(multiSupplierUnit, "一期一个物料一个采购单位，不分供应商换单位");
+            if (source.isPreview()) {
+                // 页面上改好发回来的 JSON 表带不了图片，预览时先说清楚
+                int pictures = book.images(MATERIAL_SHEET, IMAGE_COLUMN).size() + book.images(SKU_SHEET, IMAGE_COLUMN).size();
+                if (pictures > 0) {
+                    source.note(ImportPreview.Note.warn("文件里有 " + pictures + " 张图片：表没改过、按原文件导入，图片一起导进来；"
+                            + "在这里改过再导入的不带图片，导完在物料页面上传"));
+                }
+            }
             book.throwIfInvalid();
             saveImages(book, materials, skus, plan);
 
@@ -817,40 +832,40 @@ public class MaterialImport {
         List<ExcelOption> types = options(MaterialServiceImpl.TYPE_DICT);
         List<ExcelOption> units = options(MaterialServiceImpl.UNIT_DICT);
         List<ExcelColumn<MaterialRow, ?>> columns = new ArrayList<>(List.of(
-                ExcelColumn.choice("物料类型", types, MaterialRow::getMaterialType, MaterialRow::setMaterialType).required(),
-                ExcelColumn.text("物料分类", MaterialRow::getCategoryPath, MaterialRow::setCategoryPath).required().maxLength(200)
+                ExcelColumn.choice("物料类型", types, MaterialRow::getMaterialType, MaterialRow::setMaterialType).aliases("类型").required(),
+                ExcelColumn.text("物料分类", MaterialRow::getCategoryPath, MaterialRow::setCategoryPath).aliases("分类", "类别").required().maxLength(200)
                         .example("面料>梭织").note("用 > 连起来的路径，前两级按名称对系统里的物料分类，分类要先建好"),
                 ExcelColumn.integer("年份", MaterialRow::getYear, MaterialRow::setYear)
                         .check(y -> y < 1900 || y > 2999 ? "年份不对" : null),
                 ExcelColumn.text("季节", MaterialRow::getSeason, MaterialRow::setSeason).maxLength(64)
                         .note("填字典「季节」里的名称，「夏季」也认"),
-                ExcelColumn.text("物料编码", MaterialRow::getCode, MaterialRow::setCode).required().code().maxLength(32)
+                ExcelColumn.text("物料编码", MaterialRow::getCode, MaterialRow::setCode).aliases("编码", "物料编号", "物料代码").required().code().maxLength(32)
                         .example("ML0001").note("领猫的编码：存成「领猫编码」，系统按分类另发编码；导过的不再导"),
                 ExcelColumn.text("供应商货号", MaterialRow::getSupplierItemNo, MaterialRow::setSupplierItemNo).maxLength(64),
                 ExcelColumn.text("物料来源", MaterialRow::getSource, MaterialRow::setSource).maxLength(32)
                         .note("自购 / 厂购 / 客供，不填 = 自购"),
-                ExcelColumn.text("物料名称", MaterialRow::getName, MaterialRow::setName).required().maxLength(200),
-                ExcelColumn.text("供应商编号", MaterialRow::getSupplierCode, MaterialRow::setSupplierCode).code().maxLength(32)
+                ExcelColumn.text("物料名称", MaterialRow::getName, MaterialRow::setName).aliases("名称", "品名").required().maxLength(200),
+                ExcelColumn.text("供应商编号", MaterialRow::getSupplierCode, MaterialRow::setSupplierCode).aliases("供应商编码").code().maxLength(32)
                         .note("默认供应商，按供应商编码对；供应商要先导入"),
-                ExcelColumn.text("供应商", MaterialRow::getSupplierName, MaterialRow::setSupplierName).maxLength(100)
+                ExcelColumn.text("供应商", MaterialRow::getSupplierName, MaterialRow::setSupplierName).aliases("供应商名称", "厂商").maxLength(100)
                         .note("只用来核对编号"),
-                ExcelColumn.decimal("成本价", 4, MaterialRow::getRefPrice, MaterialRow::setRefPrice).nonNegative()
+                ExcelColumn.decimal("成本价", 4, MaterialRow::getRefPrice, MaterialRow::setRefPrice).aliases("单价", "采购价", "采购单价").nonNegative()
                         .note("参考单价，按采购单位、含税；0 当没填"),
-                ExcelColumn.choice("单位", units, MaterialRow::getStockUnit, MaterialRow::setStockUnit).required()
+                ExcelColumn.choice("单位", units, MaterialRow::getStockUnit, MaterialRow::setStockUnit).aliases("计量单位", "库存单位").required()
                         .note("库存单位，建好不能改"),
                 ExcelColumn.decimal("默认损耗", 4, MaterialRow::getDefaultLossPct, MaterialRow::setDefaultLossPct).percent()
                         .nonNegative().check(MaterialImport::atMost100).note("百分数（3 = 3%）或系数（1.03 = 3%），一列里统一一种"),
                 ExcelColumn.decimal("采购损耗", 4, MaterialRow::getReservePct, MaterialRow::setReservePct).percent()
                         .nonNegative().check(MaterialImport::atMost100).note("当备料比；百分数或系数，同默认损耗"),
-                ExcelColumn.decimal("起订量", 3, MaterialRow::getMoq, MaterialRow::setMoq).nonNegative().note("按采购单位；0 当没填"),
-                ExcelColumn.integer("采购周期", MaterialRow::getLeadDays, MaterialRow::setLeadDays)
+                ExcelColumn.decimal("起订量", 3, MaterialRow::getMoq, MaterialRow::setMoq).aliases("最小起订量", "MOQ").nonNegative().note("按采购单位；0 当没填"),
+                ExcelColumn.integer("采购周期", MaterialRow::getLeadDays, MaterialRow::setLeadDays).aliases("交货周期", "采购天数")
                         .check(d -> d < 0 || d > 3650 ? "采购周期是 0-3650 天" : null),
                 ExcelColumn.decimal("最小库存", 3, MaterialRow::getSafetyStock, MaterialRow::setSafetyStock).nonNegative()
                         .note("SKU 表没填最小库存时，作 SKU 的最小库存"),
                 ExcelColumn.text("是否冻结", MaterialRow::getFrozen, MaterialRow::setFrozen).maxLength(8).note("是 = 停用"),
-                ExcelColumn.decimal("门幅", 2, MaterialRow::getWidthCm, MaterialRow::setWidthCm).nonNegative().note("cm；0 当没填"),
+                ExcelColumn.decimal("门幅", 2, MaterialRow::getWidthCm, MaterialRow::setWidthCm).aliases("幅宽").nonNegative().note("cm；0 当没填"),
                 ExcelColumn.decimal("克重", 2, MaterialRow::getWeightGsm, MaterialRow::setWeightGsm).nonNegative().note("g/㎡；0 当没填"),
-                ExcelColumn.text("物料成分", MaterialRow::getComposition, MaterialRow::setComposition).maxLength(255),
+                ExcelColumn.text("物料成分", MaterialRow::getComposition, MaterialRow::setComposition).aliases("成分").maxLength(255),
                 ExcelColumn.text("备注", MaterialRow::getRemark, MaterialRow::setRemark).maxLength(500),
                 ExcelColumn.text("纹理", MaterialRow::getTexture, MaterialRow::setTexture).maxLength(64),
                 ExcelColumn.text("面料功能", MaterialRow::getFabricFunction, MaterialRow::setFabricFunction).maxLength(255)
@@ -879,11 +894,11 @@ public class MaterialImport {
                 ExcelColumn.text("物料编码", SkuRow::getMaterialCode, SkuRow::setMaterialCode).required().code().maxLength(32)
                         .note("对「物料信息」里的物料编码"),
                 ExcelColumn.text("物料名称", SkuRow::getMaterialName, SkuRow::setMaterialName).maxLength(200).note("只用来核对"),
-                ExcelColumn.text("物料SKU编码", SkuRow::getCode, SkuRow::setCode).code().maxLength(64)
+                ExcelColumn.text("物料SKU编码", SkuRow::getCode, SkuRow::setCode).aliases("SKU编码", "SKU码", "SKU编号").code().maxLength(64)
                         .example("ML0001-KQ").note("领猫的 SKU 编码，存成「领猫编码」；系统的 SKU 码按新物料编码-颜色编码-规格编号拼"),
                 ExcelColumn.text("颜色编码", SkuRow::getColorCode, SkuRow::setColorCode).code().maxLength(32)
                         .note("按编码对系统里的颜色；没有的按编码 + 颜色名称新建"),
-                ExcelColumn.text("颜色名称", SkuRow::getColorName, SkuRow::setColorName).maxLength(32),
+                ExcelColumn.text("颜色名称", SkuRow::getColorName, SkuRow::setColorName).aliases("颜色").maxLength(32),
                 ExcelColumn.text("供应商色号", SkuRow::getSupplierColorNo, SkuRow::setSupplierColorNo).maxLength(64),
                 ExcelColumn.text("规格编号", SkuRow::getSpecCode, SkuRow::setSpecCode).code().maxLength(16)
                         .note("不填由规格名称算：去掉空格和末尾的 cm、mm、码"),
@@ -907,7 +922,7 @@ public class MaterialImport {
         return ExcelSchema.of(UNIT_SHEET, UnitRow::new,
                 ExcelColumn.text("物料编码", UnitRow::getMaterialCode, UnitRow::setMaterialCode).required().code().maxLength(32),
                 ExcelColumn.choice("多单位", options(MaterialServiceImpl.UNIT_DICT), UnitRow::getUnit, UnitRow::setUnit).required(),
-                ExcelColumn.decimal("换算系数", 6, UnitRow::getFactor, UnitRow::setFactor).required().check(MaterialImport::positive),
+                ExcelColumn.decimal("换算系数", 6, UnitRow::getFactor, UnitRow::setFactor).aliases("换算率").required().check(MaterialImport::positive),
                 ExcelColumn.text("换算类型", UnitRow::getFactorType, UnitRow::setFactorType).maxLength(64),
                 ExcelColumn.text("价格基准", UnitRow::getPriceBasis, UnitRow::setPriceBasis).maxLength(64),
                 ExcelColumn.decimal("成本价", 4, UnitRow::getPrice, UnitRow::setPrice).nonNegative(),

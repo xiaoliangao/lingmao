@@ -1,5 +1,9 @@
 package com.lingmao.scm.module.fg.controller;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.exception.BizException;
@@ -205,7 +209,23 @@ public class FgDocController extends IdempotencyReplayGuard {
     @PreAuthorize("hasAuthority('fg:doc:edit')")
     @OperLog(module = "成品出入库单", action = "导入明细")
     public R<ImportResult> importItems(@PathVariable("id") long id, @RequestParam("file") MultipartFile file) {
-        return R.ok(fgDocService.importItems(id, file));
+        return R.ok(fgDocService.importItems(id, ImportSource.file(file)));
+    }
+
+    @Operation(summary = "其他入库的草稿导入页面上改好的明细表（RFC 034）：JSON 的 ImportTableForm；检查、写入和传文件一样")
+    @PostMapping(value = "/{id:\\d+}/items/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('fg:doc:edit')")
+    @OperLog(module = "成品出入库单", action = "导入明细")
+    public R<ImportResult> importItemsTable(@PathVariable("id") long id, @RequestBody ImportTableForm form) {
+        return R.ok(fgDocService.importItems(id, ImportSource.table(form)));
+    }
+
+    @Operation(summary = "导入明细前预览（RFC 034）：认表，查 SKU 码重复、在不在款式库，不写库")
+    @PostMapping(value = "/{id:\\d+}/items/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('fg:doc:edit')")
+    public R<ImportPreview> importItemsPreview(@PathVariable("id") long id, @RequestParam("file") MultipartFile file,
+                                               @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(fgDocService.importItemsPreview(id, ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 
     @Operation(summary = "导出：一行一条明细")

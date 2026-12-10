@@ -1,5 +1,9 @@
 package com.lingmao.scm.module.system.controller;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.result.R;
@@ -122,7 +126,24 @@ public class UserController {
     public R<ImportResult> importExcel(@RequestParam("file") MultipartFile file,
                                        @io.swagger.v3.oas.annotations.Parameter(description = "这一批人共用的初始密码，8-32 位")
                                        @RequestParam("password") String password) {
-        return R.ok(userImportService.importExcel(file, password));
+        return R.ok(userImportService.importExcel(ImportSource.file(file), password));
+    }
+
+    @Operation(summary = "导入页面上改好的表（RFC 034）：JSON 的 ImportTableForm，初始密码放 fields.password；检查、写入和传文件一样")
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('system:user:import')")
+    @OperLog(module = "用户管理", action = "导入")
+    public R<ImportResult> importTable(@RequestBody ImportTableForm form) {
+        return R.ok(userImportService.importExcel(ImportSource.table(form), form.fields().get("password")));
+    }
+
+    /** 初始密码预览用不上：表单里带着也不读（导入时才查） */
+    @Operation(summary = "导入前预览（RFC 034）：认表（标题行、叫法不一样的列、合计行、合并格、公式取结果），照导入的规则查一遍，不写库")
+    @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('system:user:import')")
+    public R<ImportPreview> importPreview(@RequestParam("file") MultipartFile file,
+                                          @io.swagger.v3.oas.annotations.Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(userImportService.importPreview(ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 
     @Operation(summary = "用户的角色 id")

@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.supplier.controller;
 
+import static org.mockito.ArgumentMatchers.any;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.multipart;
 import com.lingmao.scm.config.SecurityConfig;
 import com.lingmao.scm.module.supplier.dto.BankVO;
 import com.lingmao.scm.module.supplier.service.SupplierCertService;
@@ -110,6 +112,31 @@ class SupplierControllerTest {
                 .andExpect(jsonPath("$.code").value(400));
 
         verify(supplierService, never()).reject(anyLong(), org.mockito.ArgumentMatchers.anyString());
+    }
+
+    /** 规则（RFC 034）：预览和导入要同一个权限，没有 import 权限 → 403，文件不读 */
+    @Test
+    void importPreview_withoutImport_returns403() throws Exception {
+        mockMvc.perform(multipart("/api/suppliers/import-preview").file("file", new byte[]{1, 2}).with(loginAs("list", "add")))
+                .andExpect(jsonPath("$.code").value(403));
+
+        verify(excelService, never()).importPreview(any(), any());
+    }
+
+    /** 规则（RFC 034）：页面发回来的 JSON 表超过 5000 行，整批不收（1000），不进 Service */
+    @Test
+    void importTable_over5000Rows_returns1000() throws Exception {
+        StringBuilder rows = new StringBuilder();
+        for (int i = 1; i <= 5001; i++) {
+            rows.append(i == 1 ? "" : ",").append("{\"row\":").append(i + 1).append(",\"cells\":{\"供应商名称\":\"厂").append(i).append("\"}}");
+        }
+        mockMvc.perform(post("/api/suppliers/import").with(loginAs("import"))
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"sheets\":[{\"name\":\"供应商\",\"rows\":[" + rows + "]}]}"))
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.msg").value(org.hamcrest.Matchers.containsString("超过 5000 行")));
+
+        verify(excelService, never()).importExcel(any(), any());
     }
 
     /** 登录用户 1，带这几个权限码（补上前缀 supplier:supplier:） */

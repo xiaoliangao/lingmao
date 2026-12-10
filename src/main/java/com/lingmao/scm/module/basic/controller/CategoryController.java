@@ -1,5 +1,10 @@
 package com.lingmao.scm.module.basic.controller;
 
+import io.swagger.v3.oas.annotations.Parameter;
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.log.OperLog;
 import org.springframework.web.multipart.MultipartFile;
 import org.springframework.web.bind.annotation.RequestParam;
@@ -115,6 +120,22 @@ public class CategoryController {
     @PreAuthorize("hasAuthority('basic:basics:add') and hasAuthority('basic:basics:edit')")
     @OperLog(module = "品类", action = "导入")
     public R<ImportResult> importExcel(@RequestParam("file") MultipartFile file) {
-        return R.ok(categoryService.importExcel(file));
+        return R.ok(categoryService.importExcel(ImportSource.file(file)));
+    }
+
+    @Operation(summary = "导入页面上改好的表（RFC 034）：JSON 的 ImportTableForm；检查、写入和传文件一样")
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('basic:basics:add') and hasAuthority('basic:basics:edit')")
+    @OperLog(module = "品类", action = "导入")
+    public R<ImportResult> importTable(@RequestBody ImportTableForm form) {
+        return R.ok(categoryService.importExcel(ImportSource.table(form)));
+    }
+
+    @Operation(summary = "导入前预览（RFC 034）：认表（标题行、叫法不一样的列、合计行、合并格、公式取结果），照导入的规则查一遍，不写库")
+    @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('basic:basics:add') and hasAuthority('basic:basics:edit')")
+    public R<ImportPreview> importPreview(@RequestParam("file") MultipartFile file,
+                                          @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(categoryService.importPreview(ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 }

@@ -6,7 +6,11 @@ import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
 import tools.jackson.databind.JsonNode;
 
 import com.lingmao.scm.common.excel.Excel;
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.log.OperLog;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.common.result.R;
@@ -295,7 +299,25 @@ public class SupplierController extends IdempotencyReplayGuard {
     @OperLog(module = "供应商", action = "导入")
     public R<ImportResult> importExcel(@RequestParam("file") MultipartFile file,
                                        @Parameter(description = "导进来的供应商是什么状态：ACTIVE 合作中（默认，要有准入权限）/ PENDING_ADMIT 待准入") @RequestParam(value = "status", required = false) SupplierStatus status) {
-        return R.ok(excelService.importExcel(file, status));
+        return R.ok(excelService.importExcel(ImportSource.file(file), status));
+    }
+
+    @Operation(summary = "导入页面上改好的表（RFC 034）：JSON 的 ImportTableForm，检查、写入和传文件一样；status 在查询串里")
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('supplier:supplier:import')")
+    @OperLog(module = "供应商", action = "导入")
+    public R<ImportResult> importTable(@RequestBody ImportTableForm form,
+                                       @Parameter(description = "导进来的供应商是什么状态：ACTIVE 合作中（默认，要有准入权限）/ PENDING_ADMIT 待准入") @RequestParam(value = "status", required = false) SupplierStatus status) {
+        return R.ok(excelService.importExcel(ImportSource.table(form), status));
+    }
+
+    @Operation(summary = "导入前预览（RFC 034）：认表（标题行、叫法不一样的列、合计行、合并格、公式取结果），照导入的规则查一遍，不写库")
+    @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('supplier:supplier:import')")
+    public R<ImportPreview> importPreview(@RequestParam("file") MultipartFile file,
+                                          @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options,
+                                          @Parameter(description = "导进来的供应商是什么状态：ACTIVE 合作中（默认，要有准入权限）/ PENDING_ADMIT 待准入") @RequestParam(value = "status", required = false) SupplierStatus status) {
+        return R.ok(excelService.importPreview(ImportSource.preview(file, ImportPreviewOptions.parse(options)), status));
     }
 
     @Operation(summary = "导出（不出账号、户名、开户行）")

@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.system.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.excel.ImportResult;
@@ -66,8 +67,8 @@ class UserImportIT {
         String role = jdbc.queryForObject("SELECT name FROM sys_role WHERE code = 'buyer' AND NOT deleted", String.class);
         String phone = "19" + String.format("%09d", ThreadLocalRandom.current().nextInt(1_000_000_000));
 
-        ImportResult result = userImportService.importExcel(file(
-                new String[]{"小林-开发" + tag, "小林" + tag, phone, "女", "设计" + tag + "；采购" + tag, "设计师", role, "APPAREL", "启用", "7"}),
+        ImportResult result = userImportService.importExcel(ImportSource.file(file(
+                new String[]{"小林-开发" + tag, "小林" + tag, phone, "女", "设计" + tag + "；采购" + tag, "设计师", role, "APPAREL", "启用", "7"})),
                 "Init-" + tag);
 
         assertThat(result.total()).isEqualTo(1);

@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
 import com.lingmao.scm.common.doc.FieldChange;
@@ -57,7 +59,6 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
 import org.springframework.util.StringUtils;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -567,8 +568,13 @@ public class MaterialServiceImpl implements MaterialService {
     }
 
     @Override
-    public ImportResult importExcel(MultipartFile file) {
-        return materialImport.importFile(file);
+    public ImportResult importExcel(ImportSource source) {
+        return materialImport.importFile(source);
+    }
+
+    @Override
+    public ImportPreview importPreview(ImportSource source) {
+        return materialImport.preview(source);
     }
 
     @Override

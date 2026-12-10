@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.basic.dto.MaterialCreateReq;
@@ -23,7 +25,6 @@ import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.AttachmentVO;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
 import com.lingmao.scm.module.system.dto.DictOption;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Collection;
 import java.util.List;
@@ -116,7 +117,10 @@ public interface MaterialService {
 
     byte[] importTemplate();
 
-    ImportResult importExcel(MultipartFile file);
+    ImportResult importExcel(ImportSource source);
+
+    /** 导入前预览（RFC 034）：认表、照导入的规则查一遍，不写库、不存图片 */
+    ImportPreview importPreview(ImportSource source);
 
     /** 导出：一个物料一行、一个 SKU 一行，两张表，列和导入模板一样 */
     byte[] export(MaterialQuery query);

@@ -28,8 +28,8 @@ import java.util.Locale;
  * public byte[] importTemplate() {
  *     return Excel.template(excelSchema());
  * }
- * public ImportResult importExcel(MultipartFile file) {
- *     ExcelImport&lt;SupplierExcelRow&gt; rows = Excel.read(excelSchema(), file);    // 逐格解析、校验
+ * public ImportResult importExcel(ImportSource source) {                          // 文件或页面上改好的表，见 ImportSource
+ *     ExcelImport&lt;SupplierExcelRow&gt; rows = source.read(excelSchema());         // 认表、逐格解析、校验
  *     ...查文件内部的重复、库里的情况，有问题 rows.error(...)；不拦导入的提示 rows.note(...)
  *     List&lt;SupplierExcelRow&gt; data = rows.dataOrThrow();                       // 有任何问题整批不导，抛 1003
  *     ...在一个事务里写入
@@ -47,8 +47,9 @@ import java.util.Locale;
  * }
  * &#64;PostMapping("/import")
  * public R&lt;ImportResult&gt; importExcel(&#64;RequestParam("file") MultipartFile file) {
- *     return R.ok(supplierService.importExcel(file));
+ *     return R.ok(supplierService.importExcel(ImportSource.file(file)));
  * }
+ * // 另有 POST /import（JSON，页面上改好的表，ImportSource.table）和 POST /import-preview（ImportSource.preview），RFC 034
  * &#64;GetMapping("/export")
  * public ResponseEntity&lt;byte[]&gt; export(&#64;Valid SupplierQuery query) {
  *     return Excel.download(Excel.exportFileName("供应商", LocalDate.now(clock)), supplierService.export(query));
@@ -57,9 +58,9 @@ import java.util.Locale;
  * 文件整个在内存里生成好再返回（5 万行几 MB），不边写边发：中途出错时响应还没开始，前端照样收到普通的 R。
  * <p>
  * 一个文件几张表的（领猫导出的样子：物料信息 + 物料信息SKU），每张表一份列定义、name 是工作表名：
- * 模板 Excel.template(schemas...)，导入 Excel.open(file) 按名字读（见 ExcelBook），导出 Excel.exportBook()（见 ExcelExport）。
+ * 模板 Excel.template(schemas...)，导入 ImportSource.book() 按名字读（见 ExcelBook），导出 Excel.exportBook()（见 ExcelExport）。
  * <p>
- * 前端 ImportDialog 的提示是照这里写的：只收 .xlsx、10MB、5000 行以内；带 * 的列必填；表头别改名、列的顺序可以调；
+ * 前端 ImportDialog 的提示是照这里写的：.xls、.xlsx，10MB、5000 行以内；带 * 的列必填；先认表（RFC 034），在页面上改好再导；
  * 模板里有"填写说明"；有一处不对整批都不导入；成功时列出提示。改这里的规则要一起改那边。
  */
 public final class Excel {
@@ -104,13 +105,16 @@ public final class Excel {
     }
 
     /**
-     * 读导入文件（RFC 001 §9.3）：只收 .xlsx、10MB 以内；表头按名字对；空行跳过；5000 行以内；逐格解析、校验。
-     * 文件本身有问题（打不开、没有数据、超行数）抛 1000；表头不对（缺必填列、不认识的列）抛 1003；
-     * 单元格的问题记在返回值里，等 Service 把库里的检查也做完，dataOrThrow() 一起报
+     * 照模板严格读一张表（RFC 001 §9.3 的老规矩）：只收 .xlsx、10MB 以内；第 1 行是表头，按名字对；空行跳过；5000 行以内；
+     * 逐格解析、校验。文件本身有问题（打不开、没有数据、超行数）抛 1000；表头不对（缺必填列、不认识的列）抛 1003；
+     * 单元格的问题记在返回值里。
+     * <p>
+     * 10 处导入对话框的导入不用它，用 ImportSource（RFC 034：先认表，标题行、叫法不一样的列、合计行、公式都认）；
+     * 这里留给需求订单"从 Excel 填"（RFC 028）这种只解析、自己出提示的
      */
     public static <R> ExcelImport<R> read(ExcelSchema<R> schema, MultipartFile file) {
-        try (ExcelBook book = open(file)) {
-            Sheet sheet = ExcelReader.dataSheet(book.workbook());
+        try (Workbook workbook = openXlsx(file)) {
+            Sheet sheet = ExcelReader.dataSheet(workbook);
             if (ExcelReader.isBlank(sheet)) {
                 throw new BizException("第 1 行应该是表头，现在是空的。请用下载的模板来填");
             }
@@ -122,14 +126,13 @@ public final class Excel {
                 throw new BizException("文件里没有数据：第 1 行是表头，从第 2 行开始一行填一条");
             }
             return result;
+        } catch (IOException e) {
+            throw new UncheckedIOException("关闭导入文件失败", e);
         }
     }
 
-    /**
-     * 打开一个几张表的导入文件，按工作表名读（见 ExcelBook）。用 try-with-resources 关掉。
-     * 文件本身的检查同 read：只收 .xlsx、10MB 以内，打不开的说清原因（1000）
-     */
-    public static ExcelBook open(MultipartFile file) {
+    /** 只收 .xlsx、10MB 以内，打不开的说清原因（1000） */
+    private static Workbook openXlsx(MultipartFile file) {
         if (file == null || file.isEmpty()) {
             throw new BizException("文件不能为空");
         }
@@ -142,7 +145,7 @@ public final class Excel {
         }
         // POI 把整个文件读进内存，流用完就关
         try (InputStream in = file.getInputStream()) {
-            return new ExcelBook(ExcelReader.open(in));
+            return ExcelReader.open(in);
         } catch (IOException e) {
             throw new UncheckedIOException("读取上传的文件失败: " + name, e);
         }

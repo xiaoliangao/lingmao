@@ -47,12 +47,15 @@ public final class ExcelImport<R> {
     private final List<ImportError> notes = new ArrayList<>();
     /** 表头没对上（缺必填列、不认识的列）：行都没读 */
     private final boolean headerFailed;
+    /** 预览（RFC 034）：dataOrThrow 走到就停，有没有问题都抛 ImportPreviewStop，后面的写库准备（存图片……）不做 */
+    private final boolean preview;
 
-    ExcelImport(String sheet, List<Line<R>> lines, List<ImportError> errors, boolean headerFailed) {
+    ExcelImport(String sheet, List<Line<R>> lines, List<ImportError> errors, boolean headerFailed, boolean preview) {
         this.sheet = sheet;
         this.lines = List.copyOf(lines);
         this.errors = new ArrayList<>(errors);
         this.headerFailed = headerFailed;
+        this.preview = preview;
     }
 
     /** 全部非空行，按文件里的顺序 */
@@ -99,8 +102,14 @@ public final class ExcelImport<R> {
         return sorted(notes);
     }
 
-    /** 没有问题：返回每一行的数据，按文件里的顺序。有问题：抛 1003，data 是问题清单 */
+    /**
+     * 没有问题：返回每一行的数据，按文件里的顺序。有问题：抛 1003，data 是问题清单。
+     * 预览时（ImportSource.preview）这里是检查的终点：不管有没有问题都停下，问题清单交给预览返回
+     */
     public List<R> dataOrThrow() {
+        if (preview) {
+            throw new ImportPreviewStop(errors());
+        }
         if (!errors.isEmpty()) {
             throw invalid(errors());
         }
@@ -113,6 +122,15 @@ public final class ExcelImport<R> {
 
     boolean headerFailed() {
         return headerFailed;
+    }
+
+    boolean preview() {
+        return preview;
+    }
+
+    /** 加一处问题（ImportSource 认表时补的：没有数据、缺了必须有的表） */
+    void addError(ImportError error) {
+        errors.add(error);
     }
 
     /** 1003：errors 按要显示的顺序给，最多列 500 处 */

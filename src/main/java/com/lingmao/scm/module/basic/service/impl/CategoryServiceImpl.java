@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lingmao.scm.common.exception.BizException;
@@ -12,7 +14,6 @@ import com.lingmao.scm.module.basic.service.CategoryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Objects;
@@ -159,7 +160,12 @@ public class CategoryServiceImpl implements CategoryService {
     }
 
     @Override
-    public ImportResult importExcel(MultipartFile file) {
-        return treeImport.importExcel(CategoryTreeImport.Kind.CATEGORY, file);
+    public ImportResult importExcel(ImportSource source) {
+        return treeImport.importExcel(CategoryTreeImport.Kind.CATEGORY, source);
+    }
+
+    @Override
+    public ImportPreview importPreview(ImportSource source) {
+        return treeImport.preview(CategoryTreeImport.Kind.CATEGORY, source);
     }
 }

@@ -125,7 +125,7 @@ final class ExcelReader {
         List<ImportError> headerErrors = new ArrayList<>();
         Map<Integer, ExcelColumn<R, ?>> columns = readHeader(schema, sheet.getRow(0), formatter, sheetName, headerErrors);
         if (!headerErrors.isEmpty()) {
-            return new ExcelImport<>(sheetName, List.of(), headerErrors, true);
+            return new ExcelImport<>(sheetName, List.of(), headerErrors, true, false);
         }
 
         List<ExcelImport.Line<R>> lines = new ArrayList<>();
@@ -149,24 +149,68 @@ final class ExcelReader {
             R data = schema.newRow();
             columns.forEach((col, column) -> {
                 Cell cell = row.getCell(col);
-                String value = texts.get(col);
-                boolean textColumn = column.kind() == ExcelColumn.Kind.TEXT || column.kind() == ExcelColumn.Kind.CHOICE;
-                boolean formula = cell != null && cell.getCellType() == CellType.FORMULA;
-                String problem;
-                if (formula || textColumn && dangerousPrefix(value)) {
-                    problem = "不允许公式或公式前缀，请粘贴为值；纯文字请在前面加英文单引号";
-                } else {
-                    // 我们导出时给公式前缀加了转义，导回来时还原成原文。
-                    if (textColumn && value.startsWith("'") && dangerousPrefix(value.substring(1))) value = value.substring(1).strip();
-                    problem = column.readInto(data, cell, value);
-                }
+                String problem = cell != null && cell.getCellType() == CellType.FORMULA
+                        ? "不允许公式或公式前缀，请粘贴为值；纯文字请在前面加英文单引号"
+                        : readCell(column, data, column.cellText(cell, formatter));
                 if (problem != null) {
                     errors.add(new ImportError(sheetName, rowNumber, column.header(), problem));
                 }
             });
             lines.add(new ExcelImport.Line<>(rowNumber, data));
         }
-        return new ExcelImport<>(sheetName, lines, errors, false);
+        return new ExcelImport<>(sheetName, lines, errors, false, false);
+    }
+
+    /**
+     * 从一张字的表读进行对象（RFC 034）：文件认出来的表、页面上改好发回来的表都走这里，逐格解析、校验和文件一样。
+     * rows 已经去掉了空行、合计行；超没超 5000 行在认表、收 JSON 时查过了
+     *
+     * @param sheetName 问题清单里写的工作表名；一张表的导入传 null
+     * @param preview   预览：dataOrThrow 走到就停（见 ExcelImport），后面的写库准备不做
+     */
+    static <R> ExcelImport<R> readTable(ExcelSchema<R> schema, List<ImportPreviewRow> rows, String sheetName, boolean preview) {
+        List<ExcelImport.Line<R>> lines = new ArrayList<>();
+        List<ImportError> errors = new ArrayList<>();
+        List<ExcelColumn<R, ?>> columns = schema.importColumns();
+        for (ImportPreviewRow row : rows) {
+            R data = schema.newRow();
+            for (ExcelColumn<R, ?> column : columns) {
+                String text = row.cells().get(column.header());
+                String problem = readCell(column, data, text == null ? "" : clean(text));
+                if (problem != null) {
+                    errors.add(new ImportError(sheetName, row.row(), column.header(), problem));
+                }
+            }
+            lines.add(new ExcelImport.Line<>(row.row(), data));
+        }
+        return new ExcelImport<>(sheetName, lines, errors, false, preview);
+    }
+
+    /**
+     * 一格的字读进行对象：文字、选项列里手写的 = + - @ 开头的拦住（防公式注入，RFC 001）；
+     * 我们导出时给这种字加的英文单引号，导回来时还原成原文
+     */
+    private static <R> String readCell(ExcelColumn<R, ?> column, R data, String text) {
+        boolean textColumn = column.kind() == ExcelColumn.Kind.TEXT || column.kind() == ExcelColumn.Kind.CHOICE;
+        if (textColumn && dangerousPrefix(text)) {
+            return "以 = + - @ 开头的字会被 Excel 当成公式，不收；纯文字请在前面加英文单引号";
+        }
+        if (textColumn && text.startsWith("'") && dangerousPrefix(text.substring(1))) {
+            text = text.substring(1).strip();
+        }
+        return column.readText(data, text);
+    }
+
+    /** 读文件用的 DataFormatter：数字按显示的字；公式格取 Excel 存下的结果，不重新算（RFC 034 §2.1） */
+    static DataFormatter formatter() {
+        DataFormatter formatter = new DataFormatter(Locale.ROOT);
+        formatter.setUseCachedValuesForFormulaCells(true);
+        return formatter;
+    }
+
+    /** 页面发回来的字和格子里的字一样处理：不换行空格算空白，去掉首尾空白 */
+    static String clean(String text) {
+        return text.replace('\u00a0', ' ').strip();
     }
 
     /**
@@ -211,9 +255,33 @@ final class ExcelReader {
         return columns;
     }
 
-    /** 表头比较时忽略 *（必填标记）和所有空白（有人在表头里换行） */
+    /** 列名后面括号里的这些字不算（"单价（元）""分类（必填）"），规整时已经全角转半角、去了空白、转了小写 */
+    private static final java.util.regex.Pattern HEADER_NOTE = java.util.regex.Pattern.compile(
+            "\\((必填|选填|可选|非必填|必选|可不填|元|万元|元/件|人民币|rmb|%|天|个|件)\\)");
+
+    /**
+     * 表头比较时的规整（RFC 034 §2.1）：全角转半角（【】当括号），忽略 *（必填标记）和所有空白（有人在表头里换行），
+     * 英文字母不分大小写，去掉末尾的冒号，去掉括号里的"必填""选填""元""%"这种
+     */
     static String normalizeHeader(String header) {
-        return header.replace("*", "").replace("＊", "").replaceAll("\\s+", "");
+        StringBuilder half = new StringBuilder(header.length());
+        for (int i = 0; i < header.length(); i++) {
+            char c = header.charAt(i);
+            if (c >= '\uff01' && c <= '\uff5e') {
+                c = (char) (c - 0xfee0);
+            } else if (c == '【') {
+                c = '(';
+            } else if (c == '】') {
+                c = ')';
+            }
+            half.append(c);
+        }
+        String text = half.toString().replace("*", "").replaceAll("[\\s\\u00a0\\u3000]+", "").toLowerCase(Locale.ROOT);
+        text = HEADER_NOTE.matcher(text).replaceAll("");
+        while (text.endsWith(":")) {
+            text = text.substring(0, text.length() - 1);
+        }
+        return text;
     }
 
     /** 单元格显示的文字，去掉首尾空白。网页上复制来的不换行空格（ ）也算空白 */
@@ -221,7 +289,7 @@ final class ExcelReader {
         return formatter.formatCellValue(cell).replace(' ', ' ').strip();
     }
 
-    private static boolean dangerousPrefix(String value) {
+    static boolean dangerousPrefix(String value) {
         String start = value.replace(' ', ' ').stripLeading();
         return !start.isEmpty() && "=+-@".indexOf(start.charAt(0)) >= 0;
     }

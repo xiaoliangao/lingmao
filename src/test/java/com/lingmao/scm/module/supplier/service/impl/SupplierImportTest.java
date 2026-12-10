@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.supplier.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportError;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.exception.BizException;
@@ -121,11 +122,11 @@ class SupplierImportTest {
     void import_lingmaoTwoSheets_ok() throws IOException {
         SupplierFixtures.loginAs(9, "import", "admit", "bank", "contact");
 
-        ImportResult result = service.importExcel(file(true,
+        ImportResult result = service.importExcel(ImportSource.file(file(true,
                 new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料", "A级", "月结", "否",
                         "测试面料有限公司甲", "测试银行甲支行", new RawNumber(LONG_ACCOUNT), null, "***", "联系人甲", 13800000000L, "2025-01-01"},
                 new Object[]{"GYS0102", "测试成衣厂乙", "测试乙", null, "成品加工、辅料", "N级", "现金", "是",
-                        null, null, null, "91000000MA0000001R", "专票", "联系人乙", null, null}), ACTIVE);
+                        null, null, null, "91000000MA0000001R", "专票", "联系人乙", null, null})), ACTIVE);
 
         assertThat(result.total()).isEqualTo(2);
         assertThat(inserted).hasSize(2);
@@ -163,8 +164,8 @@ class SupplierImportTest {
     void import_activeWithoutAdmit_forbidden() {
         SupplierFixtures.loginAs(9, "import");
 
-        assertThatThrownBy(() -> service.importExcel(file(false,
-                new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料"}), ACTIVE))
+        assertThatThrownBy(() -> service.importExcel(ImportSource.file(file(false,
+                new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料"})), ACTIVE))
                 .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(403));
         verify(supplierMapper, never()).insert(any(Supplier.class));
     }
@@ -174,9 +175,9 @@ class SupplierImportTest {
     void import_unmatchedCategory_wholeBatchRejected() {
         SupplierFixtures.loginAs(9, "import", "admit");
 
-        assertThatThrownBy(() -> service.importExcel(file(false,
+        assertThatThrownBy(() -> service.importExcel(ImportSource.file(file(false,
                 new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料"},
-                new Object[]{"GYS0102", "测试鞋材有限公司乙", "测试乙", null, "鞋材"}), ACTIVE))
+                new Object[]{"GYS0102", "测试鞋材有限公司乙", "测试乙", null, "鞋材"})), ACTIVE))
                 .isInstanceOfSatisfying(BizException.class, e -> {
                     assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
                     assertThat(e.getData().toString()).contains("鞋材");
@@ -190,8 +191,8 @@ class SupplierImportTest {
     void import_pendingAdmit_allPendingIgnoringFrozen() throws IOException {
         SupplierFixtures.loginAs(9, "import");
 
-        service.importExcel(file(false,
-                new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料", null, null, "是"}), PENDING_ADMIT);
+        service.importExcel(ImportSource.file(file(false,
+                new Object[]{"GYS0101", "测试面料有限公司甲", "测试甲", null, "面料", null, null, "是"})), PENDING_ADMIT);
 
         assertThat(inserted).singleElement().satisfies(s -> {
             assertThat(s.getStatus()).isEqualTo(PENDING_ADMIT);

@@ -55,6 +55,21 @@ class OpenApiDocsIT {
             assertThat((String) JsonPath.read(docs, "$.paths['" + upload + "'].post.requestBody.content['multipart/form-data']"
                     + ".schema.properties.file.format")).as(upload).isEqualTo("binary");
         }
+        // RFC 034：10 处导入都有 import-preview（multipart，file + options），import 另收页面上改好的 JSON 表
+        for (String base : List.of("/api/suppliers", "/api/materials", "/api/categories", "/api/material-categories",
+                "/api/size-groups", "/api/styles", "/api/users", "/api/orders", "/api/inventory-counts/{id}",
+                "/api/fg-docs/{id}/items")) {
+            String preview = "$.paths['" + base + "/import-preview'].post";
+            assertThat((String) JsonPath.read(docs, preview + ".summary")).as(base).isNotBlank();
+            assertThat((String) JsonPath.read(docs, preview + ".requestBody.content['multipart/form-data'].schema.properties.file.format"))
+                    .as(base).isEqualTo("binary");
+            List<String> options = JsonPath.read(docs, preview + ".parameters[?(@.name == 'options')].description");
+            assertThat(options).as(base).singleElement().asString().contains("sourceSheet");
+            assertThat((String) JsonPath.read(docs, "$.paths['" + base + "/import'].post.requestBody.content['application/json'].schema.$ref"))
+                    .as(base).endsWith("/ImportTableForm");
+            assertThat((String) JsonPath.read(docs, "$.paths['" + base + "/import'].post.requestBody.content['multipart/form-data']"
+                    + ".schema.properties.file.format")).as(base).isEqualTo("binary");
+        }
         List<String> orderImportParams = JsonPath.read(docs, "$.paths['/api/orders/import'].post.parameters[*].name");
         assertThat(orderImportParams).contains("companyId", "orderType").doesNotContain("file");
         List<String> userParams = JsonPath.read(docs, "$.paths..parameters[?(@.name == 'jti')].name");

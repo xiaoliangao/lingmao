@@ -3,6 +3,8 @@ package com.lingmao.scm.module.supplier.service.impl;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelBook;
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ExcelColumn;
 import com.lingmao.scm.common.excel.ExcelImport;
 import com.lingmao.scm.common.excel.ExcelOption;
@@ -30,7 +32,6 @@ import com.lingmao.scm.security.LineScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.time.Clock;
@@ -126,10 +127,10 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
 
     private List<ExcelColumn<SupplierExcelRow, ?>> mainColumns(boolean withBank) {
         List<ExcelColumn<SupplierExcelRow, ?>> columns = new ArrayList<>();
-        columns.add(ExcelColumn.text("编码", SupplierExcelRow::getCode, SupplierExcelRow::setCode)
+        columns.add(ExcelColumn.text("编码", SupplierExcelRow::getCode, SupplierExcelRow::setCode).aliases("供应商编码", "供应商编号", "供应商代码")
                 .required().code().maxLength(32).example("GYS0001").note("领猫的供应商编码原样填。只新增，已有的编码算错"));
-        columns.add(ExcelColumn.text("全称", SupplierExcelRow::getName, SupplierExcelRow::setName).required().maxLength(100));
-        columns.add(ExcelColumn.text("简称", SupplierExcelRow::getShortName, SupplierExcelRow::setShortName)
+        columns.add(ExcelColumn.text("全称", SupplierExcelRow::getName, SupplierExcelRow::setName).aliases("供应商名称", "供应商全称", "名称", "厂商", "厂商名称", "公司名称").required().maxLength(100));
+        columns.add(ExcelColumn.text("简称", SupplierExcelRow::getShortName, SupplierExcelRow::setShortName).aliases("供应商简称")
                 .maxLength(50).note("空着就用全称"));
         columns.add(ExcelColumn.text("分类", SupplierExcelRow::getCategories, SupplierExcelRow::setCategories)
                 .required().maxLength(200).example("面料商、辅料商")
@@ -153,27 +154,27 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
         columns.add(ExcelColumn.choice("付款方式", options(SupplierDicts.PAY_METHOD),
                 SupplierExcelRow::getPayMethod, SupplierExcelRow::setPayMethod));
         columns.add(ExcelColumn.text("是否指定", SupplierExcelRow::getDesignated, SupplierExcelRow::setDesignated).maxLength(100));
-        columns.add(ExcelColumn.text("采购员", SupplierExcelRow::getBuyer, SupplierExcelRow::setBuyer)
+        columns.add(ExcelColumn.text("采购员", SupplierExcelRow::getBuyer, SupplierExcelRow::setBuyer).aliases("采购", "采购人员")
                 .maxLength(50).note("填用户的显示名，对不上的留空"));
         columns.add(ExcelColumn.text("是否冻结", SupplierExcelRow::getFrozen, SupplierExcelRow::setFrozen)
                 .maxLength(10).note("填\"是\"的导成停用（导成待准入时不看这一列）"));
         if (withBank) {
-            columns.add(ExcelColumn.text("付款账户名", SupplierExcelRow::getBankAccountName, SupplierExcelRow::setBankAccountName)
+            columns.add(ExcelColumn.text("付款账户名", SupplierExcelRow::getBankAccountName, SupplierExcelRow::setBankAccountName).aliases("户名", "开户名", "账户名称")
                     .maxLength(100));
-            columns.add(ExcelColumn.text("开户行", SupplierExcelRow::getBankName, SupplierExcelRow::setBankName).maxLength(100));
-            columns.add(ExcelColumn.text("账户", SupplierExcelRow::getBankAccount, SupplierExcelRow::setBankAccount)
+            columns.add(ExcelColumn.text("开户行", SupplierExcelRow::getBankName, SupplierExcelRow::setBankName).aliases("开户银行", "银行").maxLength(100));
+            columns.add(ExcelColumn.text("账户", SupplierExcelRow::getBankAccount, SupplierExcelRow::setBankAccount).aliases("银行账号", "账号", "银行账户")
                     .code().raw().maxLength(40).note("领猫导出后不要在 Excel 里另存，长账号的后几位会变成 0"));
         }
-        columns.add(ExcelColumn.text("税号", SupplierExcelRow::getCreditCode, SupplierExcelRow::setCreditCode)
+        columns.add(ExcelColumn.text("税号", SupplierExcelRow::getCreditCode, SupplierExcelRow::setCreditCode).aliases("纳税人识别号", "统一社会信用代码", "信用代码")
                 .code().maxLength(40).note("统一社会信用代码，18 位。格式不对的这一格不导，其余照导"));
         columns.add(ExcelColumn.text("发票类型", SupplierExcelRow::getInvoiceType, SupplierExcelRow::setInvoiceType)
                 .maxLength(64).note("可选：" + labels(SupplierDicts.INVOICE_TYPE)));
         columns.add(ExcelColumn.text("地址电话", SupplierExcelRow::getInvoiceAddressPhone, SupplierExcelRow::setInvoiceAddressPhone)
                 .maxLength(255));
         columns.add(ExcelColumn.text("联系人", SupplierExcelRow::getContact, SupplierExcelRow::setContact).maxLength(50));
-        columns.add(ExcelColumn.text("联系电话", SupplierExcelRow::getPhone, SupplierExcelRow::setPhone).code().raw().maxLength(32));
+        columns.add(ExcelColumn.text("联系电话", SupplierExcelRow::getPhone, SupplierExcelRow::setPhone).aliases("联系人电话", "电话", "手机", "手机号", "联系方式").code().raw().maxLength(32));
         columns.add(ExcelColumn.text("传真", SupplierExcelRow::getFax, SupplierExcelRow::setFax).maxLength(64));
-        columns.add(ExcelColumn.text("公司地址", SupplierExcelRow::getAddress, SupplierExcelRow::setAddress).maxLength(255));
+        columns.add(ExcelColumn.text("公司地址", SupplierExcelRow::getAddress, SupplierExcelRow::setAddress).aliases("地址", "详细地址").maxLength(255));
         columns.add(ExcelColumn.text("备注", SupplierExcelRow::getRemark, SupplierExcelRow::setRemark).maxLength(500));
         for (int i = 0; i < ATT_COLUMNS.size(); i++) {
             int index = i;
@@ -194,12 +195,12 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
     /** "银行收付款信息"（领猫的第二张表，可以没有） */
     ExcelSchema<SupplierBankExcelRow> bankSchema() {
         return ExcelSchema.of(BANK_SHEET, SupplierBankExcelRow::new,
-                ExcelColumn.text("编码", SupplierBankExcelRow::getCode, SupplierBankExcelRow::setCode).required().code().maxLength(32),
-                ExcelColumn.text("全称", SupplierBankExcelRow::getName, SupplierBankExcelRow::setName).maxLength(100),
-                ExcelColumn.text("开户行", SupplierBankExcelRow::getBankName, SupplierBankExcelRow::setBankName).maxLength(100),
-                ExcelColumn.text("账号", SupplierBankExcelRow::getBankAccount, SupplierBankExcelRow::setBankAccount)
+                ExcelColumn.text("编码", SupplierBankExcelRow::getCode, SupplierBankExcelRow::setCode).aliases("供应商编码", "供应商编号").required().code().maxLength(32),
+                ExcelColumn.text("全称", SupplierBankExcelRow::getName, SupplierBankExcelRow::setName).aliases("供应商名称", "供应商全称", "供应商").maxLength(100),
+                ExcelColumn.text("开户行", SupplierBankExcelRow::getBankName, SupplierBankExcelRow::setBankName).aliases("开户银行", "银行").maxLength(100),
+                ExcelColumn.text("账号", SupplierBankExcelRow::getBankAccount, SupplierBankExcelRow::setBankAccount).aliases("银行账号", "卡号", "账户")
                         .code().raw().maxLength(40),
-                ExcelColumn.text("名称", SupplierBankExcelRow::getAccountName, SupplierBankExcelRow::setAccountName).maxLength(100),
+                ExcelColumn.text("名称", SupplierBankExcelRow::getAccountName, SupplierBankExcelRow::setAccountName).aliases("户名", "开户名", "账户名称").maxLength(100),
                 ExcelColumn.text("状态", SupplierBankExcelRow::getStatus, SupplierBankExcelRow::setStatus).maxLength(10),
                 ExcelColumn.integer("默认排序", SupplierBankExcelRow::getSort, SupplierBankExcelRow::setSort),
                 ExcelColumn.text("备注", SupplierBankExcelRow::getRemark, SupplierBankExcelRow::setRemark).maxLength(255));
@@ -270,7 +271,19 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
     }
 
     @Override
-    public ImportResult importExcel(MultipartFile file, SupplierStatus status) {
+    public ImportResult importExcel(ImportSource source, SupplierStatus status) {
+        SupplierStatus target = target(status);
+        return imports.execute("supplier", "global", "supplier:supplier:import", source, target,
+                () -> parse(source, target), plan -> { write(plan.rows()); return plan.result(); });
+    }
+
+    @Override
+    public ImportPreview importPreview(ImportSource source, SupplierStatus status) {
+        SupplierStatus target = target(status);
+        return imports.preview("supplier:supplier:import", source, () -> parse(source, target));
+    }
+
+    private static SupplierStatus target(SupplierStatus status) {
         SupplierStatus target = status == null ? ACTIVE : status;
         if (target != ACTIVE && target != PENDING_ADMIT) {
             throw new BizException(400, "导入只能导成合作中或者待准入");
@@ -278,14 +291,13 @@ public class SupplierExcelServiceImpl implements SupplierExcelService {
         if (target == ACTIVE && !SupplierPerms.has(SupplierPerms.ADMIT)) {
             throw new BizException(403, "导成合作中要有准入审批的权限；没有的话请选\"待准入\"");
         }
-        return imports.execute("supplier", "global", "supplier:supplier:import", file, target,
-                () -> parseFile(file, target), plan -> { write(plan.rows()); return plan.result(); });
+        return target;
     }
 
     private record ImportPlan(List<Prepared> rows, ImportResult result) { }
 
-    private ImportPlan parseFile(MultipartFile file, SupplierStatus target) {
-        try (ExcelBook book = Excel.open(file)) {
+    private ImportPlan parse(ImportSource source, SupplierStatus target) {
+        try (ExcelBook book = source.book(MAIN_SHEET, BANK_SHEET)) {
             ExcelImport<SupplierExcelRow> main = book.sheet(schema());
             ExcelImport<SupplierBankExcelRow> banks = book.optionalSheet(bankSchema());
             List<Prepared> prepared = prepare(main, banks, target);

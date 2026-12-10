@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.order.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.scope.CompanyContext;
 import com.lingmao.scm.security.FieldPermissions;
 
@@ -1196,14 +1198,24 @@ public class OrderServiceImpl implements OrderService {
     }
 
     @Override
-    public ImportResult importExcel(OrderImportHead head, MultipartFile file) {
+    public ImportResult importExcel(OrderImportHead head, ImportSource source) {
         CompanyContext.create(head.getCompanyId());
         importHead(head);
-        return imports.execute("order", "company:" + head.getCompanyId(), "order:order:import", file, head, () -> {
-            var parsed = excel.read(file);
-            parsed.forEach(order -> order.lines().forEach(line -> FieldPermissions.price(FieldPermissions.ORDER, null, line.price())));
-            return parsed;
-        }, parsed -> writeImport(head, parsed));
+        return imports.execute("order", "company:" + head.getCompanyId(), "order:order:import", source, head,
+                () -> parseImport(source), parsed -> writeImport(head, parsed));
+    }
+
+    @Override
+    public ImportPreview importPreview(OrderImportHead head, ImportSource source) {
+        CompanyContext.create(head.getCompanyId());
+        importHead(head);
+        return imports.preview("order:order:import", source, () -> parseImport(source));
+    }
+
+    private List<OrderExcel.Parsed> parseImport(ImportSource source) {
+        var parsed = excel.read(source);
+        parsed.forEach(order -> order.lines().forEach(line -> FieldPermissions.price(FieldPermissions.ORDER, null, line.price())));
+        return parsed;
     }
 
     private Order importHead(OrderImportHead head) {

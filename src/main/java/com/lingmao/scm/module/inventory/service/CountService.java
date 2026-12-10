@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.inventory.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
@@ -11,7 +13,6 @@ import com.lingmao.scm.module.inventory.dto.CountOpenWarehouseVO;
 import com.lingmao.scm.module.inventory.dto.CountQuery;
 import com.lingmao.scm.module.inventory.dto.CountRowVO;
 import com.lingmao.scm.module.inventory.dto.CountSaveReq;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 
@@ -41,7 +42,10 @@ public interface CountService {
     /** 盘点表（Excel），也是导回实盘数的模板 */
     byte[] sheet(long id);
 
-    ImportResult importSheet(long id, MultipartFile file);
+    ImportResult importSheet(long id, ImportSource source);
+
+    /** 导回前预览（RFC 034）：认表，查 SKU 码重复、在不在物料库，不写库（期初录入"这个仓已经有库存"要锁库存，导入时才查） */
+    ImportPreview importSheetPreview(long id, ImportSource source);
 
     byte[] export(CountQuery query);
 

@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.order.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.excel.Excel;
@@ -390,7 +391,7 @@ class OrderIT {
                 {"分单号", "合同号", "款号", "颜色", "尺码", "数量", "单价", "行交期"},
                 {"A", null, f.styleCode, f.colorNames.get("A"), "M", "100", "89", null},
                 {"A", null, "NOPE" + f.styleCode, f.colorNames.get("A"), "M", "100", "89", null}});
-        assertThatThrownBy(() -> orderService.importExcel(head, new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, bad)))
+        assertThatThrownBy(() -> orderService.importExcel(head, ImportSource.file(new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, bad))))
                 .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID));
 
         byte[] good = workbook(new String[][]{
@@ -398,7 +399,7 @@ class OrderIT {
                 {"A", "HT-IT", f.styleCode, f.colorNames.get("A"), "M", "100", "89", null},
                 {"A", "HT-IT", f.styleCode.toLowerCase(), f.colorCodes.get("B").toLowerCase(), "l", "50", null, null},
                 {"B", null, f.styleCode, f.colorNames.get("A"), "L", "30", "89", null}});
-        ImportResult result = orderService.importExcel(head, new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, good));
+        ImportResult result = orderService.importExcel(head, ImportSource.file(new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, good)));
         assertThat(result.total()).isEqualTo(3);
         assertThat(result.notes()).hasSize(2);
 
@@ -445,7 +446,7 @@ class OrderIT {
 
         OrderImportHead head = new OrderImportHead();
         head.setCompanyId(f.company); head.setOrderType("FIRST"); head.setRequiredDate(LocalDate.now().plusDays(30));
-        assertThat(orderService.importExcel(head, new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled)).total()).isEqualTo(5);
+        assertThat(orderService.importExcel(head, ImportSource.file(new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled))).total()).isEqualTo(5);
 
         loginAs(f.user, PERMS.stream().filter(p -> !p.equals("order:price:query")).toList());
         assertThat(orderService.parseSkuTemplate(new MockMultipartFile("file", "填数.xlsx", Excel.CONTENT_TYPE, filled)).rows())
@@ -475,7 +476,7 @@ class OrderIT {
                 {"VALID", null, f.styleCode, f.colorNames.get("A"), "M", "1", "89"},
                 {"OVER", null, f.styleCode, f.colorNames.get("A"), "M", "2147483647", "1"},
                 {"OVER", null, f.styleCode, f.colorNames.get("B"), "L", "1", "1"}});
-        assertThatThrownBy(() -> orderService.importExcel(head, new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, over)))
+        assertThatThrownBy(() -> orderService.importExcel(head, ImportSource.file(new MockMultipartFile("file", "订单.xlsx", Excel.CONTENT_TYPE, over))))
                 .isInstanceOf(BizException.class).extracting("code").isEqualTo(1003);
         assertThat(count("SELECT COUNT(*) FROM ord_order WHERE company_id=?", f.company)).isZero();
     }

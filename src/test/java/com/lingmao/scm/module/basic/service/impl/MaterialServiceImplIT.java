@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.biz.dto.FieldChangeVO;
@@ -162,7 +163,7 @@ class MaterialServiceImplIT {
                 {"面料", path, old42, "导入的老面料", "米"},
                 {"面料", path, old07, "导入的更老的面料", "米"}});
 
-        assertThat(materialService.importExcel(new MockMultipartFile("file", "物料.xlsx", Excel.CONTENT_TYPE, bytes)).total())
+        assertThat(materialService.importExcel(ImportSource.file(new MockMultipartFile("file", "物料.xlsx", Excel.CONTENT_TYPE, bytes))).total())
                 .isEqualTo(2);
         assertThat(jdbcTemplate.queryForObject("SELECT code FROM bas_material WHERE legacy_code = ?", String.class, old42))
                 .isEqualTo(leaf.code() + "0001");
@@ -174,7 +175,7 @@ class MaterialServiceImplIT {
         assertThat(materialService.skuIdsByCodes(List.of(old07, leaf.code() + "0001"))).containsOnlyKeys(old07, leaf.code() + "0001");
         byte[] again42 = workbook(new Object[][]{{"物料类型", "物料分类", "物料编码", "物料名称", "单位"}, {"面料", path, old42, "又导一次", "米"}});
         BizException again = catchThrowableOfType(BizException.class,
-                () -> materialService.importExcel(new MockMultipartFile("file", "物料.xlsx", Excel.CONTENT_TYPE, again42)));
+                () -> materialService.importExcel(ImportSource.file(new MockMultipartFile("file", "物料.xlsx", Excel.CONTENT_TYPE, again42))));
         assertThat(again.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
 
         long colorId = color();
@@ -216,7 +217,7 @@ class MaterialServiceImplIT {
                 }
             }
             book.write(out);
-            assertThat(materialService.importExcel(new MockMultipartFile("file", "自动建色.xlsx", Excel.CONTENT_TYPE, out.toByteArray())).total())
+            assertThat(materialService.importExcel(ImportSource.file(new MockMultipartFile("file", "自动建色.xlsx", Excel.CONTENT_TYPE, out.toByteArray()))).total())
                     .isEqualTo(1);
         }
         assertThat(jdbcTemplate.queryForObject("SELECT create_by FROM bas_color WHERE code=?", Long.class, colorCode)).isEqualTo(900501L);

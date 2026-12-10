@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.DirectFileImports;
 import com.lingmao.scm.common.excel.ImportError;
 import com.lingmao.scm.common.excel.ImportResult;
@@ -74,11 +75,11 @@ class CategoryTreeImportTest {
         when(materialCategoryMapper.selectList(isNull())).thenReturn(List.of());
         List<MaterialCategory> inserted = captureMaterialInserts();
 
-        ImportResult result = importer.importExcel(CategoryTreeImport.Kind.MATERIAL, file(
+        ImportResult result = importer.importExcel(CategoryTreeImport.Kind.MATERIAL, ImportSource.file(file(
                 row("拉链>金属拉链", "03", "启用", "0"),
                 row("拉链", "LL", "启用", "2"),
                 row("纽扣>树脂扣", "03", "停用", "0"),
-                row("纽扣", "nk", "启用", "1")));
+                row("纽扣", "nk", "启用", "1"))));
 
         assertThat(result.total()).isEqualTo(4);
         assertThat(result.notes()).isEmpty();
@@ -105,11 +106,11 @@ class CategoryTreeImportTest {
         List<MaterialCategory> inserted = captureMaterialInserts();
         ArgumentCaptor<MaterialCategory> updated = ArgumentCaptor.forClass(MaterialCategory.class);
 
-        ImportResult result = importer.importExcel(CategoryTreeImport.Kind.MATERIAL, file(
+        ImportResult result = importer.importExcel(CategoryTreeImport.Kind.MATERIAL, ImportSource.file(file(
                 row("拉链", "LL", "", ""),
                 row("拉链>金属拉链", "", "", ""),
                 row("拉链>树脂拉链", "05", "停用", ""),
-                row("拉链>尼龙拉链", "07", "", "")));
+                row("拉链>尼龙拉链", "07", "", ""))));
 
         verify(materialCategoryMapper, org.mockito.Mockito.times(2)).update(updated.capture(), any());
         assertThat(updated.getAllValues()).extracting(MaterialCategory::getId, MaterialCategory::getCode, MaterialCategory::getStatus)
@@ -132,13 +133,13 @@ class CategoryTreeImportTest {
         when(materialCategoryMapper.selectList(isNull())).thenReturn(List.of(
                 material(1L, null, "拉链", "LL", 1), material(2L, 1L, "金属拉链", "03", 1)));
 
-        assertThatThrownBy(() -> importer.importExcel(CategoryTreeImport.Kind.MATERIAL, file(
+        assertThatThrownBy(() -> importer.importExcel(CategoryTreeImport.Kind.MATERIAL, ImportSource.file(file(
                 row("拉链>树脂拉链", "", "", ""),
                 row("拉链>尼龙拉链", "3", "", ""),
                 row("拉链>隐形拉链", "03", "", ""),
                 row("拉链>金属拉链>铜", "01", "", ""),
                 row("纽扣>树脂扣", "01", "", ""),
-                row("拉链>防水拉链", "09", "暂停", ""))))
+                row("拉链>防水拉链", "09", "暂停", "")))))
                 .isInstanceOfSatisfying(BizException.class, ex -> {
                     assertThat(ex.getCode()).isEqualTo(1003);
                     @SuppressWarnings("unchecked")
@@ -168,13 +169,13 @@ class CategoryTreeImportTest {
             return 1;
         }).when(categoryMapper).insert(any(Category.class));
 
-        ImportResult result = importer.importExcel(CategoryTreeImport.Kind.CATEGORY, file(
+        ImportResult result = importer.importExcel(CategoryTreeImport.Kind.CATEGORY, ImportSource.file(file(
                 row("服装", "F", "启用", "0"),
                 row("服装>裙子", "27", "启用", "0"),
                 row("服装>裙子>半身裙", "95", "启用", "0"),
                 row("通勤裤", "T", "启用", "0"),
                 row("通勤裤>西裤", "40", "启用", "0"),
-                row("通勤裤>西裤>直筒", "95", "启用", "0")));
+                row("通勤裤>西裤>直筒", "95", "启用", "0"))));
 
         assertThat(result.total()).isEqualTo(6);
         assertThat(inserted).extracting(Category::getName, Category::getLevel).containsExactly(

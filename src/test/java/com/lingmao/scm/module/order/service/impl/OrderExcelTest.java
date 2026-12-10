@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.order.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.order.dto.OrderSkuTemplateParseVO;
@@ -79,7 +80,7 @@ class OrderExcelTest {
             assertThat(parsed.errors()).isEmpty();
             assertThat(parsed.rows()).containsExactly(new OrderSkuTemplateParseVO.Row(1L, 11L, 12,
                     new BigDecimal("89.1234"), LocalDate.of(2026, 12, 20)));
-            assertThat(excel.read(file(out.toByteArray()))).singleElement().satisfies(order ->
+            assertThat(excel.read(ImportSource.file(file(out.toByteArray())))).singleElement().satisfies(order ->
                     assertThat(order.lines()).singleElement().satisfies(line -> assertThat(line.styleSkuId()).isEqualTo(11L)));
         }
     }

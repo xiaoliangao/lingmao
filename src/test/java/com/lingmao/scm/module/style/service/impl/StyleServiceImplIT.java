@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.style.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.TestStyleColors;
@@ -295,7 +296,7 @@ class StyleServiceImplIT {
                 {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "颜色", "默认加工厂", "版型库单号", "吊牌价", "参考成本价"},
                 {code, "导入测试款", "非通勤裤", brand, f.leafPath(), "2027", "春季", f.sizeGroupName(), f.colorCode(), shortName, "BX-01", "199", "80"}});
 
-        var imported = styleService.importExcel(new MockMultipartFile("file", "款式.xlsx", Excel.CONTENT_TYPE, bytes));
+        var imported = styleService.importExcel(ImportSource.file(new MockMultipartFile("file", "款式.xlsx", Excel.CONTENT_TYPE, bytes)));
         fixtureBrandIds.add(jdbcTemplate.queryForObject(
                 "SELECT id FROM sys_dict_data WHERE type_code = 'brand' AND label = ? AND deleted = false", Long.class, brand));
         assertThat(imported.total()).isEqualTo(1);
@@ -329,7 +330,7 @@ class StyleServiceImplIT {
             assertThat(book.getSheet("导出 SKU").getPhysicalNumberOfRows()).isEqualTo(6);
         }
         BizException again = catchThrowableOfType(BizException.class, () -> styleService.importExcel(
-                new MockMultipartFile("file", "款式.xlsx", Excel.CONTENT_TYPE, exported)));
+                ImportSource.file(new MockMultipartFile("file", "款式.xlsx", Excel.CONTENT_TYPE, exported))));
         assertThat(again.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
     }
 

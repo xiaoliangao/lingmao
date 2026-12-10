@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.style.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
@@ -22,7 +24,6 @@ import com.lingmao.scm.module.style.dto.StyleSaveReq;
 import com.lingmao.scm.module.style.dto.StyleSkuSaveReq;
 import com.lingmao.scm.module.style.dto.StyleSkuVO;
 import com.lingmao.scm.module.style.entity.TechPackStatus;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Collection;
 import java.util.List;
@@ -126,7 +127,10 @@ public interface StyleService {
     byte[] importTemplate();
 
     /** 导入（RFC 005 §8）：只新增；有一处不对整批不导（1003） */
-    ImportResult importExcel(MultipartFile file);
+    ImportResult importExcel(ImportSource source);
+
+    /** 导入前预览（RFC 034）：认表、照导入的规则查一遍，不写库 */
+    ImportPreview importPreview(ImportSource source);
 
     /** 导出：款式一张表 + SKU 一张表，条件同列表 */
     byte[] export(StyleQuery query);

@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.style.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
@@ -37,7 +39,6 @@ import com.lingmao.scm.security.LineScope;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -289,12 +290,17 @@ public class StyleExcel {
 
     private record ImportPlan(List<Planned> plans, Map<String, Integer> brands, ImportResult result) { }
 
-    public ImportResult importFile(MultipartFile file) {
-        return imports.execute("style", "global", "style:style:import", file, Map.of(), () -> parseFile(file), this::writeImport);
+    public ImportResult importFile(ImportSource source) {
+        return imports.execute("style", "global", "style:style:import", source, Map.of(), () -> parse(source), this::writeImport);
     }
 
-    private ImportPlan parseFile(MultipartFile file) {
-        ExcelImport<StyleRow> sheet = Excel.read(styleSchema(), file);
+    /** 导入前预览（RFC 034）：和导入同一条路，到 dataOrThrow 就停，不写库 */
+    public ImportPreview preview(ImportSource source) {
+        return imports.preview("style:style:import", source, () -> parse(source));
+    }
+
+    private ImportPlan parse(ImportSource source) {
+        ExcelImport<StyleRow> sheet = source.read(styleSchema());
         sheet.checkUnique(StyleRow::getCode, "款号");
         List<ExcelImport.Line<StyleRow>> lines = sheet.lines();
         Lookups lookups = lookups(lines);
@@ -598,15 +604,15 @@ public class StyleExcel {
     private ExcelSchema<StyleRow> styleSchema(boolean exporting) {
         List<ExcelOption> sources = tradeFeature.filterDict(StyleDicts.SOURCE, options(StyleDicts.SOURCE), ExcelOption::value);
         List<ExcelColumn<StyleRow, ?>> columns = new ArrayList<>(List.of(
-                ExcelColumn.text("款号", StyleRow::getCode, StyleRow::setCode).required().code().maxLength(32)
+                ExcelColumn.text("款号", StyleRow::getCode, StyleRow::setCode).aliases("款式编号", "款式编码", "款式号").required().code().maxLength(32)
                         .example("FS2611080701").note("照用老款号（不受新建时的格式限制，不能有空格）；已经有的不导"),
-                ExcelColumn.text("款式名称", StyleRow::getName, StyleRow::setName).required().maxLength(100),
+                ExcelColumn.text("款式名称", StyleRow::getName, StyleRow::setName).aliases("款名", "名称").required().maxLength(100),
                 ExcelColumn.text("简称", StyleRow::getAliasName, StyleRow::setAliasName).aliases("花名").maxLength(100)
                         .note("款式的俗称，选填，不查重"),
                 ExcelColumn.choice("大类", options(StyleDicts.STYLE_CLASS), StyleRow::getStyleClass, StyleRow::setStyleClass).required(),
                 ExcelColumn.text("品牌", StyleRow::getBrand, StyleRow::setBrand).required().maxLength(64)
                         .note("按字典「品牌」的名称对；字典里没有的导入时新建一项"),
-                ExcelColumn.text("品类", StyleRow::getCategoryPath, StyleRow::setCategoryPath).required().maxLength(200)
+                ExcelColumn.text("品类", StyleRow::getCategoryPath, StyleRow::setCategoryPath).aliases("分类", "品类名称").required().maxLength(200)
                         .example("女装/上衣/衬衫").note("写全路径，用 / 连起来，要选到最末一级"),
                 ExcelColumn.integer("年份", StyleRow::getYear, StyleRow::setYear).required()
                         .check(y -> y < 2000 || y > 2099 ? "年份要在 2000-2099 之间" : null),
@@ -625,11 +631,11 @@ public class StyleExcel {
                         .note("尺码组的名称，要是启用的"),
                 ExcelColumn.text("颜色", StyleRow::getColors, StyleRow::setColors).maxLength(500)
                         .example("KQ,黑色").note("颜色编码或名称，多个用逗号隔开；有颜色的导完按 颜色 × 尺码组 生成 SKU"),
-                ExcelColumn.text("默认加工厂", StyleRow::getDefaultFactory, StyleRow::setDefaultFactory).maxLength(100)
+                ExcelColumn.text("默认加工厂", StyleRow::getDefaultFactory, StyleRow::setDefaultFactory).aliases("加工厂", "工厂").maxLength(100)
                         .note("供应商编码或简称，供应商要先导入"),
                 exporting ? ExcelColumn.text("吊牌价", StyleRow::getTagPriceText, null) :
                         ExcelColumn.decimal("吊牌价", 2, StyleRow::getTagPrice, StyleRow::setTagPrice).nonNegative().note("元"),
-                ExcelColumn.date("上市日期", StyleRow::getLaunchDate, StyleRow::setLaunchDate),
+                ExcelColumn.date("上市日期", StyleRow::getLaunchDate, StyleRow::setLaunchDate).aliases("上市时间"),
                 ExcelColumn.text("成分", StyleRow::getComposition, StyleRow::setComposition).maxLength(255),
                 ExcelColumn.choice("执行标准", options(StyleDicts.EXEC_STANDARD), StyleRow::getExecStandard, StyleRow::setExecStandard),
                 ExcelColumn.choice("安全类别", options(StyleDicts.SAFETY_CATEGORY), StyleRow::getSafetyCategory, StyleRow::setSafetyCategory),

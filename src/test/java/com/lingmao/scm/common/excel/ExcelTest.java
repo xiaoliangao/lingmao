@@ -352,6 +352,11 @@ class ExcelTest {
                 ExcelColumn.text("颜色", Sku::getColor, Sku::setColor));
     }
 
+    /** 只有一列"编码"的表（找图片的测试用：先认出表头那一行，图片按它找列） */
+    private static ExcelSchema<Material> codeSchema() {
+        return ExcelSchema.of("物料信息", Material::new, ExcelColumn.text("编码", Material::getCode, Material::setCode));
+    }
+
     private static ExcelSchema<Material> unitSchema() {
         return ExcelSchema.of("物料信息多单位", Material::new,
                 ExcelColumn.text("物料编码", Material::getCode, Material::setCode).required());
@@ -368,7 +373,7 @@ class ExcelTest {
         sheets.put("物料信息多供应商", new Object[][]{{"物料编码", "供应商"}, {"M001", "恒丰"}});
         sheets.put("物料信息", new Object[][]{{"物料编码", "创建人", "物料名称"}, {"M001", "张三", "全棉府绸"}, {"M002", "张三", "涤纶里布"}});
 
-        try (ExcelBook book = Excel.open(book(sheets))) {
+        try (ExcelBook book = ImportSource.file(book(sheets)).book("物料信息", "物料信息SKU", "物料信息多单位", "物料信息多供应商")) {
             ExcelImport<Material> materials = book.sheet(materialSchema());
             ExcelImport<Sku> skus = book.sheet(skuSchema());
             ExcelImport<Material> units = book.optionalSheet(unitSchema());
@@ -385,17 +390,17 @@ class ExcelTest {
     }
 
     /**
-     * 规则：几张表的问题一起报（1003），每处带工作表名，按读表的顺序；必须有的表没有，算一处问题（行号 0）；
-     * 一张表的表头不对，这张表不读，别的表照样查
+     * 规则（RFC 034）：几张表的问题一起报（1003），每处带表名，按读表的顺序；不认识的列不报错（没用上）；
+     * 必须有的表没有，算一处问题（行号 0）；可有可无的表按名字找到了、有字却认不出表头，也算一处问题（不悄悄丢掉）
      */
     @Test
     void book_errorsFromAllSheetsTogether() {
         Map<String, Object[][]> sheets = new LinkedHashMap<>();
-        sheets.put("物料信息", new Object[][]{{"物料编码", "物料名称", "乱写的列"}, {"M001", "全棉府绸", "x"}});
+        sheets.put("物料信息", new Object[][]{{"物料编码", "物料名称", "乱写的列"}, {"M001", "全棉府绸", "x"}, {"M002", null, "y"}});
         sheets.put("物料信息多单位", new Object[][]{{"单位"}, {"米"}});
 
         BizException e;
-        try (ExcelBook book = Excel.open(book(sheets))) {
+        try (ExcelBook book = ImportSource.file(book(sheets)).book("物料信息", "物料信息SKU", "物料信息多单位")) {
             book.sheet(materialSchema());
             book.sheet(skuSchema());
             book.optionalSheet(unitSchema());
@@ -404,23 +409,25 @@ class ExcelTest {
 
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
         assertThat(errors(e)).containsExactly(
-                new ImportError("物料信息", 1, "乱写的列", "不认识这一列：表头要和模板里的一样，用不上的列请整列删掉"),
-                new ImportError("物料信息SKU", 0, null, "文件里没有「物料信息SKU」这张工作表：表名要和模板里的一样"),
-                new ImportError("物料信息多单位", 1, "单位", "不认识这一列：表头要和模板里的一样，用不上的列请整列删掉"),
-                new ImportError("物料信息多单位", 1, "物料编码", "缺少这一列，它是必填的"));
+                new ImportError("物料信息", 3, "物料名称", "必填"),
+                new ImportError("物料信息SKU", 0, null, "文件里没找到「物料信息SKU」这张表：在预览里换一页试试，或者照模板改页名"),
+                new ImportError("物料信息多单位", 0, null,
+                        "「物料信息多单位」这一页没认出表头：前 30 行里没有一行对得上两列。换一页，或者下载模板照着填"));
     }
 
-    /** 规则：读到的表全是空的（只有表头），整个文件不收 */
+    /** 规则：读到的表全是空的（只有表头），算一处问题（1003，行号 0），一行都不导 */
     @Test
     void book_allSheetsEmpty_rejected() {
         Map<String, Object[][]> sheets = new LinkedHashMap<>();
         sheets.put("物料信息", new Object[][]{{"物料编码", "物料名称"}});
         sheets.put("物料信息SKU", new Object[][]{{"物料编码", "颜色"}});
 
-        try (ExcelBook book = Excel.open(book(sheets))) {
+        try (ExcelBook book = ImportSource.file(book(sheets)).book()) {
             book.sheet(materialSchema());
             book.sheet(skuSchema());
-            assertThatThrownBy(book::throwIfInvalid).isInstanceOf(BizException.class).hasMessageStartingWith("文件里没有数据");
+            BizException e = catchThrowableOfType(BizException.class, book::throwIfInvalid);
+            assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
+            assertThat(errors(e)).singleElement().satisfies(error -> assertThat(error.message()).startsWith("文件里没有数据"));
         }
     }
 
@@ -442,7 +449,7 @@ class ExcelTest {
                 .sheet(skuSchema(), List.of(new Sku("0012", "藏青"), new Sku("0012", "米白")))
                 .toBytes();
 
-        try (ExcelBook book = Excel.open(xlsx(exported))) {
+        try (ExcelBook book = ImportSource.file(xlsx(exported)).book()) {
             ExcelImport<Material> materials = book.sheet(materialSchema());
             ExcelImport<Sku> skus = book.sheet(skuSchema());
             book.throwIfInvalid();
@@ -596,7 +603,9 @@ class ExcelTest {
         byte[] bytes;
         try (XSSFWorkbook workbook = new XSSFWorkbook()) {
             XSSFSheet sheet = workbook.createSheet("物料信息");
-            sheet.createRow(0).createCell(0).setCellValue("\u00a0图片*\u00a0");
+            Row header = sheet.createRow(0);
+            header.createCell(0).setCellValue("\u00a0图片*\u00a0");
+            header.createCell(1).setCellValue("编码");
             sheet.createRow(1).createCell(1).setCellValue("M1");
             var anchor = workbook.getCreationHelper().createClientAnchor();
             anchor.setCol1(0);
@@ -604,7 +613,8 @@ class ExcelTest {
             sheet.createDrawingPatriarch().createPicture(anchor, workbook.addPicture(new byte[]{1, 2, 3}, org.apache.poi.ss.usermodel.Workbook.PICTURE_TYPE_PNG));
             bytes = toBytes(workbook);
         }
-        try (ExcelBook book = Excel.open(xlsx(bytes))) {
+        try (ExcelBook book = ImportSource.file(xlsx(bytes)).book()) {
+            book.sheet(codeSchema());
             assertThat(book.images("物料信息", "图片")).singleElement().satisfies(i -> assertThat(i.row()).isEqualTo(2));
         }
     }
@@ -626,10 +636,12 @@ class ExcelTest {
             base = toBytes(workbook);
         }
         byte[] xmlUnderMedia = withExtraEntries(base, ExcelArchiveGuard.MAX_FILES, i -> "xl/media/part" + i + ".xml", "<a/>".getBytes());
-        assertThatThrownBy(() -> Excel.open(xlsx(xmlUnderMedia))).isInstanceOf(BizException.class).hasMessageStartingWith("文件结构过大");
+        assertThatThrownBy(() -> ImportSource.file(xlsx(xmlUnderMedia)).book().sheet(codeSchema()))
+                .isInstanceOf(BizException.class).hasMessageStartingWith("文件结构过大");
 
         byte[] upperCasePictures = withExtraEntries(base, ExcelArchiveGuard.MAX_FILES + 10, i -> "XL/MEDIA/extra" + i + ".png", new byte[]{1, 2, 3});
-        try (ExcelBook book = Excel.open(xlsx(upperCasePictures))) {
+        try (ExcelBook book = ImportSource.file(xlsx(upperCasePictures)).book()) {
+            book.optionalSheet(codeSchema());
             assertThat(book.images("物料信息", "编码")).hasSize(1);
         }
     }
@@ -733,7 +745,8 @@ class ExcelTest {
             bytes = toBytes(workbook);
         }
 
-        try (ExcelBook book = Excel.open(xlsx(bytes))) {
+        try (ExcelBook book = ImportSource.file(xlsx(bytes)).book()) {
+            book.sheet(codeSchema());
             List<ExcelImage> images = book.images("物料信息", "图片");
             assertThat(images).hasSize(4 + 200);
             assertThat(images.subList(0, 4)).extracting(ExcelImage::row).containsExactly(2, 3, 3, 4);

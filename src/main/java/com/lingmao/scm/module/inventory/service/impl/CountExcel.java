@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.inventory.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
@@ -12,7 +13,6 @@ import com.lingmao.scm.module.system.service.DictDataService;
 import lombok.Data;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Component;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
@@ -58,8 +58,8 @@ class CountExcel {
 
     /** 导回用的：只读三列，账面数这些照样认识（不报"不认识的列"），但不读，填错了也不管 */
     private static final ExcelSchema<SheetRow> IMPORT = ExcelSchema.of("盘点表", SheetRow::new,
-            ExcelColumn.text(SKU_CODE, SheetRow::getSkuCode, SheetRow::setSkuCode).required().code(),
-            ExcelColumn.decimal("实盘数", 3, SheetRow::getCountedQty, SheetRow::setCountedQty).nonNegative(),
+            ExcelColumn.text(SKU_CODE, SheetRow::getSkuCode, SheetRow::setSkuCode).aliases("物料SKU编码", "SKU编码", "SKU编号").required().code(),
+            ExcelColumn.decimal("实盘数", 3, SheetRow::getCountedQty, SheetRow::setCountedQty).aliases("盘点数", "实盘数量", "实际数量").nonNegative(),
             ExcelColumn.text("备注", SheetRow::getRemark, SheetRow::setRemark).maxLength(255))
             .ignore("物料编码", "名称", "颜色", "规格", "单位", "账面数");
 
@@ -85,8 +85,8 @@ class CountExcel {
         return Excel.export(SHEET, rows);
     }
 
-    ExcelImport<SheetRow> read(MultipartFile file) {
-        return Excel.read(IMPORT, file);
+    ExcelImport<SheetRow> read(ImportSource source) {
+        return source.read(IMPORT);
     }
 
     @Data

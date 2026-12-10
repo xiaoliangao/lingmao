@@ -1,9 +1,10 @@
 package com.lingmao.scm.module.basic.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.module.basic.dto.SizeGroupCreateReq;
 import com.lingmao.scm.module.basic.dto.SizeGroupVO;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.Collection;
 import java.util.List;
@@ -28,7 +29,10 @@ public interface SizeGroupService {
 
     byte[] importTemplate();
 
-    ImportResult importExcel(MultipartFile file);
+    ImportResult importExcel(ImportSource source);
+
+    /** 导入前预览（RFC 034）：认表、照导入的规则查一遍，不写库 */
+    ImportPreview importPreview(ImportSource source);
 
     Long create(SizeGroupCreateReq req);
 

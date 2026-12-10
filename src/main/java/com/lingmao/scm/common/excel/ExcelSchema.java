@@ -45,6 +45,14 @@ public final class ExcelSchema<R> {
                 throw new IllegalArgumentException(name + " 的列定义里表头重复了: " + column.header());
             }
         }
+        // 别名不能是别的列的名字、也不能两列共用一个别名（认表时说不准是哪一列）
+        for (ExcelColumn<R, ?> column : this.columns) {
+            for (String alias : column.aliases()) {
+                if (!headers.add(ExcelReader.normalizeHeader(alias))) {
+                    throw new IllegalArgumentException(name + " 的别名和别的列重了: " + alias);
+                }
+            }
+        }
         if (this.columns.isEmpty()) {
             throw new IllegalArgumentException(name + " 一列都没有");
         }
@@ -61,12 +69,14 @@ public final class ExcelSchema<R> {
 
     /**
      * 认识、但不导入的列：领猫导出的文件里有、我们用不上的列（数据库设计附录写"丢弃"的）。
-     * 文件里有这些列不报"不认识"，也不读；模板里没有它们。别的不认识的列照样报错（拼错的列不会被悄悄丢掉）
+     * 文件里有这些列不读，也不拿去包含着对别的字段（免得"供应商电话"被对成"供应商"）；预览里列成"认识、不导的列"，
+     * 和真不认识的列（"没用上的列"）分开。模板里没有它们
      */
     public ExcelSchema<R> ignore(String... headers) {
         for (String header : headers) {
             String normalized = ExcelReader.normalizeHeader(header);
-            boolean isColumn = columns.stream().anyMatch(c -> ExcelReader.normalizeHeader(c.header()).equals(normalized));
+            boolean isColumn = columns.stream().anyMatch(c -> ExcelReader.normalizeHeader(c.header()).equals(normalized)
+                    || c.aliases().stream().anyMatch(alias -> ExcelReader.normalizeHeader(alias).equals(normalized)));
             if (isColumn || !ignored.add(normalized)) {
                 throw new IllegalArgumentException(name + " 的忽略列重复了: " + header);
             }

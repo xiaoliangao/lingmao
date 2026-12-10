@@ -1,8 +1,8 @@
 package com.lingmao.scm.module.system.service.impl;
 
-import com.lingmao.scm.common.exception.BizException;
-import com.lingmao.scm.common.excel.Excel;
+import com.lingmao.scm.common.excel.ImportPreview;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.idempotency.IdempotencyInProgress;
 import com.lingmao.scm.common.idempotency.RequestFingerprint;
 import com.lingmao.scm.common.jobs.HousekeepingTask;
@@ -17,14 +17,8 @@ import org.springframework.stereotype.Service;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionSynchronizationManager;
 import org.springframework.transaction.support.TransactionTemplate;
-import org.springframework.web.multipart.MultipartFile;
 import tools.jackson.databind.json.JsonMapper;
 
-import java.io.IOException;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
-import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.Semaphore;
 import java.util.function.Function;
@@ -50,7 +44,7 @@ public final class FileImportServiceImpl implements FileImportService, Housekeep
         this.namespace = namespace; this.permissions = permissions; this.json = json;
     }
 
-    @Override public <P> ImportResult execute(String operation, String scope, String permission, MultipartFile file, Object options,
+    @Override public <P> ImportResult execute(String operation, String scope, String permission, ImportSource source, Object options,
                                               Supplier<P> parse, Function<P, ImportResult> write) {
         if (TransactionSynchronizationManager.isActualTransactionActive())
             throw new IllegalStateException("File import parsing must precede the write transaction");
@@ -62,7 +56,8 @@ public final class FileImportServiceImpl implements FileImportService, Housekeep
         Set<String> fields = initial.stream().filter(FIELD_RIGHTS::contains).collect(Collectors.toSet());
         if (!parsers.tryAcquire()) throw new IdempotencyInProgress();
         try {
-            Key key = new Key(user, operation, scope, hash(file), RequestFingerprint.of(json, options));
+            // 指纹：文件是文件内容，页面上改好的表是规整后的表（RFC 034）；sys_import_receipt 照旧存在 file_hash
+            Key key = new Key(user, operation, scope, source.fingerprint(json), RequestFingerprint.of(json, options));
             ImportResult replay = completed(key);
             if (replay != null) return replay;
             P plan;
@@ -97,6 +92,19 @@ public final class FileImportServiceImpl implements FileImportService, Housekeep
         } finally { parsers.release(); }
     }
 
+    @Override public ImportPreview preview(String permission, ImportSource source, Supplier<?> parse) {
+        if (TransactionSynchronizationManager.isActualTransactionActive())
+            throw new IllegalStateException("File import preview must not run inside a transaction");
+        if (!source.isPreview()) throw new IllegalArgumentException("Preview needs ImportSource.preview");
+        Long user = LoginUser.currentUserId();
+        if (user == null) throw new FieldPermissionDenied("登录账号");
+        Set<String> current = authorize(user, permission);
+        // 和导入共用解析的名额：认表、查库和导入一样重
+        if (!parsers.tryAcquire()) throw new IdempotencyInProgress();
+        try { return withPermissions(current, () -> source.runPreview(parse)); }
+        finally { parsers.release(); }
+    }
+
     private Set<String> authorize(long user, String permission) {
         Set<String> current = permissions.loadPermissions(user);
         if (current == null || !current.contains(permission)) throw new FieldPermissionDenied("当前导入操作");
@@ -121,24 +129,6 @@ public final class FileImportServiceImpl implements FileImportService, Housekeep
                     AND file_hash=? AND options_hash=? AND expires_at>clock_timestamp()
                 """, String.class, namespace.tenant(), key.user(), key.operation(), key.scope(), key.file(), key.options());
         return rows.isEmpty() ? null : json.readValue(rows.getFirst(), ImportResult.class);
-    }
-
-    private static String hash(MultipartFile file) {
-        if (file == null || file.isEmpty()) throw new BizException("文件不能为空");
-        String name = file.getOriginalFilename();
-        if (name == null || !name.toLowerCase(Locale.ROOT).endsWith(".xlsx")) throw new BizException("只收 .xlsx 文件");
-        if (file.getSize() > Excel.MAX_IMPORT_BYTES) throw new BizException(413, "文件超过 10MB，请分批导入");
-        try (var input = file.getInputStream()) {
-            MessageDigest digest = MessageDigest.getInstance("SHA-256");
-            byte[] buffer = new byte[16 * 1024]; long size = 0; int count;
-            while ((count = input.read(buffer)) != -1) {
-                if ((size += count) > Excel.MAX_IMPORT_BYTES) throw new BizException(413, "文件超过 10MB，请分批导入");
-                digest.update(buffer, 0, count);
-            }
-            if (size == 0) throw new BizException("文件不能为空");
-            return HexFormat.of().formatHex(digest.digest());
-        } catch (NoSuchAlgorithmException impossible) { throw new IllegalStateException(impossible); }
-        catch (IOException failure) { throw new BizException("读取文件失败，请重新选择文件"); }
     }
 
     @Override public String name() { return "import-receipt-expiry"; }

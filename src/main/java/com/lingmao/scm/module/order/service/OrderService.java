@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.order.service;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.ImportResult;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
@@ -76,7 +78,10 @@ public interface OrderService {
     OrderSkuTemplateParseVO parseSkuTemplate(MultipartFile file);
 
     /** 导入：同一个分单号一张草稿订单；有一行错整批不导（1003） */
-    ImportResult importExcel(OrderImportHead head, MultipartFile file);
+    ImportResult importExcel(OrderImportHead head, ImportSource source);
+
+    /** 导入前预览（RFC 034）：单头和导入一样，认表、对款式颜色尺码，不写库 */
+    ImportPreview importPreview(OrderImportHead head, ImportSource source);
 
     /** 一张订单一行，条件同列表，多一个 ids */
     byte[] export(OrderQuery query);

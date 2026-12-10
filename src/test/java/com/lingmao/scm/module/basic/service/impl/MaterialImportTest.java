@@ -1,5 +1,12 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportPreviewRow;
+import com.lingmao.scm.common.excel.ImportPreviewSheet;
+import com.lingmao.scm.common.excel.ImportSourceColumn;
+import com.lingmao.scm.common.excel.ImportTableForm;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lingmao.scm.common.exception.ErrorCodes;
@@ -141,7 +148,7 @@ class MaterialImportTest {
                 {"ML0007", "ML0007-KQ", "KQ", "卡其", null},
                 {"ML0007", null, "zq", "藏青", null}});
 
-        ImportResult result = materialImport.importFile(xlsx(sheets));
+        ImportResult result = materialImport.importFile(ImportSource.file(xlsx(sheets)));
 
         assertThat(result.total()).isEqualTo(2);
         assertThat(result.notes()).extracting(ImportError::message).anySatisfy(m -> assertThat(m).contains("颜色 ZQ 系统里没有，按「ZQ 藏青」新建了"));
@@ -192,7 +199,7 @@ class MaterialImportTest {
                 {"面料", "面料>梭织", "ML0008", "涤纶里布", "米", 1.05, 5},
                 {"面料", "面料>梭织", "ML0009", "罗纹", "米", 0, 0}});
 
-        ImportResult result = materialImport.importFile(xlsx(sheets));
+        ImportResult result = materialImport.importFile(ImportSource.file(xlsx(sheets)));
 
         ArgumentCaptor<Material> materials = ArgumentCaptor.captor();
         verify(materialMapper, times(3)).insert(materials.capture());
@@ -208,21 +215,84 @@ class MaterialImportTest {
         assertThat(MaterialImport.factorColumn(List.of(BigDecimal.ONE, BigDecimal.ZERO))).isFalse();   // 全是 1：当 1%
     }
 
-    /** 规则：有不认识的列（多半是改了名），整个文件不收，1003，一行都不写 */
+    /**
+     * 规则（RFC 034）：不认识的列不拦，预览里列成"没用上的列"；预览跑完整个检查，但不写库、不存图片
+     */
     @Test
-    void importFile_unknownHeader_1003() throws IOException {
+    void preview_unknownColumnListed_writesNothing() throws IOException {
         Map<String, Object[][]> sheets = new LinkedHashMap<>();
-        sheets.put("物料信息", new Object[][]{{"物料类型", "物料分类", "物料编码", "物料名称", "单位", "瞎写的列"},
-                {"面料", "面料>梭织", "ML0007", "全棉府绸", "米", "x"}});
+        sheets.put("物料信息", new Object[][]{{"图片", "物料类型", "物料分类", "物料编码", "物料名称", "单位", "瞎写的列"},
+                {null, "面料", "面料>梭织", "ML0007", "全棉府绸", "米", "x"}});
 
-        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(xlsx(sheets)));
+        ImportPreview preview = materialImport.preview(ImportSource.preview(xlsx(sheets, Map.of("物料信息", new int[][]{{1, 'a'}})),
+                ImportPreviewOptions.AUTO));
+
+        assertThat(preview.errors()).isEmpty();
+        ImportPreviewSheet main = preview.sheets().getFirst();
+        assertThat(main.name()).isEqualTo("物料信息");
+        assertThat(main.headerRow()).isEqualTo(1);
+        assertThat(main.columns()).contains(new ImportSourceColumn(6, "瞎写的列", null), new ImportSourceColumn(3, "物料编码", "物料编码"));
+        assertThat(main.rows()).singleElement().satisfies(row -> assertThat(row.cells()).containsEntry("物料名称", "全棉府绸"));
+        assertThat(preview.sheets()).extracting(ImportPreviewSheet::name)
+                .containsExactly("物料信息", "物料信息SKU", "物料信息多单位", "物料信息多供应商", "物料信息多供应商多单位");
+        assertThat(preview.notes()).extracting(ImportPreview.Note::text).anySatisfy(t -> assertThat(t).contains("没用上的列：瞎写的列"))
+                .anySatisfy(t -> assertThat(t).startsWith("文件里有 1 张图片：表没改过、按原文件导入，图片一起导进来"));
+        verify(materialMapper, never()).insert(any(Material.class));
+        verify(materialSkuMapper, never()).insert(any(MaterialSku.class));
+        verify(fileService, never()).save(any(), any());
+        verify(serialNoGenerator, never()).nextSeq(any());
+    }
+
+    /**
+     * 规则（RFC 034 §4）：页面上发回来的 JSON 表（就是预览认出来的行）和同样内容的文件导出来一样：同样的物料、SKU、颜色
+     */
+    @Test
+    void importTable_sameAsFile() throws IOException {
+        Map<String, Object[][]> sheets = new LinkedHashMap<>();
+        sheets.put("物料信息", new Object[][]{MATERIAL_HEADERS,
+                {"面料", "面料>梭织", "夏季", "ML0007", "自购", "全棉府绸", "米", 145, "张三", "广东", "防水", "是"},
+                {"面料", "面料 > 梭织 > 府绸", null, "ML0012", "客供", "涤纶里布", "米", 0, null, null, null, null}});
+        sheets.put("物料信息SKU", new Object[][]{SKU_HEADERS,
+                {"ML0007", "ML0007-KQ", "KQ", "卡其", null},
+                {"ML0007", null, "zq", "藏青", null}});
+        when(serialNoGenerator.nextSeq("ML")).thenReturn(101, 102, 101, 102);
+
+        ImportResult fromFile = materialImport.importFile(ImportSource.file(xlsx(sheets)));
+        ImportPreview preview = materialImport.preview(ImportSource.preview(xlsx(sheets), ImportPreviewOptions.AUTO));
+        ImportResult fromTable = materialImport.importFile(ImportSource.table(new ImportTableForm(preview.sheets().stream()
+                .map(sheet -> new ImportTableForm.Sheet(sheet.name(), sheet.rows())).toList(), Map.of())));
+
+        assertThat(fromTable).isEqualTo(fromFile);
+        ArgumentCaptor<Material> materials = ArgumentCaptor.captor();
+        verify(materialMapper, times(4)).insert(materials.capture());
+        assertThat(materials.getAllValues().subList(2, 4)).usingRecursiveFieldByFieldElementComparatorIgnoringFields("id")
+                .isEqualTo(materials.getAllValues().subList(0, 2));
+        ArgumentCaptor<MaterialSku> skus = ArgumentCaptor.captor();
+        verify(materialSkuMapper, times(6)).insert(skus.capture());
+        assertThat(skus.getAllValues().subList(3, 6)).usingRecursiveFieldByFieldElementComparatorIgnoringFields("id", "materialId", "colorId")
+                .isEqualTo(skus.getAllValues().subList(0, 3));
+    }
+
+    /**
+     * 规则（RFC 034 §2.3）：JSON 表有一处不对整批不导，1003 的问题带表名、表里带的行号、字段名，页面按它标回格子
+     */
+    @Test
+    void importTable_invalid_1003WithRowAndFieldWritesNothing() {
+        ImportTableForm form = new ImportTableForm(List.of(
+                new ImportTableForm.Sheet("物料信息", List.of(
+                        new ImportPreviewRow(3, Map.of("物料类型", "面料", "物料分类", "面料>梭织", "物料编码", "ML0007",
+                                "物料名称", "全棉府绸", "单位", "米")),
+                        new ImportPreviewRow(4, Map.of("物料类型", "面料", "物料分类", "面料>梭织", "物料编码", "ML0008",
+                                "物料名称", "府绸", "单位", "米", "门幅", "宽"))))), Map.of());
+
+        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(ImportSource.table(form)));
 
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
-        assertThat(errors(e)).anySatisfy(err -> {
-            assertThat(err.row()).isEqualTo(1);
-            assertThat(err.column()).isEqualTo("瞎写的列");
-        });
+        assertThat(errors(e)).containsExactly(new ImportError("物料信息", 4, "门幅", "要填数字"));
         verify(materialMapper, never()).insert(any(Material.class));
+        assertThatThrownBy(() -> materialImport.importFile(ImportSource.table(new ImportTableForm(List.of(
+                new ImportTableForm.Sheet("物料信息", List.of(new ImportPreviewRow(3, Map.of("乱写", "x"))))), Map.of()))))
+                .isInstanceOf(BizException.class).hasMessage("「物料信息」这张表里「乱写」不是这个导入的字段");
     }
 
     /** 两个单位都空时仍返回带行列的 1003，不能在采购单位回退处抛空指针。 */
@@ -231,7 +301,7 @@ class MaterialImportTest {
         Map<String, Object[][]> sheets = new LinkedHashMap<>();
         sheets.put("物料信息", new Object[][]{{"物料类型", "物料分类", "物料编码", "物料名称", "单位", "采购单位"},
                 {"面料", "面料>梭织", "ML0007", "测试面料", null, null}});
-        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(xlsx(sheets)));
+        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(ImportSource.file(xlsx(sheets))));
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
         assertThat(errors(e)).anySatisfy(error -> {
             assertThat(error.row()).isEqualTo(2);
@@ -249,7 +319,7 @@ class MaterialImportTest {
         ok.put("物料信息", new Object[][]{headers, {"面料", "面料>梭织", "ML0007", "全棉府绸", "米", "是", "coolmax 吊牌"}});
         when(serialNoGenerator.nextSeq("ML")).thenReturn(101);
 
-        materialImport.importFile(xlsx(ok));
+        materialImport.importFile(ImportSource.file(xlsx(ok)));
 
         ArgumentCaptor<Material> material = ArgumentCaptor.captor();
         verify(materialMapper).insert(material.capture());
@@ -258,7 +328,7 @@ class MaterialImportTest {
 
         Map<String, Object[][]> bad = new LinkedHashMap<>();
         bad.put("物料信息", new Object[][]{headers, {"面料", "面料>梭织", "ML0008", "涤纶里布", "米", "否", "coolmax 吊牌"}});
-        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(xlsx(bad)));
+        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(ImportSource.file(xlsx(bad))));
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
         assertThat(errors(e)).singleElement().satisfies(err -> {
             assertThat(err.row()).isEqualTo(2);
@@ -275,7 +345,7 @@ class MaterialImportTest {
                 {"面料", "面料>梭织", "ML0007", "全棉府绸", "米"},
                 {"面料", "辅料>纽扣", "NK0001", "树脂扣", "米"}});
 
-        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(xlsx(sheets)));
+        BizException e = catchThrowableOfType(BizException.class, () -> materialImport.importFile(ImportSource.file(xlsx(sheets))));
 
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
         assertThat(errors(e)).singleElement().satisfies(err -> {
@@ -316,9 +386,9 @@ class MaterialImportTest {
         }).when(materialSkuMapper).insert(any(MaterialSku.class));
 
         // ML0007 那一行两张（第二张和 SKU 那张是同一张图），ML0012 没有图，第 6 行是空行
-        ImportResult result = materialImport.importFile(xlsx(sheets, Map.of(
+        ImportResult result = materialImport.importFile(ImportSource.file(xlsx(sheets, Map.of(
                 "物料信息", new int[][]{{1, 'a'}, {1, 'b'}, {5, 'z'}},
-                "物料信息SKU", new int[][]{{1, 'b'}})));
+                "物料信息SKU", new int[][]{{1, 'b'}}))));
 
         // a、b 两个文件：b 在物料、SKU 上各挂一次只存一份，空行上的 z 不存
         verify(fileService, times(2)).save(anyString(), any());
@@ -355,9 +425,9 @@ class MaterialImportTest {
             return new FileVO("/files/2026/11/b.png", "/files/2026/11/b_s.png", inv.getArgument(0), 3);
         });
 
-        ImportResult result = materialImport.importFile(xlsx(sheets, Map.of(
+        ImportResult result = materialImport.importFile(ImportSource.file(xlsx(sheets, Map.of(
                 "物料信息", new int[][]{{1, 'a'}, {1, 'b'}},
-                "物料信息SKU", new int[][]{{1, 'a'}})));
+                "物料信息SKU", new int[][]{{1, 'a'}}))));
 
         ArgumentCaptor<List<AttachmentReq>> images = ArgumentCaptor.captor();
         verify(attachmentService).replace(eq(BizType.MATERIAL), eq(101L), eq(Attachment.IMAGE), images.capture());
@@ -369,7 +439,7 @@ class MaterialImportTest {
 
         for (int code : new int[]{429, 409}) {
             doThrow(new BizException(code, "存储那边的问题")).when(fileService).save(anyString(), any());
-            assertThatThrownBy(() -> materialImport.importFile(xlsx(sheets, Map.of("物料信息", new int[][]{{1, 'b'}}))))
+            assertThatThrownBy(() -> materialImport.importFile(ImportSource.file(xlsx(sheets, Map.of("物料信息", new int[][]{{1, 'b'}})))))
                     .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(code));
         }
     }
@@ -384,7 +454,7 @@ class MaterialImportTest {
         sheets.put("物料信息SKU", new Object[][]{{"物料编码", "物料SKU编码", "规格名称", "规格编号"},
                 {"ML0007", "legacy-sku", "40cm×50cm", "old*Spec"}});
         when(serialNoGenerator.nextSeq("ML")).thenReturn(101);
-        materialImport.importFile(xlsx(sheets));
+        materialImport.importFile(ImportSource.file(xlsx(sheets)));
         ArgumentCaptor<MaterialSku> sku = ArgumentCaptor.captor();
         verify(materialSkuMapper).insert(sku.capture());
         assertThat(sku.getValue().getSpecCode()).isEqualTo("old*Spec");

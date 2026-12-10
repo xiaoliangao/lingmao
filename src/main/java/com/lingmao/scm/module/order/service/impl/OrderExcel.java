@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.order.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.doc.DocStatus;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
@@ -75,15 +76,15 @@ class OrderExcel {
     private static final ExcelSchema<ImportRow> IMPORT = ExcelSchema.of("需求订单", ImportRow::new,
             ExcelColumn.text(GROUP, ImportRow::getGroup, ImportRow::setGroup).code().maxLength(32)
                     .note("同一个分单号的行进同一张订单；都不填整个文件一张").example("A"),
-            ExcelColumn.text(CONTRACT, ImportRow::getContractNo, ImportRow::setContractNo).code().maxLength(64)
+            ExcelColumn.text(CONTRACT, ImportRow::getContractNo, ImportRow::setContractNo).aliases("合同编号").code().maxLength(64)
                     .note("同一张订单的行要一样"),
-            ExcelColumn.text(STYLE, ImportRow::getStyleCode, ImportRow::setStyleCode).required().code().example("27CF001"),
-            ExcelColumn.text(COLOR, ImportRow::getColor, ImportRow::setColor).required().note("颜色名称或编码").example("卡其"),
-            ExcelColumn.text(SIZE, ImportRow::getSize, ImportRow::setSize).required().code().example("M"),
-            ExcelColumn.integer("数量", ImportRow::getQty, ImportRow::setQty).required()
+            ExcelColumn.text(STYLE, ImportRow::getStyleCode, ImportRow::setStyleCode).aliases("款式编号", "款式编码").required().code().example("27CF001"),
+            ExcelColumn.text(COLOR, ImportRow::getColor, ImportRow::setColor).aliases("颜色名称").required().note("颜色名称或编码").example("卡其"),
+            ExcelColumn.text(SIZE, ImportRow::getSize, ImportRow::setSize).aliases("码数").required().code().example("M"),
+            ExcelColumn.integer("数量", ImportRow::getQty, ImportRow::setQty).aliases("件数", "订单数量").required()
                     .check(v -> v <= 0 ? "要大于 0" : null).example("120"),
-            ExcelColumn.decimal("单价", 4, ImportRow::getPrice, ImportRow::setPrice).nonNegative().example("89"),
-            ExcelColumn.date("行交期", ImportRow::getLineDueDate, ImportRow::setLineDueDate)
+            ExcelColumn.decimal("单价", 4, ImportRow::getPrice, ImportRow::setPrice).aliases("价格").nonNegative().example("89"),
+            ExcelColumn.date("行交期", ImportRow::getLineDueDate, ImportRow::setLineDueDate).aliases("交期", "交货日期")
                     .note("不填用导入对话框里的要求交期")).ignore("业务员", "商品专员", SKU);
 
     /** 填数与列表导入使用相同的列名和单元格类型；款色码可空，由 SKU 码替代。 */
@@ -231,8 +232,8 @@ class OrderExcel {
     }
 
     /** 读文件、对款式，按分单号分好；有一处不对抛 1003 */
-    List<Parsed> read(MultipartFile file) {
-        ExcelImport<ImportRow> sheet = Excel.read(IMPORT, file);
+    List<Parsed> read(ImportSource source) {
+        ExcelImport<ImportRow> sheet = source.read(IMPORT);
         List<ExcelImport.Line<ImportRow>> rows = sheet.lines();
         Map<String, Long> styleIds = styleService.idsByCodes(rows.stream().map(l -> l.data().getStyleCode())
                 .filter(Objects::nonNull).toList());

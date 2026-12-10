@@ -38,8 +38,8 @@ public final class SensitiveRateFilter extends OncePerRequestFilter {
                 || (method.equals("POST") && (path.equals("/api/export-jobs/stock-logs")
                 || path.matches("/api/export-jobs/[1-9][0-9]*/retry")))) { operation = "export"; limit = 12; }
         else if (method.equals("POST") && (path.equals("/api/files")
-                || path.matches("/api/(materials|styles|suppliers|orders)/import")
-                || path.matches("/api/inventory-counts/[1-9][0-9]*/import")
+                || path.matches("/api/(materials|styles|suppliers|orders)/import(-preview)?")
+                || path.matches("/api/inventory-counts/[1-9][0-9]*/import(-preview)?")
                 || path.matches("/api/tech-packs/[1-9][0-9]*/(bom|craft)-import")
                 || path.equals("/api/craft-standard/from-excel"))) { operation = "upload"; limit = 60; }
         if (operation != null && !acquire(request, response, operation, limit, window)) return;

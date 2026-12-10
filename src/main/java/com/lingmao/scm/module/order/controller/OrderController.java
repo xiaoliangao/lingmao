@@ -1,5 +1,10 @@
 package com.lingmao.scm.module.order.controller;
 
+import io.swagger.v3.oas.annotations.Parameter;
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportPreviewOptions;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.idempotency.IdempotentCreate;
 import com.lingmao.scm.common.idempotency.IdempotencyReplayGuard;
 import tools.jackson.databind.JsonNode;
@@ -227,7 +232,23 @@ public class OrderController extends IdempotencyReplayGuard {
     @PreAuthorize("hasAuthority('order:order:import')")
     @OperLog(module = "需求订单", action = "导入")
     public R<ImportResult> importExcel(@Valid OrderImportHead head, @RequestParam("file") MultipartFile file) {
-        return R.ok(orderService.importExcel(head, file));
+        return R.ok(orderService.importExcel(head, ImportSource.file(file)));
+    }
+
+    @Operation(summary = "导入页面上改好的表（RFC 034）：JSON 的 ImportTableForm，单头照旧在查询参数里；检查、写入和传文件一样")
+    @PostMapping(value = "/import", consumes = MediaType.APPLICATION_JSON_VALUE)
+    @PreAuthorize("hasAuthority('order:order:import')")
+    @OperLog(module = "需求订单", action = "导入")
+    public R<ImportResult> importTable(@Valid OrderImportHead head, @RequestBody ImportTableForm form) {
+        return R.ok(orderService.importExcel(head, ImportSource.table(form)));
+    }
+
+    @Operation(summary = "导入前预览（RFC 034）：单头在查询参数里（和导入一样），认表、对款式颜色尺码，不写库")
+    @PostMapping(value = "/import-preview", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    @PreAuthorize("hasAuthority('order:order:import')")
+    public R<ImportPreview> importPreview(@Valid OrderImportHead head, @RequestParam("file") MultipartFile file,
+                                          @Parameter(description = ImportPreviewOptions.PARAM) @RequestParam(value = "options", required = false) String options) {
+        return R.ok(orderService.importPreview(head, ImportSource.preview(file, ImportPreviewOptions.parse(options))));
     }
 
     @Operation(summary = "导出：和列表一样的条件，一张订单一行")

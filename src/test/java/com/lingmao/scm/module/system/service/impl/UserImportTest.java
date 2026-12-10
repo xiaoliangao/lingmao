@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.system.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lingmao.scm.DirectFileImports;
@@ -110,10 +111,10 @@ class UserImportTest {
             return 1;
         }).when(userMapper).insert(any(SysUser.class));
 
-        ImportResult result = service.importExcel(file(
+        ImportResult result = service.importExcel(ImportSource.file(file(
                 new String[]{"小林-开发", "小林", "138 0000 0001", "女", "设计组", "设计师", "开发", null, "3", null, "7"},
                 new String[]{"Ling_Cg", "阿玲", null, null, "产品部 / 版房；采购部", "采购", null, "服装", null, "停用", null},
-                new String[]{"laozhang", "老张", null, null, null, null, "采购", null, null, null, null}), "Init-2026");
+                new String[]{"laozhang", "老张", null, null, null, null, "采购", null, null, null, null})), "Init-2026");
 
         assertThat(result.total()).isEqualTo(2);
         assertThat(result.notes()).extracting(ImportError::message).containsExactly(
@@ -150,12 +151,12 @@ class UserImportTest {
         deleted.setNickname("老设计师");
         when(userMapper.selectDesignerNoOwners(any())).thenReturn(List.of(deleted));
 
-        BizException e = catchThrowableOfType(BizException.class, () -> service.importExcel(file(
+        BizException e = catchThrowableOfType(BizException.class, () -> service.importExcel(ImportSource.file(file(
                 new String[]{null, "甲", "12345", null, null, null, null, null, null, null, null},
                 new String[]{"aaa", "乙", null, null, "组长", null, "老板", null, "07", null, null},
                 new String[]{"bbb", "丙", null, null, "设计组", null, null, null, "8", null, null},
                 new String[]{"ccc", "丁", null, null, null, null, null, null, "08", null, null},
-                new String[]{"AAA", "戊", null, null, null, null, null, null, null, null, null}), "Init-2026"));
+                new String[]{"AAA", "戊", null, null, null, null, null, null, null, null, null})), "Init-2026"));
 
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
         @SuppressWarnings("unchecked")
@@ -174,7 +175,7 @@ class UserImportTest {
     /** 规则：初始密码 8-32 位，不对的连文件都不读 */
     @Test
     void importExcel_shortPassword_rejectedBeforeReading() {
-        assertThatThrownBy(() -> service.importExcel(new MockMultipartFile("file", new byte[0]), "1234567"))
+        assertThatThrownBy(() -> service.importExcel(ImportSource.file(new MockMultipartFile("file", new byte[]{1})), "1234567"))
                 .isInstanceOfSatisfying(BizException.class, ex -> assertThat(ex.getCode()).isEqualTo(400))
                 .hasMessage("初始密码要 8-32 位");
         verify(deptService, never()).paths();

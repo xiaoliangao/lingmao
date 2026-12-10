@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.style.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportError;
 import com.lingmao.scm.common.excel.ImportResult;
@@ -60,9 +61,9 @@ class StyleImportTest extends StyleTestBase {
      */
     @Test
     void importFile_oneRowThreeColors_fifteenSkus() throws IOException {
-        ImportResult result = styleExcel.importFile(xlsx(new Object[][]{HEADERS,
+        ImportResult result = styleExcel.importFile(ImportSource.file(xlsx(new Object[][]{HEADERS,
                 {"27CF009", "测试双排扣风衣", "小风衣", "非通勤裤", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春季", "甲某", "测试字母码",
-                        "KQ,藏青，黑", null, "A"}}));
+                        "KQ,藏青，黑", null, "A"}})));
 
         assertThat(result.total()).isEqualTo(1);
         ArgumentCaptor<Style> style = ArgumentCaptor.captor();
@@ -91,8 +92,8 @@ class StyleImportTest extends StyleTestBase {
     /** 规则：品牌字典里没有的，校验都过了以后在字典里新建一项（value = 名称），进提示 */
     @Test
     void importFile_unknownBrand_createdWithNote() throws IOException {
-        ImportResult result = styleExcel.importFile(xlsx(new Object[][]{HEADERS,
-                {"27CF010", "测试衬衫", null, "FS", "新测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "夏", null, "测试字母码", "KQ", "草稿", null}}));
+        ImportResult result = styleExcel.importFile(ImportSource.file(xlsx(new Object[][]{HEADERS,
+                {"27CF010", "测试衬衫", null, "FS", "新测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "夏", null, "测试字母码", "KQ", "草稿", null}})));
 
         ArgumentCaptor<DictDataSaveReq> brand = ArgumentCaptor.captor();
         verify(dictDataService).create(brand.capture());
@@ -114,7 +115,7 @@ class StyleImportTest extends StyleTestBase {
                 {"27CF011", "测试衬衫", null, "FS", "新测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", null, "测试字母码", "KQ", null, null},
                 {"27CF012", "测试长裙", null, "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", null, "测试字母码", "KQ,荧光绿", null, null}});
 
-        BizException e = catchThrowableOfType(BizException.class, () -> styleExcel.importFile(file));
+        BizException e = catchThrowableOfType(BizException.class, () -> styleExcel.importFile(ImportSource.file(file)));
 
         assertThat(e.getCode()).isEqualTo(ErrorCodes.IMPORT_INVALID);
         @SuppressWarnings("unchecked")
@@ -131,8 +132,8 @@ class StyleImportTest extends StyleTestBase {
     /** 规则：状态填启用（或不填）但没有颜色的，生成不了 SKU，导成草稿、进提示；设计师对不上的留空、进提示 */
     @Test
     void importFile_enabledWithoutColors_draftWithNote() throws IOException {
-        ImportResult result = styleExcel.importFile(xlsx(new Object[][]{HEADERS,
-                {"27CF013", "测试半裙", null, "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "查无此人", "测试字母码", null, "启用", null}}));
+        ImportResult result = styleExcel.importFile(ImportSource.file(xlsx(new Object[][]{HEADERS,
+                {"27CF013", "测试半裙", null, "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "查无此人", "测试字母码", null, "启用", null}})));
 
         ArgumentCaptor<Style> style = ArgumentCaptor.captor();
         verify(styleMapper).insert(style.capture());
@@ -149,9 +150,9 @@ class StyleImportTest extends StyleTestBase {
     void importFile_ignoresRetiredMaterialColumn() throws IOException {
         String[] headers = {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "主力面料"};
 
-        styleExcel.importFile(xlsx(new Object[][]{headers,
+        styleExcel.importFile(ImportSource.file(xlsx(new Object[][]{headers,
                 {"27CF021", "测试风衣", "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "测试字母码", "ML0001"},
-                {"27CF022", "测试衬衫", "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "测试字母码", "ML0002"}}));
+                {"27CF022", "测试衬衫", "FS", "测试品牌", "测试女装/测试上衣/测试衬衫", 2027, "春", "测试字母码", "ML0002"}})));
 
         ArgumentCaptor<Style> style = ArgumentCaptor.captor();
         verify(styleMapper, org.mockito.Mockito.times(2)).insert(style.capture());

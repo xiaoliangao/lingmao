@@ -45,6 +45,8 @@ public final class ExcelColumn<R, V> {
     private static final Pattern SCIENTIFIC = Pattern.compile("-?\\d+(\\.\\d+)?E[-+]\\d+");
     /** xlsx 里数字单元格存的原文：6228480000000000018、1.3800138E10 */
     private static final Pattern STORED_NUMBER = Pattern.compile("-?\\d+(\\.\\d+)?(E[-+]?\\d+)?", Pattern.CASE_INSENSITIVE);
+    /** Excel 的错误值：公式算不出来时格子里存的（文件里的 #DIV/0!，页面上照样发回来的也认） */
+    private static final Pattern ERROR_VALUE = Pattern.compile("#(NULL!|DIV/0!|VALUE!|REF!|NAME\\?|NUM!|N/A|GETTING_DATA|SPILL!|CALC!)");
 
     /** 报"不在选项里"、写填写说明时最多列出几个选项，再多就说"等 N 项" */
     private static final int LISTED_OPTIONS = 20;
@@ -112,7 +114,7 @@ public final class ExcelColumn<R, V> {
         return new ExcelColumn<>(header, Kind.CHOICE, getter, setter, 0, List.copyOf(options));
     }
 
-    /** 必填：表头带 *，文件里缺这一列整个文件不收，某一行空着报"必填" */
+    /** 必填：表头带 *，某一行空着报"必填"（文件里缺这一列也是逐行报，预览里提示"缺必填的列"，页面上能挑一列对上或者直接填） */
     public ExcelColumn<R, V> required() {
         this.required = true;
         return this;
@@ -176,7 +178,10 @@ public final class ExcelColumn<R, V> {
 
     // ---------- 下面给 Excel 内部用 ----------
 
-    /** 兼容旧模板的表头，只在导入时使用。 */
+    /**
+     * 别名（RFC 034 §2.1）：这一列在别处的叫法（领猫导出、旧模板、常见的"厂商""联系人电话"），只在导入认列时用，模板不变。
+     * 规整后一模一样就对上；3 个字以上的别名还参与"唯一包含"（两个字的"电话""名称"只认一模一样的，免得包含得太宽）
+     */
     public ExcelColumn<R, V> aliases(String... headers) {
         this.aliases = List.of(headers);
         return this;
@@ -196,6 +201,11 @@ public final class ExcelColumn<R, V> {
 
     boolean isRequired() {
         return required;
+    }
+
+    /** 预览里字段的类型（ImportField.kind）：text、integer、decimal、date、choice */
+    String kindName() {
+        return kind.name().toLowerCase(java.util.Locale.ROOT);
     }
 
     boolean isCode() {
@@ -247,16 +257,52 @@ public final class ExcelColumn<R, V> {
     }
 
     /**
-     * 解析一个单元格，写进 row。有问题返回给用户看的说明（不写），没问题返回 null。
-     * text 是单元格显示的文字，已经去掉首尾空白；空的当没填
+     * 文件里的一格 → 字的表里这一格的字（RFC 034 §2.1）：文件和页面发回来的 JSON 表都从这种字读进行对象（readText），
+     * 所以同样内容的文件和 JSON 表导出来一样。
+     * <ul>
+     *   <li>按显示的字（DataFormatter），公式格取 Excel 存下的结果（formatter 要开 useCachedValuesForFormulaCells），不在服务器上算</li>
+     *   <li>"常规"格式显示成科学计数法的长数字还原成全部位数（unscientific）；raw() 的列取 xlsx 里存的原文</li>
+     *   <li>日期格写成 2026-11-05（日期列只要日期；别的列带时间的写成 2026-11-05 08:30）</li>
+     *   <li>公式算出来的错误值照原样给（#DIV/0!），readText 报出来</li>
+     * </ul>
      */
-    String readInto(R row, Cell cell, String text) {
+    String cellText(Cell cell, org.apache.poi.ss.usermodel.DataFormatter formatter) {
+        if (cell == null) {
+            return "";
+        }
+        String text = ExcelReader.textOf(cell, formatter);
+        if (text.isEmpty() || effectiveType(cell) != CellType.NUMERIC) {
+            return text;
+        }
+        if (DateUtil.isCellDateFormatted(cell)) {
+            double value = cell.getNumericCellValue();
+            if (value < 1 && kind != Kind.DATE) {
+                return text;   // 只有时间（8:30）：不是日期，照显示的
+            }
+            java.time.LocalDateTime time = cell.getLocalDateTimeCellValue();
+            if (kind == Kind.DATE || time.toLocalTime().equals(java.time.LocalTime.MIDNIGHT)) {
+                return time.toLocalDate().toString();
+            }
+            return time.toLocalDate() + " " + String.format("%02d:%02d", time.getHour(), time.getMinute());
+        }
+        return switch (kind) {
+            case TEXT -> raw ? stored(cell, text) : unscientific(cell, text);
+            case INTEGER, DECIMAL -> unscientific(cell, text);
+            default -> text;
+        };
+    }
+
+    /**
+     * 解析字的表里的一格（文件认出来的、页面发回来的都一样），写进 row。有问题返回给用户看的说明（不写），没问题返回 null。
+     * text 已经去掉首尾空白；空的当没填
+     */
+    String readText(R row, String text) {
         if (text.isEmpty()) {
             return required ? "必填" : null;
         }
         V value;
         try {
-            value = parse(cell, text);
+            value = parse(text);
         } catch (InvalidCell e) {
             return e.getMessage();
         }
@@ -271,15 +317,15 @@ public final class ExcelColumn<R, V> {
     }
 
     @SuppressWarnings("unchecked")
-    private V parse(Cell cell, String text) {
-        if (cell != null && effectiveType(cell) == CellType.ERROR) {
-            throw new InvalidCell("单元格里是公式算出来的错误值 " + text + "，请改成具体的值");
+    private V parse(String text) {
+        if (ERROR_VALUE.matcher(text).matches()) {
+            throw new InvalidCell("是 Excel 的错误值 " + text + "（公式没算出来），请改成具体的值");
         }
         Object value = switch (kind) {
-            case TEXT -> parseText(raw ? stored(cell, text) : unscientific(cell, text));
-            case INTEGER -> parseInteger(unscientific(cell, text));
-            case DECIMAL -> parseDecimal(unscientific(cell, text));
-            case DATE -> parseDate(cell, text);
+            case TEXT -> parseText(text);
+            case INTEGER -> parseInteger(text);
+            case DECIMAL -> parseDecimal(text);
+            case DATE -> parseDate(text);
             case CHOICE -> parseChoice(text);
         };
         return (V) value;
@@ -352,10 +398,7 @@ public final class ExcelColumn<R, V> {
         }
     }
 
-    private LocalDate parseDate(Cell cell, String text) {
-        if (cell != null && effectiveType(cell) == CellType.NUMERIC && DateUtil.isCellDateFormatted(cell)) {
-            return cell.getLocalDateTimeCellValue().toLocalDate();
-        }
+    private LocalDate parseDate(String text) {
         Matcher matcher = DATE_TEXT.matcher(text);
         if (!matcher.matches()) {
             throw new InvalidCell("日期格式不对，填 2026-11-05 这样的");

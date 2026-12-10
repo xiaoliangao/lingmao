@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.style.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.baomidou.mybatisplus.core.conditions.update.LambdaUpdateWrapper;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -65,7 +67,6 @@ import org.springframework.beans.BeanUtils;
 import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
@@ -765,8 +766,13 @@ public class StyleServiceImpl implements StyleService {
     }
 
     @Override
-    public ImportResult importExcel(MultipartFile file) {
-        return styleExcel.importFile(file);
+    public ImportResult importExcel(ImportSource source) {
+        return styleExcel.importFile(source);
+    }
+
+    @Override
+    public ImportPreview importPreview(ImportSource source) {
+        return styleExcel.preview(source);
     }
 
     @Override

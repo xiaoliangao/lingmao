@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.basic.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ExcelColumn;
@@ -20,7 +22,6 @@ import com.lingmao.scm.module.system.service.FileImportService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.util.ArrayList;
 import java.util.Collection;
@@ -41,10 +42,10 @@ public class SizeGroupServiceImpl implements SizeGroupService {
 
     private final FileImportService imports;
     private static final ExcelSchema<SizeGroupCreateReq> TEMPLATE = ExcelSchema.of("尺码组", SizeGroupCreateReq::new,
-            ExcelColumn.text("尺码组名称", SizeGroupCreateReq::getName, SizeGroupCreateReq::setName).required().maxLength(50),
-            ExcelColumn.text("尺码", SizeGroupCreateReq::getSizes, SizeGroupCreateReq::setSizes).required().example("S M L XL")
+            ExcelColumn.text("尺码组名称", SizeGroupCreateReq::getName, SizeGroupCreateReq::setName).aliases("名称", "尺码组").required().maxLength(50),
+            ExcelColumn.text("尺码", SizeGroupCreateReq::getSizes, SizeGroupCreateReq::setSizes).aliases("尺码列表", "尺码明细").required().example("S M L XL")
                     .note("按从小到大的顺序写，几个尺码用空格、逗号、顿号、分号或竖线隔开都行；同名的尺码组已经有了，就把没有的尺码加在后面"),
-            ExcelColumn.text("基码", SizeGroupCreateReq::getBaseSize, SizeGroupCreateReq::setBaseSize).maxLength(16)
+            ExcelColumn.text("基码", SizeGroupCreateReq::getBaseSize, SizeGroupCreateReq::setBaseSize).aliases("基准码", "中间码").maxLength(16)
                     .note("要是这一组里的一个尺码；不填取中间那个。已经有的尺码组不改基码"));
 
     private record ImportRow(String name, List<String> sizes, String base) {}
@@ -55,9 +56,14 @@ public class SizeGroupServiceImpl implements SizeGroupService {
     }
 
     @Override
-    public ImportResult importExcel(MultipartFile file) {
-        return imports.execute("size-group", "global", "basic:basics:add", file, Map.of(),
-                () -> readImport(Excel.read(TEMPLATE, file)), this::writeImport);
+    public ImportResult importExcel(ImportSource source) {
+        return imports.execute("size-group", "global", "basic:basics:add", source, Map.of(),
+                () -> readImport(source.read(TEMPLATE)), this::writeImport);
+    }
+
+    @Override
+    public ImportPreview importPreview(ImportSource source) {
+        return imports.preview("basic:basics:add", source, () -> readImport(source.read(TEMPLATE)));
     }
 
     private List<ImportRow> readImport(ExcelImport<SizeGroupCreateReq> sheet) {

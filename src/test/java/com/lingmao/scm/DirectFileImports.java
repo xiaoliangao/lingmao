@@ -1,8 +1,9 @@
 package com.lingmao.scm;
 
+import com.lingmao.scm.common.excel.ImportPreview;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.module.system.service.FileImportService;
-import org.springframework.web.multipart.MultipartFile;
 import java.util.function.Function;
 import java.util.function.Supplier;
 
@@ -10,8 +11,11 @@ import java.util.function.Supplier;
 public final class DirectFileImports implements FileImportService {
     public static final DirectFileImports INSTANCE = new DirectFileImports();
     private DirectFileImports() { }
-    @Override public <P> ImportResult execute(String operation, String scope, String permission, MultipartFile file,
+    @Override public <P> ImportResult execute(String operation, String scope, String permission, ImportSource source,
                                               Object options, Supplier<P> parse, Function<P, ImportResult> write) {
         return write.apply(parse.get());
+    }
+    @Override public ImportPreview preview(String permission, ImportSource source, Supplier<?> parse) {
+        return source.runPreview(parse);
     }
 }

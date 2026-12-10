@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.inventory.service.impl;
 
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.TestColors;
@@ -479,8 +480,8 @@ class InventoryIT {
         }).toList());
         countService.update(created.id(), save);
         byte[] sheet = countService.sheet(created.id());
-        ImportResult result = countService.importSheet(created.id(), new MockMultipartFile("file", "盘点表.xlsx",
-                Excel.CONTENT_TYPE, sheet));
+        ImportResult result = countService.importSheet(created.id(), ImportSource.file(new MockMultipartFile("file", "盘点表.xlsx",
+                Excel.CONTENT_TYPE, sheet)));
         assertThat(result.total()).isEqualTo(1);
         assertThat(result.notes()).extracting(ImportError::message).containsExactly("1 行实盘数是空的，跳过了");
         CountDetailVO imported = countService.detail(created.id());

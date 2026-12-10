@@ -1,5 +1,7 @@
 package com.lingmao.scm.module.system.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreview;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.baomidou.mybatisplus.core.conditions.query.LambdaQueryWrapper;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.excel.Excel;
@@ -27,7 +29,6 @@ import com.lingmao.scm.security.LineScope;
 import lombok.RequiredArgsConstructor;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
-import org.springframework.web.multipart.MultipartFile;
 
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
@@ -75,15 +76,15 @@ public class UserImportServiceImpl implements UserImportService {
 
     ExcelSchema<UserExcelRow> schema() {
         return ExcelSchema.of("账号", UserExcelRow::new,
-                ExcelColumn.text("登录名", UserExcelRow::getUsername, UserExcelRow::setUsername).code().maxLength(64)
+                ExcelColumn.text("登录名", UserExcelRow::getUsername, UserExcelRow::setUsername).aliases("账号", "用户名", "登录账号").code().maxLength(64)
                         .example("xiaolin").note("3-32 位小写字母、数字、下划线。空着或不合这个格式的（领猫的登录名是中文）用手机号当登录名"),
-                ExcelColumn.text("昵称", UserExcelRow::getNickname, UserExcelRow::setNickname).required().maxLength(64)
+                ExcelColumn.text("昵称", UserExcelRow::getNickname, UserExcelRow::setNickname).aliases("姓名", "名字", "用户姓名").required().maxLength(64)
                         .example("小林").note("系统里显示的名字，大家都用简称"),
-                ExcelColumn.text("电话", UserExcelRow::getPhone, UserExcelRow::setPhone).code().maxLength(20)
+                ExcelColumn.text("电话", UserExcelRow::getPhone, UserExcelRow::setPhone).aliases("手机", "手机号", "联系电话").code().maxLength(20)
                         .note("手机号；登录名用不了时用它登录"),
-                ExcelColumn.text("所属部门", UserExcelRow::getDepts, UserExcelRow::setDepts).maxLength(500)
+                ExcelColumn.text("所属部门", UserExcelRow::getDepts, UserExcelRow::setDepts).aliases("部门").maxLength(500)
                         .example("设计组；版师").note("几个部门用分号、顿号或逗号隔开；按名字在部门树里找，有重名的写全路径，如 产品部/设计组"),
-                ExcelColumn.text("职位", UserExcelRow::getPost, UserExcelRow::setPost).maxLength(64),
+                ExcelColumn.text("职位", UserExcelRow::getPost, UserExcelRow::setPost).aliases("岗位").maxLength(64),
                 ExcelColumn.text("角色", UserExcelRow::getRoles, UserExcelRow::setRoles).maxLength(500)
                         .example("开发").note("角色名称，几个用分号隔开；空着的建出来没有角色，导完在列表里勾上批量加"),
                 ExcelColumn.text("品类线", UserExcelRow::getProductLines, UserExcelRow::setProductLines).maxLength(100)
@@ -92,7 +93,7 @@ public class UserImportServiceImpl implements UserImportService {
                         .example("03").note("1-99，会补成两位；进款号，用过就不能改。不是设计师不填"),
                 ExcelColumn.text("默认主体", UserExcelRow::getCompany, UserExcelRow::setCompany).maxLength(128)
                         .note("主体公司的编码、简称或全称；新建单据时带出来"),
-                ExcelColumn.text("启用", UserExcelRow::getEnabled, UserExcelRow::setEnabled).maxLength(8)
+                ExcelColumn.text("启用", UserExcelRow::getEnabled, UserExcelRow::setEnabled).aliases("状态").maxLength(8)
                         .note("启用 或 停用；空着 = 启用"))
                 // 领猫导出里有、系统里没有的几列：认得，不导
                 .ignore("性别", "邮箱", "内部编码");
@@ -104,11 +105,16 @@ public class UserImportServiceImpl implements UserImportService {
     }
 
     @Override
-    public ImportResult importExcel(MultipartFile file, String password) {
+    public ImportResult importExcel(ImportSource source, String password) {
         checkPassword(password);
-        // options 不放密码：导入回执里存的是它的指纹，密码的指纹也不该进库
-        return imports.execute("user", "global", "system:user:import", file, Map.of(),
-                () -> prepare(Excel.read(schema(), file)), plan -> write(plan, password));
+        // options 不放密码：导入回执里存的是它的指纹，密码的指纹也不该进库（JSON 表的 fields 也不进指纹）
+        return imports.execute("user", "global", "system:user:import", source, Map.of(),
+                () -> prepare(source.read(schema())), plan -> write(plan, password));
+    }
+
+    @Override
+    public ImportPreview importPreview(ImportSource source) {
+        return imports.preview("system:user:import", source, () -> prepare(source.read(schema())));
     }
 
     static void checkPassword(String password) {
