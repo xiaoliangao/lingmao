@@ -21,9 +21,11 @@ public final class HeavyIoFilter extends OncePerRequestFilter {
         String path = request.getRequestURI();
         return !((request.getMethod().equals("GET") || request.getMethod().equals("HEAD")) && (path.endsWith("/export")
                 || path.endsWith("/import-template") || path.matches("/api/inventory-counts/[1-9][0-9]*/sheet")
-                || path.matches("/api/tech-packs/[1-9][0-9]*/files/[1-9][0-9]*/preview")))
+                || path.matches("/api/tech-packs/[1-9][0-9]*/files/[1-9][0-9]*/preview")
+                || path.matches("/api/tech-packs/[1-9][0-9]*/craft-(excel|pdf)")))
                 && !(request.getMethod().equals("POST") && (path.equals("/api/files") || path.matches("/api/(materials|styles|suppliers|orders)/import")
-                || path.matches("/api/inventory-counts/[1-9][0-9]*/import") || path.matches("/api/tech-packs/[1-9][0-9]*/bom-import")));
+                || path.matches("/api/inventory-counts/[1-9][0-9]*/import") || path.matches("/api/tech-packs/[1-9][0-9]*/(bom|craft)-import")
+                || path.equals("/api/craft-standard/from-excel")));
     }
 
     @Override protected void doFilterInternal(HttpServletRequest request, HttpServletResponse response, FilterChain chain)

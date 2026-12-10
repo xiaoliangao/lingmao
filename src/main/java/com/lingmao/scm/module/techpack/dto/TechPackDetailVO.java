@@ -44,8 +44,10 @@ public class TechPackDetailVO {
     /** 展示上下文的有序颜色；生效后有快照的版本不跟随当前主数据。 */
     private List<ColorOption> colors;
     private List<BomItemVO> bomItems;
-    /** 工艺单页签的文件：按组（工艺单、纸样和其他、导入的 BOM 表），组内按顺序 */
+    /** 工艺单页签的文件：按组（导入的工艺单、纸样和其他、导入的 BOM 表、工艺图），组内按顺序 */
     private List<PackFileVO> files;
+    /** 工艺单：尺寸表、工艺说明、包装方式（RFC 033，docs/api/01 §3.17.1） */
+    private CraftContentVO craft;
     /** 单件成本（核价合计，按第一个颜色）；没有看成本权限是 null */
     private BigDecimal unitCost;
     /** edit、remove、publish、revise（docs/api/01 §2） */

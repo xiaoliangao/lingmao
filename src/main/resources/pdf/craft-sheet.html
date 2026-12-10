@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  工艺单 PDF（RFC 033 §7，docs/api/01 §3.17.3）。数据是 CraftExporter 拼好的 CraftPdfView，表格是 CraftDoc 排好的格子（和导出的 Excel 同一份），
+  这里只管怎么摆：A4 横向，三页（尺寸表 + 工艺图、车间缝制、后道），withBom 时最后加物料清单（不带价格）。
+  尺寸表一页放不下接着下一页，表头行每页重复（thead 设成 table-header-group）。草稿每页页脚写"草稿，以生效版为准"。
+  按 XML 解析：标签要闭合，不用 HTML 实体。字体有常规和粗体两档（PdfRenderer）
+-->
+<html xmlns="http://www.w3.org/1999/xhtml" xmlns:th="http://www.thymeleaf.org">
+<head>
+  <meta charset="UTF-8"/>
+  <title th:text="${v.fileName}">工艺单</title>
+  <style>
+    @page {
+      size: A4 landscape;
+      margin: 10mm 10mm 13mm 10mm;
+      @bottom-center {
+        content: element(footer);
+      }
+    }
+    body { font-family: 'SCM Sans'; font-size: 9pt; color: #22201d; line-height: 1.4; }
+    #footer { position: running(footer); font-size: 8pt; color: #5f5850; text-align: center; }
+    #footer .draft { color: #a5321f; font-weight: bold; }
+    #footer .page::after { content: counter(page); }
+    #footer .pages::after { content: counter(pages); }
+    .top { width: 100%; border-collapse: collapse; margin-bottom: 2mm; }
+    .top td { border: none; padding: 0; vertical-align: middle; }
+    .top .side { width: 40mm; }
+    .top .logo { max-height: 12mm; max-width: 40mm; }
+    .top h1 { font-size: 16pt; font-weight: bold; text-align: center; margin: 0; letter-spacing: 1pt; }
+    .meta { margin: 0 0 3mm 0; font-size: 9pt; }
+    h2 { font-size: 11pt; font-weight: bold; margin: 0 0 2mm 0; }
+    table.grid { width: 100%; border-collapse: collapse; -fs-table-paginate: paginate; table-layout: fixed; }
+    table.grid thead { display: table-header-group; }
+    table.grid tr { page-break-inside: avoid; }
+    table.grid th, table.grid td { border: 0.5pt solid #8c857b; padding: 1mm 1.2mm; text-align: center; vertical-align: middle; word-wrap: break-word; }
+    .head, .group { background: #e9e5de; font-weight: bold; }
+    .base { background: #f3d9b1; font-weight: bold; }
+    .part, .label { font-weight: bold; }
+    table.grid td.method { text-align: left; font-size: 8pt; }
+    table.grid td.text { text-align: left; vertical-align: top; white-space: pre-wrap; }
+    .group { white-space: pre-wrap; }
+    .empty { color: #5f5850; }
+    .images { margin-top: 3mm; }
+    .images img { max-width: 85mm; max-height: 60mm; margin: 0 2mm 2mm 0; }
+    .images .missing { display: inline-block; border: 0.5pt dashed #8c857b; padding: 2mm 3mm; margin: 0 2mm 2mm 0; color: #5f5850; }
+    .pb { page-break-before: always; }
+    table.bom { width: 100%; border-collapse: collapse; -fs-table-paginate: paginate; }
+    table.bom thead { display: table-header-group; }
+    table.bom tr { page-break-inside: avoid; }
+    table.bom th, table.bom td { border: 0.5pt solid #8c857b; padding: 1mm 1.2mm; text-align: left; vertical-align: top; }
+    table.bom th { background: #e9e5de; font-weight: bold; }
+    table.bom .num { text-align: right; }
+  </style>
+</head>
+<body>
+<div id="footer">
+  <span class="draft" th:if="${v.draft}">草稿，以生效版为准 · </span>
+  <span th:text="${v.footer}">款号 · V1</span>
+  <span> · 第 </span><span class="page"></span><span> 页，共 </span><span class="pages"></span><span> 页</span>
+</div>
+
+<!-- 第 1 页：尺寸表 -->
+<th:block th:replace="~{::top}"></th:block>
+<h2>尺寸表（单位 cm）</h2>
+<p class="empty" th:if="${v.emptyTable}">尺寸表没填</p>
+<table class="grid" th:unless="${v.emptyTable}">
+  <colgroup><col th:each="w : ${v.table.widths}" th:style="${'width: ' + w}"/></colgroup>
+  <thead>
+    <tr th:each="r : ${v.table.head}">
+      <th th:each="c : ${r}" th:class="${c.cls}" th:attr="rowspan=${c.rowSpan},colspan=${c.colSpan}" th:text="${c.text}">S</th>
+    </tr>
+  </thead>
+  <tbody>
+    <tr th:each="r : ${v.table.body}">
+      <td th:each="c : ${r}" th:class="${c.cls}" th:attr="rowspan=${c.rowSpan},colspan=${c.colSpan}" th:text="${c.text}">0</td>
+    </tr>
+  </tbody>
+</table>
+<div class="images" th:if="${!v.images.isEmpty()}">
+  <th:block th:each="img : ${v.images}">
+    <img th:if="${img.src != null}" th:src="${img.src}" alt=""/>
+    <span class="missing" th:if="${img.src == null}" th:text="${img.name + ' 在系统里看'}">图</span>
+  </th:block>
+</div>
+
+<!-- 第 2、3 页：车间缝制、后道 -->
+<th:block th:each="p : ${v.pages}">
+  <div class="pb"></div>
+  <th:block th:replace="~{::top}"></th:block>
+  <table class="grid">
+    <colgroup><col th:each="w : ${p.widths}" th:style="${'width: ' + w}"/></colgroup>
+    <tbody>
+      <tr th:each="r : ${p.body}">
+        <td th:each="c : ${r}" th:class="${c.cls}" th:attr="rowspan=${c.rowSpan},colspan=${c.colSpan}" th:text="${c.text}">内容</td>
+      </tr>
+    </tbody>
+  </table>
+</th:block>
+
+<!-- 物料清单（勾了才有，不带价格） -->
+<th:block th:if="${v.bom != null}">
+  <div class="pb"></div>
+  <th:block th:replace="~{::top}"></th:block>
+  <h2>物料清单</h2>
+  <p class="empty" th:if="${v.bom.isEmpty()}">物料清单是空的</p>
+  <table class="bom" th:unless="${v.bom.isEmpty()}">
+    <thead><tr><th>部位</th><th>物料</th><th>规格</th><th>颜色</th><th class="num">用量</th><th>单位</th><th>供应商</th></tr></thead>
+    <tbody>
+      <tr th:each="b : ${v.bom}">
+        <td th:text="${b.part}">部位</td>
+        <td th:text="${b.material}">物料</td>
+        <td th:text="${b.spec}">规格</td>
+        <td th:text="${b.color}">颜色</td>
+        <td class="num" th:text="${b.usage}">1</td>
+        <td th:text="${b.unit}">米</td>
+        <td th:text="${b.supplier}">供应商</td>
+      </tr>
+    </tbody>
+  </table>
+</th:block>
+
+<!-- 每页顶上：logo、标题、表头那一行。外面套一层 th:if false：定义的地方不画，上面 th:replace 照样取得到 -->
+<th:block th:if="${false}"><th:block th:fragment="top">
+  <table class="top"><tr>
+    <td class="side"><img class="logo" th:if="${v.logo != null}" th:src="${v.logo}" alt=""/></td>
+    <td><h1 th:text="${v.title}">27春夏工艺单</h1></td>
+    <td class="side"></td>
+  </tr></table>
+  <p class="meta" th:text="${v.headLine}">款号：</p>
+</th:block></th:block>
+</body>
+</html>

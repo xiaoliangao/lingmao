@@ -28,6 +28,8 @@ public enum BizType {
     STYLE_COLOR("款式颜色", null),
     SAMPLE("样衣", null),
     TECH_PACK("资料包", null),
+    /** 工艺单的公司标准（RFC 033 §6）：logo、两份参考文件挂在 biz_attachment，doc_id 固定 0（全公司一份） */
+    CRAFT_STANDARD("工艺单公司标准", null),
     ORDER("需求订单", "DD"),
     ORDER_CHANGE("订单变更单", "BG"),
     MRP_CALC("算料单", "SL"),

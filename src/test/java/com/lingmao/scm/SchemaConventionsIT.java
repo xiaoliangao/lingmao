@@ -208,9 +208,12 @@ class SchemaConventionsIT {
                 .contains("style_class", "season", "wave", "style_tag", "brand", "series", "gender", "style_source",
                         "exec_standard", "safety_category", "color_family", "unit", "currency", "tax_rate",
                         "settle_method", "invoice_type", "material_type", "supplier_category", "order_type",
-                        "process_mode", "prod_node", "issue_type", "bom_part", "cert_type", "stock_in_reason", "stock_out_reason", "qc_defect_type")
-                // 工序分类、尺寸部位、包装方式跟着工序、尺寸指示、工艺标准去掉了（V39，RFC 011）
-                .doesNotContain("process_category", "size_point", "packing_mode");
+                        "process_mode", "prod_node", "issue_type", "bom_part", "cert_type", "stock_in_reason", "stock_out_reason", "qc_defect_type",
+                        "packing_mode")
+                // 工序分类、尺寸部位跟着工序、尺寸指示去掉了（V39，RFC 011）；包装方式 V80 随工艺单回来了（RFC 033）
+                .doesNotContain("process_category", "size_point");
+        assertThat(jdbc.queryForList("SELECT value || '=' || label FROM sys_dict_data WHERE type_code = 'packing_mode' AND deleted = false "
+                + "ORDER BY sort", String.class)).containsExactly("FLAT=平铺", "HANGING=挂装");
 
         assertThat(jdbc.queryForList(
                 "SELECT type_code || ':' || value FROM sys_dict_data WHERE builtin AND deleted = false", String.class))
@@ -419,6 +422,10 @@ class SchemaConventionsIT {
         }
         for (String code : List.of("dev", "dev_lead")) {
             ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("dev:sample:edit", "dev:sample:convert")));
+        }
+        // V80：改工艺单公司标准（RFC 033 §6）给开发、开发主管（管理层由 all_business 带上）
+        for (String code : List.of("dev", "dev_lead")) {
+            ROLE_PERMS.put(code, union(ROLE_PERMS.get(code), Set.of("techpack:craft:standard")));
         }
         // V78：管理层 all_business，拿全部启用的业务权限；成品目录停用，原授权记录不改。
         Set<String> allBusiness = ROLE_PERMS.values().stream().flatMap(Set::stream).collect(Collectors.toSet());

@@ -1,5 +1,8 @@
 package com.lingmao.scm.module.techpack.service.impl;
 
+import static org.assertj.core.api.Assertions.tuple;
+import com.lingmao.scm.module.techpack.dto.CraftTextVO;
+import com.lingmao.scm.module.techpack.dto.CraftContentVO;
 import com.baomidou.mybatisplus.core.MybatisConfiguration;
 import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.lingmao.scm.common.exception.BizException;
@@ -72,6 +75,7 @@ class TechPackServiceImplTest {
     @Mock private PackBomAccess packBomAccess;
     @Mock private AttachmentService attachmentService;
     @Mock private DocLogService docLogService;
+    @Mock private CraftContents craftContents;
 
     @InjectMocks
     private TechPackServiceImpl service;
@@ -265,9 +269,16 @@ class TechPackServiceImplTest {
         when(techPackMapper.selectById(9L)).thenReturn(draft);
         when(packOwners.context(draft)).thenReturn(PackFixtures.ctx());
         when(packContent.loadBom(9L)).thenReturn(List.of());
+        CraftContentVO craft = new CraftContentVO();
+        craft.setSizeChart(List.of());
+        craft.setTexts(List.of(new CraftTextVO("DETAIL", "", false)));
+        when(craftContents.view(eq(draft), any())).thenReturn(craft);
+        when(styleService.orderInfos(any())).thenReturn(Map.of());
 
-        assertThat(service.publishCheck(9L)).extracting(PublishProblem::message)
-                .containsExactly("V2 起要写本版说明", "物料清单是空的");
+        // 物料清单的拦生效；工艺单的两条是提醒（RFC 033 §3.4），排在后面
+        assertThat(service.publishCheck(9L)).extracting(PublishProblem::message, PublishProblem::blocking, PublishProblem::kind)
+                .containsExactly(tuple("V2 起要写本版说明", true, "BOM_ROW"), tuple("物料清单是空的", true, "BOM_ROW"),
+                        tuple("尺寸表是空的", false, "SIZE_CHART"), tuple("部位工艺细则没写", false, "CRAFT_TEXT"));
         verify(techPackMapper, never()).updateById(any(TechPack.class));
 
         TechPack effective = new TechPack();

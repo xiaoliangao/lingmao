@@ -141,6 +141,7 @@ public class TechPackServiceImpl implements TechPackService {
     private final BomPricing bomPricing;
     private final CostCalculator costCalculator;
     private final TechPackFiles techPackFiles;
+    private final CraftContents craftContents;
     private final BomImporter bomImporter;
     private final BomRecognition recognition;
     private final StyleService styleService;
@@ -212,6 +213,7 @@ public class TechPackServiceImpl implements TechPackService {
         vo.setColors(ctx.colors());
         vo.setBomItems(bomVOs(content.bom(), ctx));
         vo.setFiles(techPackFiles.list(id));
+        vo.setCraft(craftContents.view(pack, ctx.sizes()));
         if (LoginUser.hasAuthority(COST_PERM)) {
             vo.setUnitCost(costCalculator.unitCost(pack, ctx));
         }
@@ -259,6 +261,9 @@ public class TechPackServiceImpl implements TechPackService {
         // 研发、生产分工（RFC 012 §3）：只能填一块的人改不了另一块的行
         packBomAccess.check(req.getBomItems() == null ? List.of() : req.getBomItems(), content.bom(), () -> packContent.loadBom(id));
         boolean withCost = req.getCost() != null;
+        // 工艺单（RFC 033）：null = 这次不动；发了就整份覆盖，先查完再动库
+        CraftContents.Validated craft = req.getCraft() == null ? null
+                : craftContents.validate(req.getCraft(), ctx.sizes(), craftContents.standard());
 
         // 单头先改（比较并交换 + 乐观锁），拿到这一行的锁，明细再删了重写：两个人同时保存，后到的在这里等，然后 0 行、1002
         LambdaUpdateWrapper<TechPack> update = new LambdaUpdateWrapper<TechPack>()
@@ -275,12 +280,18 @@ public class TechPackServiceImpl implements TechPackService {
                     .set(TechPack::getLaborPrice, req.getCost().getLaborPrice())
                     .set(TechPack::getLaborNote, PackForms.blankToNull(req.getCost().getLaborNote()));
         }
+        if (craft != null) {
+            update.set(TechPack::getPackingMode, craft.packingMode());
+        }
         if (techPackMapper.update(new TechPack(), update) == 0) {
             throw new BizException(ErrorCodes.STATE_CHANGED, "这一版已经被别人改过或者生效了，请刷新后再改");
         }
         packContent.clear(id, withCost);
         packContent.write(id, content, withCost);
         techPackFiles.replace(id, req.getFiles());
+        if (craft != null) {
+            craftContents.replace(id, craft);
+        }
         docLogService.add(BizType.TECH_PACK, id, LOG_UPDATE, null);
         return req.getVersionLock() + 1;
     }
@@ -291,6 +302,7 @@ public class TechPackServiceImpl implements TechPackService {
         TechPack pack = lock(id);
         FLOW.next("remove", pack.getStatus());
         packContent.clear(id, true);
+        craftContents.clear(id);
         attachmentService.deleteByDoc(BizType.TECH_PACK, id);
         docLogService.deleteByDoc(BizType.TECH_PACK, id);
         recognition.delete(id);
@@ -306,7 +318,23 @@ public class TechPackServiceImpl implements TechPackService {
             return List.of();
         }
         List<BomRow> bom = packContent.loadBom(id);
-        return PublishChecks.check(pack, packOwners.context(pack), bom, materials(bom), skus(bom));
+        Ctx ctx = packOwners.context(pack);
+        List<PublishProblem> problems = new ArrayList<>(PublishChecks.check(pack, ctx, bom, materials(bom), skus(bom)));
+        // 工艺单的几条是提醒（blocking = false，RFC 033 §3.4）：只在这里出，生效不拦
+        problems.addAll(CraftChecks.check(craftContents.view(pack, ctx.sizes()), ctx.sizes(), orderableSizes(pack.getStyleId())));
+        return problems;
+    }
+
+    /** 能下单的码：款式上有启用的 SKU，颜色在这个款上也没停用 */
+    private Set<String> orderableSizes(long styleId) {
+        StyleOrderInfo info = styleService.orderInfos(List.of(styleId)).get(styleId);
+        if (info == null) {
+            return Set.of();
+        }
+        Set<Long> colors = info.colors().stream().filter(StyleOrderInfo.Color::enabled).map(StyleOrderInfo.Color::id)
+                .collect(Collectors.toSet());
+        return info.skus().stream().filter(s -> s.enabled() && colors.contains(s.colorId())).map(StyleOrderInfo.Sku::sizeCode)
+                .collect(Collectors.toSet());
     }
 
     @Override
@@ -320,7 +348,9 @@ public class TechPackServiceImpl implements TechPackService {
         Ctx ctx = packOwners.context(packOwners.of(pack));
         rejectLocked(ctx.owner());
         List<BomRow> bom = packContent.loadBom(id);
-        List<PublishProblem> problems = PublishChecks.check(pack, ctx, bom, materials(bom), skus(bom));
+        // 生效只拦 blocking 的（物料清单这几条）；工艺单的提醒不查
+        List<PublishProblem> problems = PublishChecks.check(pack, ctx, bom, materials(bom), skus(bom)).stream()
+                .filter(PublishProblem::blocking).toList();
         if (!problems.isEmpty()) {
             throw new BizException(ErrorCodes.BIZ_ERROR, pack.getStage().versionName(pack.getVersion()) + " 还不能生效：有 "
                     + problems.size() + " 处要改", problems);
@@ -335,7 +365,10 @@ public class TechPackServiceImpl implements TechPackService {
             docLogService.add(BizType.TECH_PACK, old.getId(), LOG_VOID, EFFECTIVE, VOIDED,
                     pack.getStage().versionName(pack.getVersion()) + " 生效，这一版作废");
         }
+        // 用公司标准的段把现在的字存进这一版：以后标准再改，生效过的版本、发出去的 PDF 都不变（RFC 033 §6）
+        OffsetDateTime standardTime = craftContents.freeze(id, craftContents.standard());
         StatusCas.update(techPackMapper, new TechPack(), StatusCas.of(TechPack::getId, id, TechPack::getStatus, DRAFT, to)
+                .set(TechPack::getCraftStandardTime, standardTime)
                 .set(TechPack::getOwnerSnapshot, PackOwners.snapshot(ctx),
                         "typeHandler=com.lingmao.scm.common.mybatis.JsonbTypeHandler")
                 .set(TechPack::getPublishBy, LoginUser.currentUserId())
@@ -367,6 +400,7 @@ public class TechPackServiceImpl implements TechPackService {
             copyHead(source, pack);
             insert(pack);
             packContent.write(pack.getId(), fit(packContent.load(source.getId()), ctx.sizes(), ctx.colorIds()), true);
+            craftContents.copy(source.getId(), pack.getId(), ctx.sizes());
             attachmentService.copy(BizType.TECH_PACK, source.getId(), pack.getId());
             docLogService.add(BizType.TECH_PACK, pack.getId(), LOG_CREATE, null, DRAFT,
                     "从 " + from.code() + " " + source.getStage().versionName(source.getVersion()) + " 复制");
@@ -601,7 +635,7 @@ public class TechPackServiceImpl implements TechPackService {
 
     // ---------------------------------------------------------------- 内部
 
-    /** 修订：复制成同阶段的下一版草稿。物料清单、核价的手填部分、工艺单文件都带过去，本版说明清空 */
+    /** 修订：复制成同阶段的下一版草稿。物料清单、核价的手填部分、工艺单（尺寸表、本款的工艺说明、包装方式）、文件都带过去，本版说明清空 */
     private long copy(TechPack source, String logAction, String remark) {
         PackOwner owner = packOwners.of(source);
         rejectLocked(owner);
@@ -611,13 +645,15 @@ public class TechPackServiceImpl implements TechPackService {
         insert(pack);
         Content content = packContent.load(source.getId());
         packContent.write(pack.getId(), content, true);
+        craftContents.copy(source.getId(), pack.getId(), null);
         attachmentService.copy(BizType.TECH_PACK, source.getId(), pack.getId());
         docLogService.add(BizType.TECH_PACK, pack.getId(), logAction, null, DRAFT, remark);
         return pack.getId();
     }
 
-    /** 修订、复制成新款带过去的单头：利用率、核价方式、成品单价、加工费和备注 */
+    /** 修订、复制成新款带过去的单头：利用率、核价方式、成品单价、加工费和备注、包装方式 */
     private static void copyHead(TechPack source, TechPack pack) {
+        pack.setPackingMode(source.getPackingMode());
         pack.setUtilPct(source.getUtilPct());
         pack.setCostMode(source.getCostMode());
         pack.setBuyPrice(source.getBuyPrice());

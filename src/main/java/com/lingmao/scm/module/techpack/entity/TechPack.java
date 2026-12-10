@@ -53,6 +53,13 @@ public class TechPack extends AuditEntity {
     /** 加工费备注，如"清加工 38，半包 45"（Q50） */
     private String laborNote;
 
+    /** 包装方式，字典 packing_mode（工艺单，RFC 033）；保存草稿时随单头改 */
+    private String packingMode;
+
+    /** 生效时用的工艺单公司标准最后改的时间（RFC 033 §6）；草稿、没设过公司标准、V80 以前生效的是 null。生效时写 */
+    @TableField(updateStrategy = FieldStrategy.NEVER)
+    private OffsetDateTime craftStandardTime;
+
     @TableField(typeHandler = JsonbTypeHandler.class, updateStrategy = FieldStrategy.NEVER)
     private PackOwnerSnapshot ownerSnapshot;
 

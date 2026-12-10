@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE mapper PUBLIC "-//mybatis.org//DTD Mapper 3.0//EN" "https://mybatis.org/dtd/mybatis-3-mapper.dtd">
+<!--
+  工艺单的部位从哪来（RFC 033 §4.4，docs/api/01 §3.17.4）：不建部位表，从存过的尺寸表里取。
+  款式的品类、品类线只读 JOIN sty_style（架构 §3.2 规则 4，同 TechPackMapper.xml）
+-->
+<mapper namespace="com.lingmao.scm.module.techpack.mapper.SizeChartRowMapper">
+
+    <!-- 加部位的下拉：按名字聚合，用过的款数倒排；方法、公差取资料包更新时间最新的那一次 -->
+    <select id="selectParts" resultType="com.lingmao.scm.module.techpack.dto.SizePartOption">
+        SELECT r.part_name AS name,
+               COUNT(DISTINCT p.style_id)::integer AS style_count,
+               (array_agg(r.measure_method ORDER BY p.update_time DESC, r.id DESC))[1] AS method,
+               (array_agg(r.tol_plus ORDER BY p.update_time DESC, r.id DESC))[1] AS tol_plus,
+               (array_agg(r.tol_minus ORDER BY p.update_time DESC, r.id DESC))[1] AS tol_minus
+        FROM tp_size_chart_row r
+        JOIN tp_tech_pack p ON p.id = r.tech_pack_id
+        <where>
+            <if test="keyword != null">r.part_name ILIKE #{keyword}</if>
+        </where>
+        GROUP BY r.part_name
+        ORDER BY style_count DESC, r.part_name
+        LIMIT 50
+    </select>
+
+    <!-- 同品类上一款：别的款、存过尺寸表的资料包里更新时间最新的一版 -->
+    <select id="selectLatestPackWithRows" resultType="java.lang.Long">
+        SELECT p.id
+        FROM tp_tech_pack p
+        JOIN sty_style s ON s.id = p.style_id
+        WHERE s.category_id IN <foreach collection="categoryIds" item="id" open="(" separator="," close=")">#{id}</foreach>
+          AND p.style_id &lt;&gt; #{styleId}
+          AND EXISTS (SELECT 1 FROM tp_size_chart_row r WHERE r.tech_pack_id = p.id)
+        <if test="lines.limited">AND s.product_line = ANY(#{lines.values, typeHandler=com.lingmao.scm.common.mybatis.StringArrayTypeHandler})</if>
+        ORDER BY p.update_time DESC, p.id DESC
+        LIMIT 1
+    </select>
+</mapper>

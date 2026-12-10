@@ -1,6 +1,10 @@
 package com.lingmao.scm.module.techpack.controller;
 
 import com.lingmao.scm.config.SecurityConfig;
+import org.mockito.ArgumentCaptor;
+import com.lingmao.scm.module.techpack.dto.TechPackSaveReq;
+import com.lingmao.scm.module.techpack.dto.CraftForm;
+import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.system.dto.DictOption;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.PermissionService;
@@ -28,6 +32,8 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.put;
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyInt;
 import static org.mockito.ArgumentMatchers.anyLong;
@@ -154,6 +160,33 @@ class TechPackControllerTest {
         mockMvc.perform(post("/api/tech-packs/7/bom-import-table").with(loginAs("techpack:pack:edit")).contentType(MediaType.APPLICATION_JSON)
                         .content(table)).andExpect(jsonPath("$.code").value(0));
         verify(techPackService).importTable(7L, new com.lingmao.scm.module.techpack.dto.BomImportTableReq(1L, List.of(List.of("棉布")), Map.of(1, 3L)));
+    }
+
+    /**
+     * 规则（docs/api/01 §3.17.1）：保存带工艺单，格子里的数和"/"原样交给 Service；尺码组没有的码 Service 报 1000，原样返回。
+     * 工艺说明没写段名在入口 400，Service 不被调用
+     */
+    @Test
+    void save_craftOutOfGroupSize_1000() throws Exception {
+        when(techPackService.save(eq(7L), any())).thenThrow(new BizException("尺寸表里有尺码组没有的码：7XL"));
+        String body = """
+                {"versionLock": 2, "craft": {"sizeChart": [{"part": "衣长", "tolPlus": 1, "values": {"S": 66.5, "M": "/", "7XL": 80},
+                 "splits": ["M"]}], "texts": [{"section": "SEW", "content": "针距 3cm 12 针"}], "packingMode": "FLAT"}}""";
+        mockMvc.perform(put("/api/tech-packs/7").with(loginAs("techpack:pack:edit")).contentType(MediaType.APPLICATION_JSON).content(body))
+                .andExpect(jsonPath("$.code").value(1000))
+                .andExpect(jsonPath("$.msg").value("尺寸表里有尺码组没有的码：7XL"));
+        ArgumentCaptor<TechPackSaveReq> captor = ArgumentCaptor.forClass(TechPackSaveReq.class);
+        verify(techPackService).save(eq(7L), captor.capture());
+        CraftForm craft = captor.getValue().getCraft();
+        assertThat(craft.getSizeChart().getFirst().getValues()).containsKeys("S", "M", "7XL").containsEntry("M", "/");
+        assertThat(craft.getSizeChart().getFirst().getSplits()).containsExactly("M");
+        assertThat(craft.getTexts().getFirst().getSection()).isEqualTo("SEW");
+        assertThat(craft.getPackingMode()).isEqualTo("FLAT");
+
+        mockMvc.perform(put("/api/tech-packs/7").with(loginAs("techpack:pack:edit")).contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"versionLock\": 2, \"craft\": {\"texts\": [{\"section\": \"\", \"content\": \"x\"}]}}"))
+                .andExpect(jsonPath("$.code").value(400));
+        verify(techPackService).save(anyLong(), any());
     }
 
     private static RequestPostProcessor loginAs(String... permissions) {

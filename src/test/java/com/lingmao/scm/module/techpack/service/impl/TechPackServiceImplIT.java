@@ -1,5 +1,13 @@
 package com.lingmao.scm.module.techpack.service.impl;
 
+import java.time.OffsetDateTime;
+import com.lingmao.scm.module.techpack.service.CraftStandardService;
+import com.lingmao.scm.module.techpack.dto.SizeChartRowVO;
+import com.lingmao.scm.module.techpack.dto.SizeChartRowForm;
+import com.lingmao.scm.module.techpack.dto.CraftTextVO;
+import com.lingmao.scm.module.techpack.dto.CraftTextForm;
+import com.lingmao.scm.module.techpack.dto.CraftStandardForm;
+import com.lingmao.scm.module.techpack.dto.CraftForm;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestColors;
 import com.lingmao.scm.TestIdentity;
@@ -73,6 +81,7 @@ import java.util.concurrent.ThreadLocalRandom;
 import java.util.stream.Stream;
 
 import static org.assertj.core.api.Assertions.assertThat;
+import static org.assertj.core.api.Assertions.tuple;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 /**
@@ -95,6 +104,8 @@ class TechPackServiceImplIT {
     private TechPackService techPackService;
     @Autowired
     private TechPackCostService costService;
+    @Autowired
+    private CraftStandardService craftStandards;
     @Value("${lingmao.upload.dir}")
     private String uploadDir;
     @Autowired
@@ -226,7 +237,9 @@ class TechPackServiceImplIT {
     void copyStyle_createsStyleAndDraftPack() {
         Fixture f = fixture();
         long id = techPackService.create(f.style);
-        int lock = techPackService.save(id, saveReq(0, f, null));
+        TechPackSaveReq source = saveReq(0, f, null);
+        source.setCraft(craft(chartRow("衣长", Map.of("S", 66, "M", 68, "L", 70)), List.of(text("SEW", "复制带过去的缝制")), null));
+        int lock = techPackService.save(id, source);
         techPackService.publish(id, lock);
         long sizeGroup = jdbcTemplate.queryForObject("INSERT INTO bas_size_group (name, base_size) VALUES (?, 'M') RETURNING id",
                 Long.class, "IT 复制尺码" + suffix());
@@ -268,6 +281,13 @@ class TechPackServiceImplIT {
         });
         assertThat(jdbcTemplate.queryForObject("SELECT remark FROM biz_doc_log WHERE doc_type = 'TECH_PACK' AND doc_id = ?", String.class, copied))
                 .isEqualTo("从 " + old.get("code") + " V1 复制");
+        // 工艺单跟着复制：新尺码组（M、L）里没有的 S 去掉；本款写的缝制带过去，用标准的段不带
+        assertThat(detail.getCraft().getSizeChart()).singleElement().satisfies(r -> assertThat(r.getValues())
+                .containsExactly(Map.entry("M", new BigDecimal("68")), Map.entry("L", new BigDecimal("70"))));
+        assertThat(count("SELECT count(*) FROM tp_size_chart_value v JOIN tp_size_chart_row r ON r.id = v.row_id WHERE r.tech_pack_id = ?",
+                copied)).isEqualTo(2);
+        assertThat(jdbcTemplate.queryForList("SELECT section FROM tp_craft_text WHERE tech_pack_id = ?", String.class, copied))
+                .containsExactly("SEW");
         assertThat(count("SELECT count(*) FROM tp_tech_pack WHERE style_id = ? AND status = 'EFFECTIVE'", f.style)).isEqualTo(1);
     }
 
@@ -662,6 +682,96 @@ class TechPackServiceImplIT {
                 .isEqualTo(custom.value());
     }
 
+    /**
+     * 规则（RFC 033 §2、§3.4，docs/api/01 §3.17.1）：工艺单随草稿保存、详情带回；尺码组没有的码 1000、什么都没改；
+     * 工艺说明和公司标准一字不差的不存，草稿里显示现在的标准。生效前检查的工艺单提醒不拦生效，
+     * "能下单"只算启用的 SKU、颜色也启用。生效时把用标准的段连同当时的字存进这一版、记下标准的时间，之后标准再改不影响它；
+     * 修订带走尺寸表、本款写的段和包装方式，新草稿用现在的标准；删草稿连工艺单一起删
+     */
+    @Test
+    void craft_saveCheckPublishFreezesStandardRevise() {
+        Fixture f = fixture();
+        try {
+            craftStandards.save(standardForm("标准裁剪 A", "标准缝制 A"));
+            OffsetDateTime standardA = craftStandards.get().getUpdateTime();
+            long prod = techPackService.create(f.style);
+            TechPackDetailVO draft = techPackService.detail(prod);
+            assertThat(draft.getCraft().getSizeChart()).isEmpty();
+            assertThat(draft.getCraft().getTexts()).hasSize(11).contains(new CraftTextVO("CUT", "标准裁剪 A", true),
+                    new CraftTextVO("DETAIL", "", false));
+
+            TechPackSaveReq bad = saveReq(draft.getVersionLock(), f, null);
+            bad.setCraft(craft(chartRow("衣长", Map.of("S", 66, "7XL", 80)), List.of(), null));
+            assertThatThrownBy(() -> techPackService.save(prod, bad)).isInstanceOfSatisfying(BizException.class, e -> {
+                assertThat(e.getCode()).isEqualTo(ErrorCodes.BIZ_ERROR);
+                assertThat(e.getMessage()).isEqualTo("尺寸表里有尺码组没有的码：7XL");
+            });
+            assertThat(count("SELECT count(*) FROM tp_size_chart_row WHERE tech_pack_id = ?", prod)).isZero();
+
+            TechPackSaveReq req = saveReq(draft.getVersionLock(), f, null);
+            SizeChartRowForm length = chartRow("衣长", Map.of("S", 66, "M", "68.50"));
+            length.setTolPlus(new BigDecimal("1"));
+            length.setMethod("后中量");
+            req.setCraft(craft(List.of(length, chartRow("胸围", Map.of("S", 100, "M", "/"))),
+                    List.of(text("CUT", "标准裁剪 A"), text("SEW", "本款缝制"), text("DETAIL", "领口包边 0.6cm")), "FLAT"));
+            int lock = techPackService.save(prod, req);
+            TechPackDetailVO saved = techPackService.detail(prod);
+            assertThat(saved.getCraft().getPackingMode()).isEqualTo("FLAT");
+            assertThat(saved.getCraft().getSizeChart()).extracting(SizeChartRowVO::getPart).containsExactly("衣长", "胸围");
+            assertThat(saved.getCraft().getSizeChart().getFirst().getValues())
+                    .containsExactly(Map.entry("S", new BigDecimal("66")), Map.entry("M", new BigDecimal("68.5")));
+            assertThat(saved.getCraft().getSizeChart().getFirst().getTolMinus()).isEqualByComparingTo("0");
+            assertThat(saved.getCraft().getSizeChart().get(1).getValues()).containsEntry("M", "/");
+            assertThat(saved.getCraft().getTexts()).contains(new CraftTextVO("CUT", "标准裁剪 A", true),
+                    new CraftTextVO("SEW", "本款缝制", false));
+            assertThat(jdbcTemplate.queryForList("SELECT section FROM tp_craft_text WHERE tech_pack_id = ? ORDER BY section", String.class, prod))
+                    .containsExactly("DETAIL", "SEW");
+
+            // 能下单：L 没有 SKU 不提醒；有启用的 SKU 提醒；SKU 停用了、颜色停用了都不算
+            assertThat(messages(prod)).doesNotContain("L 能下单，但尺寸表没填，导出时不会有 L");
+            long sku = jdbcTemplate.queryForObject("INSERT INTO sty_style_sku (style_id, color_id, size_code, code) VALUES (?, ?, 'L', ?) "
+                    + "RETURNING id", Long.class, f.style, f.colorA, "ITTPL" + suffix());
+            List<PublishProblem> problems = techPackService.publishCheck(prod);
+            assertThat(problems).filteredOn(p -> "SIZE_CHART".equals(p.kind())).extracting(PublishProblem::message, PublishProblem::blocking)
+                    .containsExactly(tuple("L 能下单，但尺寸表没填，导出时不会有 L", false));
+            jdbcTemplate.update("UPDATE sty_style_sku SET status = 0 WHERE id = ?", sku);
+            assertThat(messages(prod)).doesNotContain("L 能下单，但尺寸表没填，导出时不会有 L");
+            jdbcTemplate.update("UPDATE sty_style_sku SET status = 1 WHERE id = ?", sku);
+            jdbcTemplate.update("UPDATE sty_style_color SET status = 0 WHERE style_id = ? AND color_id = ?", f.style, f.colorA);
+            assertThat(messages(prod)).doesNotContain("L 能下单，但尺寸表没填，导出时不会有 L");
+            jdbcTemplate.update("UPDATE sty_style_color SET status = 1 WHERE style_id = ? AND color_id = ?", f.style, f.colorA);
+
+            // 提醒不拦生效；生效时冻结标准
+            assertThat(messages(prod)).contains("L 能下单，但尺寸表没填，导出时不会有 L");
+            techPackService.publish(prod, lock);
+            assertThat(jdbcTemplate.queryForObject("SELECT craft_standard_time FROM tp_tech_pack WHERE id = ?", OffsetDateTime.class, prod))
+                    .isAtSameInstantAs(standardA);
+            assertThat(jdbcTemplate.queryForList("SELECT section FROM tp_craft_text WHERE tech_pack_id = ? AND is_standard", String.class, prod))
+                    .containsExactlyInAnyOrder("CUT", "QUALITY", "BUTTON", "PRESS", "LABEL", "HEAT_LABEL", "NOTE");
+
+            craftStandards.save(standardForm("标准裁剪 B", "标准缝制 B"));
+            TechPackDetailVO published = techPackService.detail(prod);
+            assertThat(published.getCraft().getTexts()).contains(new CraftTextVO("CUT", "标准裁剪 A", true),
+                    new CraftTextVO("SEW", "本款缝制", false), new CraftTextVO("QUALITY", "", true));
+            assertThat(published.getCraft().getStandardTime()).isAtSameInstantAs(standardA);
+
+            long v2 = techPackService.revise(prod);
+            TechPackDetailVO revised = techPackService.detail(v2);
+            assertThat(revised.getCraft().getSizeChart()).extracting(SizeChartRowVO::getPart).containsExactly("衣长", "胸围");
+            assertThat(revised.getCraft().getPackingMode()).isEqualTo("FLAT");
+            assertThat(revised.getCraft().getTexts()).contains(new CraftTextVO("CUT", "标准裁剪 B", true),
+                    new CraftTextVO("SEW", "本款缝制", false), new CraftTextVO("DETAIL", "领口包边 0.6cm", false));
+            assertThat(revised.getCraft().getStandardTime()).isAfter(standardA);
+
+            techPackService.delete(v2);
+            assertThat(count("SELECT count(*) FROM tp_size_chart_row WHERE tech_pack_id = ?", v2)).isZero();
+            assertThat(count("SELECT count(*) FROM tp_craft_text WHERE tech_pack_id = ?", v2)).isZero();
+        } finally {
+            // 公司标准全公司一份：清掉，别的测试看到的还是没设过
+            jdbcTemplate.update("DELETE FROM tp_craft_standard");
+        }
+    }
+
     private record Fixture(long style, long colorA, long colorB, long material, long skuA, long skuB, long supplier) {
     }
 
@@ -720,6 +830,43 @@ class TechPackServiceImplIT {
         req.setVersionNote(note);
         req.setBomItems(List.of(item));
         return req;
+    }
+
+    private List<String> messages(long pack) {
+        return techPackService.publishCheck(pack).stream().map(PublishProblem::message).toList();
+    }
+
+    private static CraftStandardForm standardForm(String cut, String sew) {
+        CraftStandardForm form = new CraftStandardForm();
+        form.setTexts(List.of(text("CUT", cut), text("SEW", sew)));
+        form.setTitleFormat("{yy}{season}工艺单");
+        return form;
+    }
+
+    private static CraftForm craft(SizeChartRowForm row, List<CraftTextForm> texts, String packing) {
+        return craft(List.of(row), texts, packing);
+    }
+
+    private static CraftForm craft(List<SizeChartRowForm> rows, List<CraftTextForm> texts, String packing) {
+        CraftForm form = new CraftForm();
+        form.setSizeChart(rows);
+        form.setTexts(texts);
+        form.setPackingMode(packing);
+        return form;
+    }
+
+    private static SizeChartRowForm chartRow(String part, Map<String, Object> values) {
+        SizeChartRowForm row = new SizeChartRowForm();
+        row.setPart(part);
+        row.setValues(new java.util.LinkedHashMap<>(values));
+        return row;
+    }
+
+    private static CraftTextForm text(String section, String content) {
+        CraftTextForm t = new CraftTextForm();
+        t.setSection(section);
+        t.setContent(content);
+        return t;
     }
 
     private static PackFileForm file(String category, String url, String name) {

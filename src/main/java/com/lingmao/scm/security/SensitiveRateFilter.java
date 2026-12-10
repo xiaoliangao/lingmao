@@ -33,13 +33,15 @@ public final class SensitiveRateFilter extends OncePerRequestFilter {
         else if (((method.equals("GET") || method.equals("HEAD")) && (path.endsWith("/export")
                 || path.matches("/api/inventory-counts/[1-9][0-9]*/sheet")
                 || path.matches("/api/tech-packs/[1-9][0-9]*/files/[1-9][0-9]*/preview")
+                || path.matches("/api/tech-packs/[1-9][0-9]*/craft-(excel|pdf)")
                 || path.matches("/api/export-jobs/[1-9][0-9]*/file")))
                 || (method.equals("POST") && (path.equals("/api/export-jobs/stock-logs")
                 || path.matches("/api/export-jobs/[1-9][0-9]*/retry")))) { operation = "export"; limit = 12; }
         else if (method.equals("POST") && (path.equals("/api/files")
                 || path.matches("/api/(materials|styles|suppliers|orders)/import")
                 || path.matches("/api/inventory-counts/[1-9][0-9]*/import")
-                || path.matches("/api/tech-packs/[1-9][0-9]*/bom-import"))) { operation = "upload"; limit = 60; }
+                || path.matches("/api/tech-packs/[1-9][0-9]*/(bom|craft)-import")
+                || path.equals("/api/craft-standard/from-excel"))) { operation = "upload"; limit = 60; }
         if (operation != null && !acquire(request, response, operation, limit, window)) return;
         // 助手令牌的请求另算一个额度（RFC 017 §3.2）：一句话可能调好几个接口，但不能拿它刷数据。
         // 上面那种专门的额度（导出、预览）照样先算，不会因为是助手就放宽

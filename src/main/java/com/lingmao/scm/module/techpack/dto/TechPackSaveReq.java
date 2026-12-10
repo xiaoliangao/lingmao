@@ -26,6 +26,9 @@ public class TechPackSaveReq {
     @Valid
     @Size(max = 60, message = "一个版本最多挂 60 个文件")
     private List<PackFileForm> files;
+    /** 工艺单：尺寸表、工艺说明、包装方式，整份覆盖（RFC 033）；null = 这次不动工艺单 */
+    @Valid
+    private CraftForm craft;
     /** 核价的手填部分；null = 这次不动核价（没有看成本权限的人一律发 null，发了也不用） */
     @Valid
     private TechPackCostForm cost;

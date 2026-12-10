@@ -51,7 +51,7 @@ class OpenApiDocsIT {
 
         for (String upload : List.of("/api/files", "/api/materials/import", "/api/orders/import", "/api/styles/import",
                 "/api/suppliers/import", "/api/tech-packs/{id}/bom-import", "/api/inventory-counts/{id}/import",
-                "/api/fg-docs/{id}/items/import")) {
+                "/api/fg-docs/{id}/items/import", "/api/tech-packs/{id}/craft-import", "/api/craft-standard/from-excel")) {
             assertThat((String) JsonPath.read(docs, "$.paths['" + upload + "'].post.requestBody.content['multipart/form-data']"
                     + ".schema.properties.file.format")).as(upload).isEqualTo("binary");
         }
