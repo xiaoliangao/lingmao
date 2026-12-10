@@ -52,6 +52,12 @@ public interface ApprovalService {
     /** 详情的"审批"块：最近一轮，每一级谁审、门槛、谁什么时候审的、现在等谁、我能不能审。没提交过返回 null */
     ApprovalView view(BizType type, long docId);
 
+    /**
+     * 当前这一级的候选审批人（RFC 035 §3.5，钉钉"待你审核"）：第 1 级是有审核权限的人，规则加的级是那个角色的人或指定的人，
+     * 去掉制单人。数据范围、品类线不在这里看（调用方以每个人的身份再查一遍"待我审核"）。没在审返回空
+     */
+    List<Long> currentApproverCandidates(BizType type, long docId);
+
     /** 首页"待我审核"：这种单据里当前这一级轮到我审的单据 id（第 1 级看审核权限，规则加的级看角色、人） */
     List<Long> waitingForMe(BizType type);
 }

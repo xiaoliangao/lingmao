@@ -6,6 +6,7 @@ import com.lingmao.scm.common.doc.FieldChange;
 import com.lingmao.scm.common.page.PageQuery;
 import com.lingmao.scm.common.page.PageResult;
 import com.lingmao.scm.module.biz.dto.DocLogVO;
+import com.lingmao.scm.module.biz.dto.DocLoggedEvent;
 import com.lingmao.scm.module.biz.dto.FieldChangeVO;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.entity.DocLog;
@@ -15,6 +16,7 @@ import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.FieldPermissions;
 import com.lingmao.scm.security.LoginUser;
 import lombok.RequiredArgsConstructor;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.stereotype.Service;
 
 import java.util.ArrayList;
@@ -32,6 +34,8 @@ public class DocLogServiceImpl implements DocLogService {
     private final DocLogMapper docLogMapper;
     private final UserService userService;
     private final RejectNotifier rejectNotifier;
+    private final ApprovedNotifier approvedNotifier;
+    private final ApplicationEventPublisher events;
 
     @Override
     public void add(BizType type, long docId, String action, String remark) {
@@ -85,6 +89,12 @@ public class DocLogServiceImpl implements DocLogService {
         if (RejectNotifier.isReject(action)) {
             rejectNotifier.rejected(type, docId, action, remark, log.getId());
         }
+        // 最后一级审过：钉钉告诉提交的人（RFC 035 §3.5），同样在审核的事务里入队
+        if (ApprovedNotifier.isApproved(action, log.getToStatus())) {
+            approvedNotifier.approved(type, docId, log.getId());
+        }
+        // 提交、中间一级审过这些，别的域（钉钉"待你审核"）在事务提交后接着做
+        events.publishEvent(new DocLoggedEvent(type, docId, action, log.getToStatus(), log.getOperatorId(), log.getId()));
     }
 
     @Override

@@ -6,9 +6,11 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -70,6 +72,9 @@ class DingTalkRecipients {
         if (m.member() == null) {
             throw new NoRecipient(m.reason());
         }
+        if (confirmedIds().contains(m.member().userId())) {
+            throw new NoRecipient("钉钉里叫「" + u.nickname() + "」的人已经本人确认绑了别的账号：在 管理后台 › 消息推送 里手动选，或者让本人在系统里绑定钉钉");
+        }
         bind(userId, m.member(), "NAME");
         return m.member().userId();
     }
@@ -79,18 +84,27 @@ class DingTalkRecipients {
         List<Member> members = directory.members(fresh);
         List<UserRow> users = reachableUsers();
         Map<String, Long> counts = users.stream().collect(Collectors.groupingBy(u -> norm(u.nickname()), Collectors.counting()));
+        Set<String> confirmed = confirmedIds();
         int bound = 0;
         for (UserRow u : users) {
             if (u.dingUserId() != null) {
                 continue;
             }
             Match m = match(u.nickname(), members, counts.getOrDefault(norm(u.nickname()), 0L));
-            if (m.member() != null) {
+            // 本人确认绑给了别的账号的钉钉号不再按名字给这个账号（RFC 035 §3.2）
+            if (m.member() != null && !confirmed.contains(m.member().userId())) {
                 bind(u.id(), m.member(), "NAME");
                 bound++;
             }
         }
         return bound;
+    }
+
+    /** 本人确认绑定了的钉钉号（RFC 035）：按名字对时不再分给别的账号 */
+    private Set<String> confirmedIds() {
+        return new HashSet<>(jdbc.queryForList(
+                "SELECT dingtalk_user_id FROM sys_user WHERE dingtalk_bind = 'CONFIRMED' AND deleted = false AND dingtalk_user_id IS NOT NULL",
+                String.class));
     }
 
     /** 记下对应关系；member 是 null 是解除 */

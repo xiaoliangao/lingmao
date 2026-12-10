@@ -29,6 +29,16 @@ public interface AuthService {
      */
     AssistantTokenVO assistantToken(LoginUser caller);
 
+    /** 钉钉机器人替本人换的助手令牌（RFC 035 §3.4）：几分钟有效、不挂在浏览器登录下面；用完调 {@link #revokeRobotToken} */
+    RobotToken robotAssistantToken(long userId);
+
+    /** 删掉机器人换的助手令牌 */
+    void revokeRobotToken(String jti);
+
+    /** 令牌原文和它的编号（删的时候用） */
+    record RobotToken(String token, String jti) {
+    }
+
     /**
      * 退出登录：让这张 token 立即失效
      */

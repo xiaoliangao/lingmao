@@ -11,6 +11,7 @@ import com.lingmao.scm.module.system.entity.SysUser;
 import com.lingmao.scm.module.system.mapper.SysUserMapper;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.AuthService;
+import com.lingmao.scm.module.system.service.DingTalkRobotService;
 import com.lingmao.scm.module.system.service.DefaultCompanyProvider;
 import com.lingmao.scm.module.system.service.FactoryDirectory;
 import com.lingmao.scm.module.system.dto.FactoryBrief;
@@ -49,10 +50,13 @@ public class AuthServiceImpl implements AuthService {
     private final RefreshSessionService refreshSessions;
     private final AiSwitchService aiSwitchService;
     private final TrialAccountService trialAccounts;
+    private final DingTalkRobotService dingTalkRobot;
     private final Clock clock;
 
     /** 助手令牌的有效期（RFC 017 §3.1）：不能刷新，过期了浏览器再换一张 */
     static final Duration ASSISTANT_TTL = Duration.ofMinutes(30);
+    /** 机器人问一句的令牌：助手答一句最多几分钟（RFC 035 §3.4） */
+    static final Duration ROBOT_ASSISTANT_TTL = Duration.ofMinutes(6);
 
     @Override
     @Transactional
@@ -102,7 +106,7 @@ public class AuthServiceImpl implements AuthService {
                 bare ? java.util.Set.of() : permissionService.loadPermissions(userId),
                 bare ? java.util.List.of() : permissionService.loadMenuTree(userId),
                 user.getPartnerId() != null ? null : defaultCompanyProvider.resolve(user.getDefaultCompanyId()),
-                new FeaturesVO(aiSwitchService.enabled(), trialAccounts.canSwitch(user, roleCodes)),
+                new FeaturesVO(aiSwitchService.enabled(), trialAccounts.canSwitch(user, roleCodes), !bare && dingTalkRobot.enabled()),
                 com.lingmao.scm.security.DataScope.current(false).isAll(),
                 mustChange,
                 factory);
@@ -123,6 +127,22 @@ public class AuthServiceImpl implements AuthService {
         loginSessionStore.saveScoped(jti, caller.userId(), LoginUser.SCOPE_ASSISTANT, caller.jti(), expiresAt);
         String token = jwtUtil.createScopedToken(caller.userId(), jti, LoginUser.SCOPE_ASSISTANT, now, ASSISTANT_TTL);
         return new AssistantTokenVO(token, OffsetDateTime.ofInstant(expiresAt, clock.getZone()));
+    }
+
+    @Override
+    public RobotToken robotAssistantToken(long userId) {
+        if (!aiSwitchService.enabled()) {
+            throw new AssistantDenied("AI 功能没有打开");
+        }
+        String jti = UUID.randomUUID().toString();
+        Instant now = clock.instant();
+        loginSessionStore.saveDetached(jti, userId, LoginUser.SCOPE_ASSISTANT, now.plus(ROBOT_ASSISTANT_TTL));
+        return new RobotToken(jwtUtil.createScopedToken(userId, jti, LoginUser.SCOPE_ASSISTANT, now, ROBOT_ASSISTANT_TTL), jti);
+    }
+
+    @Override
+    public void revokeRobotToken(String jti) {
+        loginSessionStore.removeDetached(jti);
     }
 
     @Override

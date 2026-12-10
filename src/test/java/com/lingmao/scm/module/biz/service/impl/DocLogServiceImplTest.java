@@ -48,6 +48,12 @@ class DocLogServiceImplTest {
     @Mock
     private RejectNotifier rejectNotifier;
 
+    @Mock
+    private ApprovedNotifier approvedNotifier;
+
+    @Mock
+    private org.springframework.context.ApplicationEventPublisher events;
+
     @InjectMocks
     private DocLogServiceImpl service;
 

@@ -15,6 +15,31 @@ import org.springframework.util.StringUtils;
 public class OperLogServiceImpl implements OperLogService {
 
     private final SysOperLogMapper sysOperLogMapper;
+    private final com.lingmao.scm.module.system.mapper.SysUserMapper sysUserMapper;
+
+    @Override
+    public void record(String module, String action, boolean success, String errorMsg) {
+        try {
+            SysOperLog log = new SysOperLog();
+            log.setModule(module);
+            log.setAction(action);
+            log.setMethod("DingTalkRobot");
+            log.setRequestMethod("DINGTALK");
+            log.setSuccess(success);
+            log.setErrorMsg(errorMsg == null ? null : errorMsg.length() > 500 ? errorMsg.substring(0, 500) : errorMsg);
+            log.setCostMs(0);
+            log.setTraceId(org.slf4j.MDC.get(com.lingmao.scm.common.log.TraceIdFilter.MDC_KEY));
+            Long userId = com.lingmao.scm.security.LoginUser.currentUserId();
+            if (userId != null) {
+                log.setUserId(userId);
+                var user = sysUserMapper.selectById(userId);
+                log.setUsername(user == null ? null : user.getUsername());
+            }
+            sysOperLogMapper.insert(log);
+        } catch (RuntimeException e) {
+            org.slf4j.LoggerFactory.getLogger(OperLogServiceImpl.class).warn("操作日志写入失败: {}.{}", module, action, e);
+        }
+    }
 
     @Override
     public PageResult<SysOperLog> page(OperLogQuery query) {

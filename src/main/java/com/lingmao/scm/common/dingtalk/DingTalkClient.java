@@ -218,6 +218,105 @@ public class DingTalkClient {
         }
     }
 
+    // ---- 机器人私聊（RFC 035）----
+
+    /** AI 卡片的状态（钉钉 flowStatus）：处理中、出字中、完成、失败 */
+    public static final String CARD_PROCESSING = "1";
+    public static final String CARD_INPUTING = "2";
+    public static final String CARD_FINISHED = "3";
+    public static final String CARD_FAILED = "5";
+    /** AI 卡片模板里放正文的键 */
+    public static final String CARD_CONTENT_KEY = "msgContent";
+
+    /**
+     * 在机器人和 staffId 的私聊里投一张卡片（{@code /v1.0/card/instances/createAndDeliver}），outTrackId 是我们起的卡片编号。
+     * 钉钉说没投到（deliverResults 里 success=false）也抛 {@link DingTalkException}
+     */
+    public void createCard(String templateId, String outTrackId, String staffId, Map<String, String> cardData) {
+        DingTalkSettings s = source.current();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("cardTemplateId", templateId);
+        payload.put("outTrackId", outTrackId);
+        payload.put("callbackType", "STREAM");
+        payload.put("cardData", Map.of("cardParamMap", cardData));
+        payload.put("openSpaceId", "dtv1.card//IM_ROBOT." + staffId);
+        payload.put("imRobotOpenSpaceModel", Map.of("supportForward", true));
+        payload.put("imRobotOpenDeliverModel", Map.of("spaceType", "IM_ROBOT", "robotCode", s.robotCode()));
+        payload.put("userIdType", 1);
+        JsonNode body = postApi("/v1.0/card/instances/createAndDeliver", payload);
+        for (JsonNode r : body.path("result").path("deliverResults")) {
+            if (!r.path("success").asBoolean(true)) {
+                throw new DingTalkException(REJECTED, "卡片没投到：" + r.path("errorMsg").asString(""));
+            }
+        }
+    }
+
+    /** 改卡片上的数据（{@code PUT /v1.0/card/instances}），只改给出的键 */
+    public void updateCard(String outTrackId, Map<String, String> cardData) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("outTrackId", outTrackId);
+        payload.put("cardData", Map.of("cardParamMap", cardData));
+        payload.put("cardUpdateOptions", Map.of("updateCardDataByKey", true));
+        callApi("PUT", "/v1.0/card/instances", payload);
+    }
+
+    /** AI 卡片流式出字（{@code PUT /v1.0/card/streaming}）：每次给全文；finalize 是最后一次 */
+    public void streamCard(String outTrackId, String content, boolean finalize) {
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("outTrackId", outTrackId);
+        payload.put("guid", java.util.UUID.randomUUID().toString());
+        payload.put("key", CARD_CONTENT_KEY);
+        payload.put("content", content);
+        payload.put("isFull", true);
+        payload.put("isFinalize", finalize);
+        payload.put("isError", false);
+        callApi("PUT", "/v1.0/card/streaming", payload);
+    }
+
+    /**
+     * 回私聊（用收到的消息里带的 sessionWebhook，不要 token）：发一段 markdown。
+     * 地址只认钉钉自己的（https://oapi.dingtalk.com/ 开头），别的不发
+     */
+    public void replySession(String webhook, String title, String markdown) {
+        if (webhook == null || !webhook.startsWith(baseUrl + "/robot/sendBySession")) {
+            throw new DingTalkException(REJECTED, "回复地址不是钉钉的");
+        }
+        Map<String, Object> payload = Map.of("msgtype", "markdown", "markdown", Map.of("title", title, "text", markdown));
+        call(HttpRequest.newBuilder(URI.create(webhook))
+                .header("Content-Type", "application/json;charset=utf-8")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload))));
+    }
+
+    /**
+     * Stream 模式换连接地址（{@code POST /v1.0/gateway/connections/open}）：只订机器人收消息。
+     * 返回 wss 地址（已经带上 ticket）
+     */
+    public URI openStream(String topic) {
+        DingTalkSettings s = source.current();
+        Map<String, Object> payload = new LinkedHashMap<>();
+        payload.put("clientId", s.clientId());
+        payload.put("clientSecret", s.clientSecret());
+        payload.put("subscriptions", List.of(Map.of("type", "CALLBACK", "topic", topic)));
+        payload.put("ua", "scm-stream/1.0");
+        HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(apiBaseUrl + "/v1.0/gateway/connections/open"))
+                .header("Content-Type", "application/json;charset=utf-8")
+                .header("Accept", "application/json")
+                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
+        HttpResponse<String> res = exchange(req);
+        JsonNode body = parse(res.body());
+        String endpoint = body.path("endpoint").asString("");
+        String ticket = body.path("ticket").asString("");
+        if (res.statusCode() != 200 || endpoint.isEmpty() || ticket.isEmpty()) {
+            String said = body.path("message").asString("");
+            if (res.statusCode() == 429 || res.statusCode() >= 500) {
+                throw new DingTalkException(-1, "钉钉暂时不可用（HTTP " + res.statusCode() + "）");
+            }
+            throw new DingTalkException(EXPLAINED, "钉钉不给 Stream 连接" + (said.isEmpty() ? "（HTTP " + res.statusCode() + "）" : "：" + said)
+                    + "。看 Client ID、Secret 对不对，机器人的消息接收模式是不是 Stream 模式");
+        }
+        return URI.create(endpoint + (endpoint.contains("?") ? "&" : "?") + "ticket=" + enc(ticket));
+    }
+
     private static boolean contains(JsonNode list, String userId) {
         for (JsonNode n : list) {
             if (userId.equals(n.asString(""))) {
@@ -256,10 +355,14 @@ public class DingTalkClient {
 
     /** 新接口（api.dingtalk.com）：token 放请求头；出错回 HTTP 4xx/5xx + {code, message} */
     private JsonNode postApi(String path, Map<String, ?> payload) {
+        return callApi("POST", path, payload);
+    }
+
+    private JsonNode callApi(String method, String path, Map<String, ?> payload) {
         HttpRequest.Builder req = HttpRequest.newBuilder(URI.create(apiBaseUrl + path))
                 .header("Content-Type", "application/json;charset=utf-8")
                 .header("x-acs-dingtalk-access-token", token())
-                .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
+                .method(method, HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
         HttpResponse<String> res = exchange(req);
         JsonNode body = parse(res.body());
         int status = res.statusCode();

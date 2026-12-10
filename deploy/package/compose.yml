@@ -79,6 +79,8 @@ services:
       SCM_TRIAL_SWITCH_PREFIX: ${SCM_TRIAL_SWITCH_PREFIX:-}
       # 助手来取模型参数时验它（RFC 022 §7）；空着那个接口当不存在，助手只用 .env 里的 ASSISTANT_LLM_*
       ASSISTANT_INTERNAL_KEY: ${ASSISTANT_INTERNAL_KEY:-}
+      # 钉钉机器人问数时 app 去调助手（RFC 035 §3.4），走 edge 网络
+      SCM_ASSISTANT_URL: http://assistant:8091
     volumes:
       - ./data/uploads:/data/uploads
       - ./data/exports:/data/exports   # 私有导出不挂给 Nginx；下载必须重新校验账号和当前权限

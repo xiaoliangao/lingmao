@@ -12,7 +12,10 @@ import com.lingmao.scm.module.system.dto.NotifyEventsReq;
 import com.lingmao.scm.module.system.dto.NotifyMessageQuery;
 import com.lingmao.scm.module.system.dto.NotifyMessageRow;
 import com.lingmao.scm.module.system.dto.NotifySettingsVO;
+import com.lingmao.scm.module.system.dto.RobotSettingsReq;
+import com.lingmao.scm.module.system.dto.RobotSettingsVO;
 import com.lingmao.scm.module.system.service.DingTalkBindingService;
+import com.lingmao.scm.module.system.service.DingTalkRobotService;
 import com.lingmao.scm.module.system.service.NotifyService;
 import com.lingmao.scm.security.LoginUser;
 import io.swagger.v3.oas.annotations.Operation;
@@ -41,6 +44,7 @@ public class NotifyController {
 
     private final NotifyService notifyService;
     private final DingTalkBindingService bindingService;
+    private final DingTalkRobotService robotService;
 
     @Operation(summary = "钉钉配好没有、推哪几种消息、有几条发失败了（只给超级管理员）")
     @GetMapping
@@ -86,6 +90,21 @@ public class NotifyController {
     @OperLog(module = "消息推送", action = "改钉钉参数")
     public R<DingTalkConfigVO> saveDingTalk(@Valid @RequestBody DingTalkConfigReq req, @AuthenticationPrincipal LoginUser loginUser) {
         return R.ok(notifyService.saveDingTalk(req, loginUser.userId()));
+    }
+
+    @Operation(summary = "钉钉机器人：开关、AI 卡片模板、连接状态、本人确认绑定了几个人（只给超级管理员，RFC 035 §3.6）")
+    @GetMapping("/robot")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    public R<RobotSettingsVO> robot() {
+        return R.ok(robotService.settings());
+    }
+
+    @Operation(summary = "改钉钉机器人的开关、AI 卡片模板（只给超级管理员）；连接半分钟内跟着变")
+    @PutMapping("/robot")
+    @PreAuthorize("@superAdmin.check(authentication)")
+    @OperLog(module = "消息推送", action = "改钉钉机器人设置")
+    public R<RobotSettingsVO> saveRobot(@Valid @RequestBody RobotSettingsReq req) {
+        return R.ok(robotService.save(req));
     }
 
     @Operation(summary = "清掉管理后台填的钉钉参数，回到部署配置里的（只给超级管理员）")

@@ -19,6 +19,12 @@ public interface PermissionService {
     /** 用户的启用角色 id（停用、删除的角色不算）：多级审批里"规则加的级"看审批角色在不在里面（架构 §4.8） */
     List<Long> loadRoleIds(Long userId);
 
+    /** 有这个权限标识的账号（启用、不是工厂账号），钉钉"待你审核"找审批人用（RFC 035 §3.5） */
+    List<Long> userIdsWithPermission(String permission);
+
+    /** 一个启用角色下的账号（启用、不是工厂账号） */
+    List<Long> userIdsInRole(Long roleId);
+
     /** 规则审批入口：角色本身拥有启用的模块权限，并有启用成员可承接。 */
     boolean roleCanApprove(Long roleId, String permission);
 

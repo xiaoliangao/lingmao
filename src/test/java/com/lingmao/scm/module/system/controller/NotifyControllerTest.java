@@ -7,6 +7,9 @@ import com.lingmao.scm.module.system.dto.NotifyEvent;
 import com.lingmao.scm.module.system.dto.NotifySettingsVO;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.DingTalkBindingService;
+import com.lingmao.scm.module.system.service.DingTalkRobotService;
+import com.lingmao.scm.module.system.dto.RobotSettingsReq;
+import com.lingmao.scm.module.system.dto.RobotSettingsVO;
 import com.lingmao.scm.module.system.service.NotifyService;
 import com.lingmao.scm.module.system.service.PermissionService;
 import com.lingmao.scm.security.JwtUtil;
@@ -47,6 +50,9 @@ class NotifyControllerTest {
 
     @MockitoBean
     private DingTalkBindingService bindingService;
+
+    @MockitoBean
+    private DingTalkRobotService robotService;
 
     @MockitoBean
     private PermissionService permissionService;
@@ -126,6 +132,36 @@ class NotifyControllerTest {
                 .andExpect(jsonPath("$.code").value(403));
         verify(bindingService, never()).bind(5L, "");
         verify(bindingService, never()).bind(6L, "u1");
+    }
+
+    /**
+     * 规则（RFC 035 §3.6）：机器人设置只给超级管理员；卡片模板 ID 只收字母、数字、点、横线，别的 400
+     */
+    @Test
+    void robotSettings() throws Exception {
+        when(permissionService.loadRoleCodes(1L)).thenReturn(List.of("admin"));
+        when(permissionService.loadRoleCodes(2L)).thenReturn(List.of("manager"));
+        RobotSettingsVO vo = new RobotSettingsVO(true, "abc.schema", true, "CONNECTED", null, null, null, 3);
+        when(robotService.settings()).thenReturn(vo);
+        when(robotService.save(any())).thenReturn(vo);
+
+        mockMvc.perform(get("/api/admin/notify/robot").with(loginAs(1L)))
+                .andExpect(jsonPath("$.code").value(0))
+                .andExpect(jsonPath("$.data.state").value("CONNECTED"))
+                .andExpect(jsonPath("$.data.confirmedCount").value(3));
+        mockMvc.perform(put("/api/admin/notify/robot").with(loginAs(1L))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\": true, \"cardTemplateId\": \"abc.schema\"}"))
+                .andExpect(jsonPath("$.code").value(0));
+        verify(robotService).save(new RobotSettingsReq(true, "abc.schema"));
+
+        mockMvc.perform(put("/api/admin/notify/robot").with(loginAs(1L))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\": true, \"cardTemplateId\": \"<x>\"}"))
+                .andExpect(jsonPath("$.code").value(400));
+        mockMvc.perform(get("/api/admin/notify/robot").with(loginAs(2L))).andExpect(jsonPath("$.code").value(403));
+        mockMvc.perform(put("/api/admin/notify/robot").with(loginAs(2L))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"enabled\": false}"))
+                .andExpect(jsonPath("$.code").value(403));
+        verify(robotService, never()).save(new RobotSettingsReq(false, null));
     }
 
     private static RequestPostProcessor loginAs(Long userId) {

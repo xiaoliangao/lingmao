@@ -27,6 +27,16 @@ public interface SysRoleMapper extends BaseMapper<SysRole> {
             """)
     List<Long> selectIdsByUserId(@Param("userId") Long userId);
 
+    /** 一个启用角色下的人（启用、没删除、不是工厂账号）：钉钉"待你审核"找规则加的那一级的审批人（RFC 035 §3.5） */
+    @Select("""
+            SELECT u.id FROM sys_user_role ur JOIN sys_role r ON r.id = ur.role_id
+            JOIN sys_user u ON u.id = ur.user_id
+            WHERE ur.role_id = #{roleId} AND r.status = 1 AND r.deleted = false
+              AND u.status = 1 AND u.deleted = false AND u.partner_id IS NULL
+            ORDER BY u.id
+            """)
+    List<Long> selectUserIdsByRole(@Param("roleId") Long roleId);
+
     /** 按 id 取角色名，逻辑删除了的也取（RoleService.names）：手写 SQL 绕开逻辑删除，同 SysUserMapper.selectNamesByIds */
     @Select("""
             <script>

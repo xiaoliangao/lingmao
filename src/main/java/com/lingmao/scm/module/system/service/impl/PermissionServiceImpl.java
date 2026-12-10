@@ -68,6 +68,16 @@ public class PermissionServiceImpl implements PermissionService {
     }
 
     @Override
+    public List<Long> userIdsWithPermission(String permission) {
+        return sysMenuMapper.selectUserIdsByPerm(permission);
+    }
+
+    @Override
+    public List<Long> userIdsInRole(Long roleId) {
+        return sysRoleMapper.selectUserIdsByRole(roleId);
+    }
+
+    @Override
     public boolean roleCanApprove(Long roleId, String permission) {
         return sysMenuMapper.roleCanApprove(roleId, permission);
     }

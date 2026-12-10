@@ -43,7 +43,7 @@ public class NotifyServiceImpl implements NotifyService {
     static final String KIND = "DINGTALK_MESSAGE";
     /** sys_config 里推哪几种：NotifyEvent 名字的 JSON 数组；没有这一行按甲方选的两种 */
     static final String EVENTS_KEY = "notify.events";
-    private static final Set<NotifyEvent> DEFAULT_EVENTS = EnumSet.of(NotifyEvent.DOC_REJECTED, NotifyEvent.DUE_WARNING);
+    private static final Set<NotifyEvent> DEFAULT_EVENTS = EnumSet.allOf(NotifyEvent.class);
 
     /** 发件箱里存的：发给谁、说什么、点了去哪 */
     record Payload(String event, long userId, String title, String markdown, String path) {

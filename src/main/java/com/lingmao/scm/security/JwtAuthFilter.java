@@ -111,9 +111,19 @@ public class JwtAuthFilter extends OncePerRequestFilter { //OncePerRequestFilter
         if (perms.contains(CallerScope.MUST_CHANGE_PASSWORD) && (scope != null || !MUST_CHANGE_ALLOWED.contains(uri))) {
             return MUST_CHANGE_MESSAGE;
         }
-        // scope: 开头的是这里按令牌用途放的标识，不认库里的：菜单上就算有人填了同名权限码，普通登录也不会被当成助手。
-        // 助手令牌不带供应商联系方式、银行信息这两个权限：这两样不发给外部模型（用户 11-22 定），
-        // 接口返回时由 FieldProjection 去掉，助手拿到的和没有这两个权限的人一样
+        LoginUser loginUser = new LoginUser(session.userId(), claims.getId(), scope);
+        SecurityContextHolder.getContext().setAuthentication(
+                new UsernamePasswordAuthenticationToken(loginUser, null, authorities(perms, scope)));
+        return null;
+    }
+
+    /**
+     * 库里取出的权限 → 放进 SecurityContext 的权限。钉钉机器人以本人身份办事（RunAs，RFC 035）也用这里，两边给的一样。
+     * scope: 开头的是这里按令牌用途放的标识，不认库里的：菜单上就算有人填了同名权限码，普通登录也不会被当成助手。
+     * 助手令牌不带供应商联系方式、银行信息这两个权限：这两样不发给外部模型（用户 11-22 定），
+     * 接口返回时由 FieldProjection 去掉，助手拿到的和没有这两个权限的人一样
+     */
+    public static List<SimpleGrantedAuthority> authorities(Set<String> perms, String scope) {
         List<SimpleGrantedAuthority> authorities = new ArrayList<>(perms.stream()
                 .filter(p -> !p.startsWith(CallerScope.RESERVED_PREFIX))
                 .filter(p -> scope == null || !WITHHELD_FROM_ASSISTANT.contains(p))
@@ -128,9 +138,6 @@ public class JwtAuthFilter extends OncePerRequestFilter { //OncePerRequestFilter
             authorities.add(new SimpleGrantedAuthority(CallerScope.FACTORY_AUTHORITY));
             authorities.add(new SimpleGrantedAuthority(CallerScope.factory(factory)));
         }
-        LoginUser loginUser = new LoginUser(session.userId(), claims.getId(), scope);
-        SecurityContextHolder.getContext().setAuthentication(
-                new UsernamePasswordAuthenticationToken(loginUser, null, authorities));
-        return null;
+        return authorities;
     }
 }

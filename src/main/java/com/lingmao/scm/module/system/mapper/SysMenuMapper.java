@@ -59,6 +59,21 @@ public interface SysMenuMapper extends BaseMapper<SysMenu> {
             """)
     boolean roleCanApprove(@Param("roleId") Long roleId, @Param("permission") String permission);
 
+    /**
+     * 有这个权限标识的人（启用、没删除、不是工厂账号），规则和 selectPermsByUserId 一样：钉钉"待你审核"找第 1 级审批人用（RFC 035 §3.5）
+     */
+    @Select(ENABLED_MENUS + """
+            SELECT DISTINCT u.id FROM enabled_menu m
+            JOIN sys_role r ON r.status=1 AND r.deleted=false
+                AND (r.code='admin' OR (m.admin_only=false AND (r.all_business OR EXISTS
+                    (SELECT 1 FROM sys_role_menu rm WHERE rm.role_id=r.id AND rm.menu_id=m.id))))
+            JOIN sys_user_role ur ON ur.role_id=r.id
+            JOIN sys_user u ON u.id=ur.user_id AND u.status=1 AND u.deleted=false AND u.partner_id IS NULL
+            WHERE m.perms = #{permission}
+            ORDER BY u.id
+            """)
+    List<Long> selectUserIdsByPerm(@Param("permission") String permission);
+
     /** 用户能在侧边栏看到的目录和菜单（不含按钮），规则同上 */
     @Select(ENABLED_MENUS + """
             SELECT m.* FROM enabled_menu m

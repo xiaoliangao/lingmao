@@ -43,6 +43,7 @@ class ArchitectureTest {
      */
     private static final Map<String, Set<String>> DIRECT = Map.ofEntries(
             entry("board", Set.of("production", "purchase", "dev", "fg", "quality")),
+            entry("robot", Set.of("production", "purchase")),
             entry("contract", Set.of("production", "purchase")),
             entry("fg", Set.of("production")),
             entry("settle", Set.of("production")),

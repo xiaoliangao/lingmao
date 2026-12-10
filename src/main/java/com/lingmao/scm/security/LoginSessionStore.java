@@ -69,6 +69,25 @@ public class LoginSessionStore implements SessionRegistry {
                 """, namespace.tenant(), jti, userId, parent.getFirst(), at(expiresAt), scope, parentJti);
     }
 
+    /**
+     * 钉钉机器人替本人换的助手令牌（RFC 035 §3.4）：没有浏览器登录可挂，parent_jti 空着；照登录令牌一样记当前的
+     * session_version（改密、停用、删除一起失效），几分钟就过期，答完由 {@link #removeDetached} 删掉。账号已停用、删除不登记
+     */
+    @Transactional
+    public void saveDetached(String jti, long userId, String scope, Instant expiresAt) {
+        int inserted = jdbc.update("""
+                INSERT INTO sys_login_session(tenant_id,jti,user_id,session_version,expires_at,scope)
+                SELECT ?,?,id,session_version,?,? FROM sys_user WHERE id=? AND status=1 AND NOT deleted
+                """, namespace.tenant(), jti, at(expiresAt), scope, userId);
+        if (inserted != 1) throw new AuthRejected();
+    }
+
+    /** 删掉一张 {@link #saveDetached} 登记的令牌（只删没挂在登录下面的有用途令牌） */
+    public void removeDetached(String jti) {
+        jdbc.update("DELETE FROM sys_login_session WHERE tenant_id=? AND jti=? AND parent_jti IS NULL AND scope IS NOT NULL",
+                namespace.tenant(), jti);
+    }
+
     /** 一张有效令牌对应的会话：谁、什么用途（普通登录是 null） */
     public record Session(long userId, String scope) {
     }

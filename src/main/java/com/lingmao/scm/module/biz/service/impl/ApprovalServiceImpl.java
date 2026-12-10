@@ -176,6 +176,31 @@ public class ApprovalServiceImpl implements ApprovalService {
         return ids.stream().filter(id -> !me.equals(creators.get(id))).toList();
     }
 
+    @Override
+    public List<Long> currentApproverCandidates(BizType type, long docId) {
+        firstLevelPerm(type);
+        ApprovalStep current = latestSteps(type, docId).stream()
+                .filter(s -> s.getStatus() == ApprovalStepStatus.CURRENT).findFirst().orElse(null);
+        if (current == null) {
+            return List.of();
+        }
+        Set<Long> ids = new java.util.LinkedHashSet<>();
+        if (current.getPerm() != null) {
+            ids.addAll(permissionService.userIdsWithPermission(current.getPerm()));
+        }
+        if (current.getRoleId() != null) {
+            ids.addAll(permissionService.userIdsInRole(current.getRoleId()));
+        }
+        if (current.getUserId() != null) {
+            ids.add(current.getUserId());
+        }
+        Long creator = creators(type, List.of(docId)).get(docId);
+        if (creator != null) {
+            ids.remove(creator);
+        }
+        return List.copyOf(ids);
+    }
+
     /** 这张单是不是 me 建的 */
     private boolean createdBy(BizType type, long docId, Long me) {
         return me != null && me.equals(creators(type, List.of(docId)).get(docId));
