@@ -312,7 +312,18 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(STYLE_STATUS).map(([k, v]
           </el-tab-pane>
 
           <el-tab-pane v-if="canSeePack" label="资料包" name="techpack" lazy>
-            <TechPackTab ref="techPack" :style-id="id" :style-code="s.code" :style-name="s.name" :style-image="s.image" :overview="tpOverview" @changed="loadOverview" />
+            <TechPackTab
+              ref="techPack"
+              :style-id="id"
+              :style-code="s.code"
+              :style-name="s.name"
+              :style-image="s.image"
+              :size-group-name="s.sizeGroupName"
+              :sku-count="skus.length"
+              :overview="tpOverview"
+              @changed="loadOverview"
+              @style-changed="refresh"
+            />
           </el-tab-pane>
 
           <el-tab-pane :label="`颜色尺码（${skus.length}）`" name="skus">

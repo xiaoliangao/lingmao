@@ -12,7 +12,8 @@ import { MAX_DESIGN_SOURCE_SIZE, MAX_UPLOAD_SIZE } from '@/utils/request'
 import { confirmRemove } from '@/views/basic/common'
 
 /**
- * 资料包的"工艺单"页签（docs/api/01 §4.3，RFC 011 §2，原型 TpFiles）：三组文件——工艺单、纸样和其他、导入的 BOM 表。
+ * 资料包工艺单页签里的「文件」区块（docs/api/01 §4.3 第 6 条，RFC 011 §2）：三组文件——导入的工艺单、纸样和其他、导入的 BOM 表。
+ * 工艺图（CRAFT_IMAGE）由同级组件 CraftImages 单独管理，不在这里显示。
  * v-model 是资料包表单里的 files（整版保存时一起发），这里只改数组：传上去的文件先放进来，点资料包的"保存"才挂到版本上。
  *
  *   <TechPackFiles v-model="draft.files" :pack-id="detail.id" :disabled="!editable" />
@@ -37,8 +38,11 @@ const isImage = (name: string) => ['jpg', 'jpeg', 'png', 'webp'].includes(ext(na
 /** 打版软件的纸样文件（甲方 11-18 答 Q48），和设计源文件一样最大 100MB */
 const PATTERN_TYPES = ['prj', 'plt']
 
+/** 只管文件这三组，CRAFT_IMAGE 工艺图由 CraftImages 单独画 */
+const FILE_GROUPS = PACK_FILE_GROUPS.filter((g) => g.category !== 'CRAFT_IMAGE')
+
 const groups = computed(() =>
-  PACK_FILE_GROUPS.map((g) => ({ ...g, files: model.value.filter((f) => f.category === g.category) }))
+  FILE_GROUPS.map((g) => ({ ...g, files: model.value.filter((f) => f.category === g.category) }))
     .filter((g) => g.category !== 'BOM_SOURCE' || g.files.length),
 )
 
@@ -86,9 +90,9 @@ async function uploadOne(category: PackFileCategory, raw: File) {
   }
 }
 
-/** 每组一块拖放区（"导入的 BOM 表"不能传，没有）；类型、大小、个数交给 beforeUpload 逐个查、逐个说 */
+/** 每组一块拖放区（"导入的 BOM 表"不能传，没有；工艺图在 CraftImages 里）；类型、大小、个数交给 beforeUpload 逐个查、逐个说 */
 const drops: Partial<Record<PackFileCategory, ReturnType<typeof useFileDrop>>> = Object.fromEntries(
-  PACK_FILE_GROUPS.filter((g) => g.category !== 'BOM_SOURCE').map((g) => [
+  FILE_GROUPS.filter((g) => g.category !== 'BOM_SOURCE').map((g) => [
     g.category,
     useFileDrop({
       disabled: () => !!props.disabled,
@@ -145,7 +149,7 @@ const loadPreview = () => techPackApi.preview(props.packId, previewFile.value!.i
       </div>
       <!-- 整组都能拖进来（drops），这里不再套 el-upload 的 drag 区，不然一次松手传两遍 -->
       <p v-if="!disabled && !g.files.length && g.category !== 'BOM_SOURCE'" class="dim empty drop-empty">
-        {{ g.category === 'CRAFT_SHEET' ? '还没有工艺单：把甲方的工艺单 Excel 拖到这里，或者点"上传"' : `还没有${g.label}，点"上传"或把文件拖到这里` }}
+        {{ g.category === 'CRAFT_SHEET' ? '还没有导入的工艺单：点上方「上传工艺单 Excel」会自动放进来，也可以直接把文件拖到这里' : `还没有${g.label}，点"上传"或把文件拖到这里` }}
       </p>
       <p v-else-if="!g.files.length" class="dim empty">{{ disabled ? `这一版没有${g.label}` : `还没有${g.label}` }}</p>
       <ul v-else class="list">

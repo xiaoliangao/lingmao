@@ -337,21 +337,57 @@ async function openHistory(node: ProductionNode) {
   }
 }
 
-// ---------- 工艺单：锁定版本上传的文件（导入的 BOM 表不列），发工厂就发它 ----------
+// ---------- 工艺单：锁定版本的工艺单导出（PDF / Excel，RFC 033）+ 上传的文件（导入的 BOM 表不列），发工厂就发它 ----------
 const canSeeCraft = computed(() => user.hasPerm('techpack:pack:list'))
 const craftVisible = ref(false)
 const craftLoading = ref(false)
 const craftFiles = ref<PackFile[]>([])
+const craftHasContent = ref(false)
+const craftExporting = ref<'pdf' | 'excel' | null>(null)
+const craftRequest = useLatestRequest()
+watch(craftVisible, (visible) => { if (!visible) craftRequest.cancel() })
 async function openCraft() {
   const d = detail.value
   if (!d) return
+  const read = craftRequest.begin()
   craftVisible.value = true
   craftLoading.value = true
   craftFiles.value = []
+  craftHasContent.value = false
   try {
-    craftFiles.value = (await techPackApi.files(d.techPackId)).filter((f) => f.category !== 'BOM_SOURCE')
+    const [filesRes, packRes] = await read.run(() =>
+      Promise.allSettled([
+        techPackApi.files(d.techPackId),
+        techPackApi.get(d.techPackId),
+      ]),
+    )
+    if (!read.current()) return
+    if (filesRes.status === 'fulfilled') {
+      craftFiles.value = filesRes.value.filter((f) => f.category !== 'BOM_SOURCE')
+    } else if (packRes.status === 'fulfilled') {
+      craftFiles.value = packRes.value.files.filter((f) => f.category !== 'BOM_SOURCE')
+    }
+    if (packRes.status === 'fulfilled') {
+      const c = packRes.value.craft
+      craftHasContent.value = !!c && (
+        c.sizeChart.length > 0
+        || c.texts.some((t) => t.content.trim().length > 0)
+        || !!c.packingMode
+      )
+    }
   } finally {
-    craftLoading.value = false
+    if (read.current()) craftLoading.value = false
+  }
+}
+async function downloadCraft(kind: 'pdf' | 'excel') {
+  const d = detail.value
+  if (!d || craftExporting.value) return
+  craftExporting.value = kind
+  try {
+    if (kind === 'pdf') await techPackApi.craftPdf(d.techPackId)
+    else await techPackApi.craftExcel(d.techPackId)
+  } finally {
+    craftExporting.value = null
   }
 }
 const craftGroupLabel = (f: PackFile) => PACK_FILE_GROUPS.find((g) => g.category === f.category)?.label ?? ''
@@ -982,9 +1018,17 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
 
       <el-dialog v-model="craftVisible" title="工艺单" width="520px">
         <div v-loading="craftLoading">
-          <p class="small dim">资料包生产 V{{ detail.techPackVersion }}上传的文件，下载以后发给工厂。</p>
-          <p v-if="!craftLoading && !craftFiles.length" class="dim">这一版资料包没有传工艺单：到款式的资料包里传</p>
-          <ul v-else class="craft-files">
+          <p class="small dim">资料包生产 V{{ detail.techPackVersion }}的工艺单和文件，下载以后发给工厂。</p>
+          <div v-if="craftHasContent" class="craft-exports">
+            <el-button type="primary" size="small" icon="Download" :loading="craftExporting === 'pdf'" @click="downloadCraft('pdf')">
+              下载工艺单 PDF
+            </el-button>
+            <el-button size="small" icon="Download" :loading="craftExporting === 'excel'" @click="downloadCraft('excel')">
+              下载工艺单 Excel
+            </el-button>
+          </div>
+          <p v-if="!craftLoading && !craftHasContent && !craftFiles.length" class="dim">这一版资料包没有工艺单：到款式的资料包里填或传</p>
+          <ul v-else-if="craftFiles.length" class="craft-files">
             <li v-for="f in craftFiles" :key="f.id">
               <span class="dim small">{{ craftGroupLabel(f) }}</span>
               <span class="craft-name" :title="f.name">{{ f.name }}</span>
@@ -1265,6 +1309,13 @@ const LOG_STATUSES = Object.fromEntries(Object.entries(PRODUCTION_STATUS).map(([
 :deep(.el-table__row.clickable) {
   cursor: pointer;
 }
+.craft-exports {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-top: 10px;
+}
+
 .craft-files {
   display: flex;
   flex-direction: column;

@@ -12,6 +12,7 @@ import DocLogList from '@/components/DocLogList.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import { reloadOnConflict, showSilentError } from '@/components/doc/docUtils'
+import { showBizError } from '@/composables/useBizError'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
@@ -29,6 +30,7 @@ import {
   type CostItemForm,
   type CostMode,
   type CostRow,
+  type CraftForm,
   type PackFileForm,
   type PublishProblem,
   type TechPackAction,
@@ -65,7 +67,8 @@ import {
   sumRowsCostCents,
   type BomInlineField,
 } from './bomTable'
-import TechPackFiles from './TechPackFiles.vue'
+import CraftTab from './CraftTab.vue'
+import { hydrateCraftDraft, prepareCraftForm, type CraftDraft } from './craftRuns'
 
 /**
  * 款式详情的"资料包"页签（docs/api/01 §1.1、§4，原型 TechPack）：版本条、版本信息、三个子页签（物料清单、工艺单、核价）+ 操作记录。
@@ -88,11 +91,14 @@ const props = defineProps<{
   styleCode: string
   styleName: string
   styleImage?: FileVO | null
+  sizeGroupName?: string
+  skuCount?: number
   overview: TechPackOverview | null
 }>()
 
 const emit = defineEmits<{
   changed: []
+  styleChanged: []
 }>()
 
 const route = useRoute()
@@ -122,18 +128,40 @@ const inspectedBomId = ref<string | null>(null)
 const inspectedBom = computed(() => draft.bomItems.find((row) => row.id === inspectedBomId.value) ?? null)
 const inspectedSkus = computed(() => (inspectedBom.value?.skus ?? []).filter((sku) => bomView.value !== 'color' || sku.colorId == null || sku.colorId === viewColorId.value))
 
+let craftRowKeySeq = 0
+const nextCraftRowKey = () => `cr-${++craftRowKeySeq}`
+const craftTabRef = ref<InstanceType<typeof CraftTab>>()
+
 /** 子页签共用的表单（草稿能改的部分） */
 const draft = reactive({
   versionNote: '',
   utilPct: null as number | null,
   bomItems: [] as BomItem[],
   files: [] as PackFileForm[],
+  craft: hydrateCraftDraft(null, nextCraftRowKey) as CraftDraft,
   costMode: 'OUTSOURCE' as CostMode,
   buyPrice: null as number | null | undefined,
   laborPrice: null as number | null | undefined,
   laborNote: '',
   costItems: [] as CostItemForm[],
 })
+
+/** 尺寸表/本次导入工艺单之外的已保存快照，用于在换尺码组前判断是否有其他未保存修改（01 §4.3） */
+const savedOtherSnapshot = ref('')
+function otherSnapshotOf() {
+  return JSON.stringify({
+    versionNote: draft.versionNote,
+    utilPct: draft.utilPct,
+    bomItems: draft.bomItems,
+    nonCraftSheetFiles: draft.files.filter((f) => f.category !== 'CRAFT_SHEET'),
+    costMode: draft.costMode,
+    buyPrice: draft.buyPrice,
+    laborPrice: draft.laborPrice,
+    laborNote: draft.laborNote,
+    costItems: draft.costItems,
+  })
+}
+const hasOtherUnsavedChanges = () => otherSnapshotOf() !== savedOtherSnapshot.value
 
 const editable = computed(() => detail.value?.actions.includes('edit') ?? false)
 const { ownerOf: bomOwnerOf, canFill: canFillBom, canFillAny: canFillBomAny, pickParams: bomPickParams } = useBomOwner()
@@ -189,11 +217,14 @@ function hydrateDraft(d: TechPackDetail) {
   draft.utilPct = d.utilPct
   draft.bomItems = cloneData(d.bomItems)
   draft.files = d.files.map((f) => ({ ...f }))
+  draft.craft = hydrateCraftDraft(d.craft, nextCraftRowKey)
   draft.costMode = 'OUTSOURCE'
   draft.buyPrice = null
   draft.laborPrice = null
   draft.laborNote = ''
   draft.costItems = []
+  savedOtherSnapshot.value = otherSnapshotOf()
+  craftTabRef.value?.resetImportSession()
   guard.markSaved()
 }
 
@@ -220,7 +251,10 @@ async function loadCost(packId: string, colorId?: string) {
       draft.laborNote = result.laborNote ?? ''
       draft.costItems = result.otherItems.map((it) => ({ name: it.name, amount: it.amount, remark: it.remark }))
       costDraftPackId.value = packId
-      if (!wasDirty) guard.markSaved()
+      if (!wasDirty) {
+        savedOtherSnapshot.value = otherSnapshotOf()
+        guard.markSaved()
+      }
     }
     costState.value = 'ready'
   } catch {
@@ -238,11 +272,13 @@ let loadedPackRead: ReturnType<typeof packRequest.begin> | undefined
 const publishCheck = ref<PublishProblem[] | null>(null)
 const PROBLEMS_SHOWN = 5
 const showAllProblems = ref(false)
+const showAllReminders = ref(false)
 let checkSeq = 0
 async function loadPublishCheck(d: TechPackDetail) {
   const seq = ++checkSeq
   publishCheck.value = null
   showAllProblems.value = false
+  showAllReminders.value = false
   if (d.status !== 'DRAFT' || !d.actions.includes('publish')) return
   try {
     const problems = await techPackApi.publishCheck(d.id, { silent: true })
@@ -251,13 +287,23 @@ async function loadPublishCheck(d: TechPackDetail) {
     // 只是提前提醒，查不到就不出；点生效时后端照样查
   }
 }
-const shownProblems = computed(() => (showAllProblems.value ? publishCheck.value ?? [] : (publishCheck.value ?? []).slice(0, PROBLEMS_SHOWN)))
+const blockingProblems = computed(() => (publishCheck.value ?? []).filter((p) => p.blocking !== false))
+const reminderProblems = computed(() => (publishCheck.value ?? []).filter((p) => p.blocking === false))
+const shownBlocking = computed(() => (showAllProblems.value ? blockingProblems.value : blockingProblems.value.slice(0, PROBLEMS_SHOWN)))
+const shownReminders = computed(() => (showAllReminders.value ? reminderProblems.value : reminderProblems.value.slice(0, PROBLEMS_SHOWN)))
 /** 改了没保存：行号可能和页面上的对不上，只列不跳 */
-const problemRowItem = (p: PublishProblem) => (p.row > 0 && !guard.dirty.value ? bomOrdered.value[p.row - 1] : undefined)
+const problemRowItem = (p: PublishProblem, ignoreDirty = false) =>
+  (p.kind !== 'SIZE_CHART' && p.kind !== 'CRAFT_TEXT' && p.row > 0 && (ignoreDirty || !guard.dirty.value) ? bomOrdered.value[p.row - 1] : undefined)
 function problemText(p: PublishProblem) {
-  if (p.row <= 0) return p.message
+  if (p.kind === 'SIZE_CHART' || p.kind === 'CRAFT_TEXT' || p.row <= 0) return p.message
   const item = problemRowItem(p)
   return item ? `第 ${p.row} 行 ${item.materialName}：${p.message}` : `第 ${p.row} 行：${p.message}`
+}
+function canJumpProblem(p: PublishProblem, ignoreDirty = false): boolean {
+  if (!ignoreDirty && guard.dirty.value) return false
+  if (p.kind === 'SIZE_CHART') return true
+  if (p.kind === 'CRAFT_TEXT') return !!p.section
+  return !!problemRowItem(p, ignoreDirty)
 }
 const tpRoot = ref<HTMLElement>()
 /**
@@ -277,8 +323,20 @@ async function flashRows(ids: string[], scrollFirst = false) {
     tpRoot.value?.querySelector(`.bom-row-${CSS.escape(ids[0])}`)?.scrollIntoView({ block: 'center', behavior: 'smooth' })
   }
 }
-async function gotoProblem(p: PublishProblem) {
-  const item = problemRowItem(p)
+async function gotoProblem(p: PublishProblem, ignoreDirty = false) {
+  if (p.kind === 'SIZE_CHART') {
+    subTab.value = 'files'
+    await nextTick()
+    await craftTabRef.value?.focusSizeChart(p.size)
+    return
+  }
+  if (p.kind === 'CRAFT_TEXT' && p.section) {
+    subTab.value = 'files'
+    await nextTick()
+    await craftTabRef.value?.focusSection(p.section)
+    return
+  }
+  const item = problemRowItem(p, ignoreDirty)
   if (!item) return
   subTab.value = 'bom'
   bomView.value = 'bom'
@@ -290,7 +348,8 @@ function bomSpanMethod({ row, column }: { row: BomItem; column: { columnKey?: st
   return colorColumnSpan(row, column.columnKey, detail.value?.colors ?? [])
 }
 
-async function loadPack(packId: string) {
+/** keepView：页面不清空（详情先留着，工艺单页签不卸载）。换尺码组以后重取用：工艺单页签接着要用同一份文件再认一遍 */
+async function loadPack(packId: string, opts: { keepView?: boolean } = {}) {
   const read = packRequest.begin()
   costRequest.cancel()
   const current = ++loadSeq
@@ -303,7 +362,7 @@ async function loadPack(packId: string) {
   editingCell.value = null
   openMenuRowId.value = null
   loading.value = true
-  detail.value = null
+  if (!opts.keepView) detail.value = null
   try {
     const d = await read.run(() => techPackApi.get(packId))
     if (!read.current()) return
@@ -417,7 +476,7 @@ async function revisePack() {
   await gotoNew(newId, `修订出 ${packName({ version: detail.value.version + 1 })}，物料清单、工艺单、核价都带过来了，改完点「生效」`)
 }
 
-function buildSaveForm(): TechPackSaveForm {
+function buildSaveForm(craftForm: CraftForm): TechPackSaveForm {
   const d = detail.value!
   return {
     versionLock: d.versionLock,
@@ -442,8 +501,7 @@ function buildSaveForm(): TechPackSaveForm {
       skus: b.skus.map((sk) => ({ colorId: sk.colorId, sizeCode: sk.sizeCode, materialSkuId: sk.materialSkuId, refPrice: sk.refPrice })),
     })),
     files: draft.files,
-    // 工艺单（RFC 033）页面接上之前不动
-    craft: null,
+    craft: craftForm,
     // 未载入核价时不构造它；无权限时请求层完全省略 cost，服务器保留既有值。
     cost: canSeeCost.value && costDraftPackId.value === d.id
       ? {
@@ -461,10 +519,16 @@ function buildSaveForm(): TechPackSaveForm {
 async function saveDraft(toast = true): Promise<number | null> {
   const d = detail.value
   if (!d || saving.value) return null
+  const craftPrepared = prepareCraftForm(draft.craft, d.sizes)
+  if (!craftPrepared.ok) {
+    ElMessage.error(craftPrepared.errors[0]!)
+    subTab.value = 'files'
+    return null
+  }
   saving.value = true
   try {
     if (!(await guard.waitForUploads())) return null
-    const lock = await techPackApi.save(d.id, buildSaveForm())
+    const lock = await techPackApi.save(d.id, buildSaveForm(craftPrepared.form))
     guard.markSaved()
     if (toast) ElMessage.success(`${packName(d)} 已保存`)
     // 重新取一次：单件成本、核价以后端算的为准
@@ -479,6 +543,16 @@ async function saveDraft(toast = true): Promise<number | null> {
   } finally {
     saving.value = false
   }
+}
+
+async function saveBeforeExport(): Promise<boolean> {
+  return (await saveDraft()) !== null
+}
+
+async function reloadAfterSwitchSizeGroup(): Promise<void> {
+  const id = detail.value?.id
+  if (id) await loadPack(id, { keepView: true })
+  emit('styleChanged')
 }
 
 /** 纸样的文件（地址去掉签名）：修订带过来的是同一份文件，地址一样 */
@@ -496,33 +570,71 @@ async function samePatternAs(d: TechPackDetail): Promise<string | null> {
 
 /**
  * 生效：有没保存的修改先存。检查没过的一次列全（1000 + PublishProblem[]，弹清单）。
- * 不拦、问一句的：没有工艺单（RFC 011 §2.1）、辅料还没填、纸样和上一版一样（RFC 012 §3.3、§2.6）
+ * 不拦、只提醒的：工艺单的提醒（RFC 033 §3.4，点链接直接跳过去）、辅料还没填、纸样和上一版一样（RFC 012 §3.3、§2.6）；
+ * 不再单独问"还没有工艺单"
  */
 async function publishPack() {
-  const d = detail.value
+  let d = detail.value
   if (!d) return
-  const noCraft = !draft.files.some((f) => f.category === 'CRAFT_SHEET')
-  const notes: string[] = []
-  if (noCraft) notes.push('还没有工艺单，发工厂时没有文件可发。')
-  if (!draft.bomItems.some((b) => bomOwnerOf(b.materialType) === 'PROD')) notes.push('辅料（生产填）还没填。生效以后要补得修订。')
-  const samePattern = await samePatternAs(d)
-  if (samePattern) notes.push(`纸样和 ${samePattern} 是同一份文件，版型没改过吗？`)
-  if (notes.length) {
-    try {
-      await ElMessageBox.confirm(h('div', notes.map((n) => h('p', n))), `生效 ${packName(d)}`, {
-        confirmButtonText: '还是生效',
-        cancelButtonText: noCraft ? '先去传工艺单' : '先不生效',
-      })
-    } catch {
-      if (noCraft) subTab.value = 'files'
-      return
-    }
-  }
   let lock: number | null = d.versionLock
   if (guard.dirty.value) {
     lock = await saveDraft(false)
     if (lock == null) return
+    d = detail.value
+    if (!d) return
+    try {
+      const fresh = await techPackApi.publishCheck(d.id, { silent: true })
+      if (detail.value?.id === d.id) publishCheck.value = fresh
+    } catch {
+      // 查不到提醒时直接继续生效
+    }
   }
+
+  const currentBlocking = blockingProblems.value
+  const currentReminders = reminderProblems.value
+  const extraNotes: string[] = []
+  if (!draft.bomItems.some((b) => bomOwnerOf(b.materialType) === 'PROD')) extraNotes.push('辅料（生产填）还没填。生效以后要补得修订。')
+  const samePattern = await samePatternAs(d)
+  if (samePattern) extraNotes.push(`纸样和 ${samePattern} 是同一份文件，版型没改过吗？`)
+
+  // 只剩提醒（没有拦生效的问题）时，确认框列出提醒和跳转链接，按钮"还是生效"
+  if (!currentBlocking.length && (currentReminders.length || extraNotes.length)) {
+    let jumped = false
+    const nodes = [
+      ...currentReminders.map((p) =>
+        h(
+          'p',
+          { style: 'margin: 0 0 6px' },
+          canJumpProblem(p, true)
+            ? h(
+                'button',
+                {
+                  type: 'button',
+                  style: 'padding:0;font:inherit;color:var(--lm-accent);cursor:pointer;background:none;border:0;text-align:left',
+                  onClick: () => {
+                    jumped = true
+                    ElMessageBox.close()
+                    void gotoProblem(p, true)
+                  },
+                },
+                problemText(p),
+              )
+            : problemText(p),
+        ),
+      ),
+      ...extraNotes.map((n) => h('p', { style: 'margin: 0 0 6px' }, n)),
+    ]
+    try {
+      await ElMessageBox.confirm(h('div', nodes), `生效 ${packName(d)}`, {
+        confirmButtonText: '还是生效',
+        cancelButtonText: '先不生效',
+      })
+    } catch {
+      return
+    }
+    if (jumped) return
+  }
+
   saving.value = true
   try {
     await techPackApi.publish(d.id, lock, { silent: true })
@@ -531,8 +643,12 @@ async function publishPack() {
     emit('changed')
   } catch (e) {
     if (!(e instanceof ApiError)) throw e
-    showSilentError(e)
-    if (Array.isArray(e.data) && e.data.every((p) => typeof (p as PublishProblem).message === 'string')) publishCheck.value = e.data as PublishProblem[]
+    const problems = Array.isArray(e.data) && e.data.length && e.data.every((p) => typeof (p as PublishProblem).message === 'string')
+      ? (e.data as PublishProblem[]) : null
+    // 清单只给人看"行 / 问题"：kind、blocking、size、section 是页面跳转用的，不当成列
+    if (problems) showBizError(e.code, e.message, problems.map((p) => ({ row: p.row, message: p.message })))
+    else showSilentError(e)
+    if (problems) publishCheck.value = problems
     reloadOnConflict(e, () => loadPack(d.id))
   } finally {
     saving.value = false
@@ -1243,8 +1359,8 @@ const costBlocks = computed(() =>
 /** 不计入的行写为什么（厂购含在加工价里、客供客户出） */
 const notCountedText = (row: CostRow) => (row.source === 'FACTORY' ? '含在加工价里' : '客户出')
 
-/** 工艺单页签上的个数（导入的 BOM 表不算） */
-const craftFileCount = computed(() => draft.files.filter((f) => f.category !== 'BOM_SOURCE').length)
+/** 工艺单页签上的个数：尺寸表的部位数（01 §4.3） */
+const craftPartCount = computed(() => draft.craft.sizeChart.filter((r) => r.part.trim()).length)
 
 // ---------- 操作记录 ----------
 const loadLogs = () => techPackApi.logs(activePackId.value!)
@@ -1317,23 +1433,56 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
           <span v-else-if="activeBrief?.versionNote" class="dim">说明：{{ activeBrief.versionNote }}</span>
         </div>
 
-        <div v-if="publishCheck && publishCheck.length" class="publish-check" data-testid="publish-check">
+        <div v-if="publishCheck && blockingProblems.length" class="publish-check" data-testid="publish-check">
           <div class="pc-head">
-            <strong>生效前还差 {{ publishCheck.length }} 处</strong>
+            <strong>生效前还差 {{ blockingProblems.length }} 处</strong>
             <span v-if="guard.dirty.value" class="dim">按上次保存的内容查的，改了的保存后再查</span>
-            <span v-else class="dim">点物料清单的那一条跳过去</span>
+            <span v-else class="dim">点那一条跳过去</span>
           </div>
           <ul class="pc-list">
-            <li v-for="(p, i) in shownProblems" :key="i">
-              <button v-if="problemRowItem(p)" type="button" class="link-btn" @click="gotoProblem(p)">{{ problemText(p) }}</button>
+            <li v-for="(p, i) in shownBlocking" :key="`b-${i}`">
+              <button v-if="canJumpProblem(p)" type="button" class="link-btn" @click="gotoProblem(p)">{{ problemText(p) }}</button>
               <span v-else>{{ problemText(p) }}</span>
             </li>
           </ul>
-          <button v-if="publishCheck.length > PROBLEMS_SHOWN" type="button" class="link-btn pc-more" @click="showAllProblems = !showAllProblems">
-            {{ showAllProblems ? '收起' : `还有 ${publishCheck.length - PROBLEMS_SHOWN} 处，展开` }}
+          <button v-if="blockingProblems.length > PROBLEMS_SHOWN" type="button" class="link-btn pc-more" @click="showAllProblems = !showAllProblems">
+            {{ showAllProblems ? '收起' : `还有 ${blockingProblems.length - PROBLEMS_SHOWN} 处，展开` }}
           </button>
+
+          <div v-if="reminderProblems.length" class="pc-rem-sub">
+            <div class="pc-head">
+              <strong>另外 {{ reminderProblems.length }} 条提醒，不影响生效</strong>
+            </div>
+            <ul class="pc-list">
+              <li v-for="(p, i) in shownReminders" :key="`r-${i}`">
+                <button v-if="canJumpProblem(p)" type="button" class="link-btn" @click="gotoProblem(p)">{{ problemText(p) }}</button>
+                <span v-else>{{ problemText(p) }}</span>
+              </li>
+            </ul>
+            <button v-if="reminderProblems.length > PROBLEMS_SHOWN" type="button" class="link-btn pc-more" @click="showAllReminders = !showAllReminders">
+              {{ showAllReminders ? '收起' : `还有 ${reminderProblems.length - PROBLEMS_SHOWN} 条，展开` }}
+            </button>
+          </div>
         </div>
-        <p v-else-if="publishCheck" class="publish-ok" data-testid="publish-ok">生效前检查都过了<template v-if="guard.dirty.value">（按上次保存的内容）</template></p>
+        <template v-else-if="publishCheck">
+          <p class="publish-ok" data-testid="publish-ok">生效前检查都过了<template v-if="guard.dirty.value">（按上次保存的内容）</template></p>
+          <div v-if="reminderProblems.length" class="publish-reminders" data-testid="publish-reminders">
+            <div class="pc-head">
+              <strong>另外 {{ reminderProblems.length }} 条提醒，不影响生效</strong>
+              <span v-if="guard.dirty.value" class="dim">按上次保存的内容查的，改了的保存后再查</span>
+              <span v-else class="dim">点那一条跳过去</span>
+            </div>
+            <ul class="pc-list">
+              <li v-for="(p, i) in shownReminders" :key="`r-${i}`">
+                <button v-if="canJumpProblem(p)" type="button" class="link-btn" @click="gotoProblem(p)">{{ problemText(p) }}</button>
+                <span v-else>{{ problemText(p) }}</span>
+              </li>
+            </ul>
+            <button v-if="reminderProblems.length > PROBLEMS_SHOWN" type="button" class="link-btn pc-more" @click="showAllReminders = !showAllReminders">
+              {{ showAllReminders ? '收起' : `还有 ${reminderProblems.length - PROBLEMS_SHOWN} 条，展开` }}
+            </button>
+          </div>
+        </template>
 
         <el-tabs v-model="subTab" :inert="saving || loading">
           <!-- 物料清单 -->
@@ -1665,9 +1814,26 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
             </el-table>
           </el-tab-pane>
 
-          <!-- 工艺单（上传的文件，RFC 011） -->
-          <el-tab-pane :label="`工艺单（${craftFileCount}）`" name="files">
-            <TechPackFiles v-model="draft.files" :pack-id="detail.id" :disabled="!editable" />
+          <!-- 工艺单（RFC 033：尺寸表、工艺图、工艺说明、文件） -->
+          <el-tab-pane :label="`工艺单（${craftPartCount}）`" name="files">
+            <CraftTab
+              ref="craftTabRef"
+              v-model:craft="draft.craft"
+              v-model:files="draft.files"
+              :pack-id="detail.id"
+              :style-id="styleId"
+              :sizes="detail.sizes"
+              :base-size="detail.baseSize"
+              :size-group-name="sizeGroupName"
+              :sku-count="skuCount"
+              :status="detail.status"
+              :standard-time="detail.craft?.standardTime ?? null"
+              :disabled="!editable"
+              :dirty="guard.dirty.value"
+              :has-other-unsaved="hasOtherUnsavedChanges"
+              :save-before-action="saveBeforeExport"
+              :reload-after-switch-size-group="reloadAfterSwitchSizeGroup"
+            />
           </el-tab-pane>
 
           <!-- 核价（按上次保存的算） -->
@@ -2042,6 +2208,47 @@ const PILL_STATUS: Record<TechPackBrief['status'], string> = { DRAFT: '草稿', 
   margin: 0;
   font-size: 12.5px;
   color: var(--lm-done-text);
+}
+
+.pc-rem-sub {
+  padding-top: 8px;
+  margin-top: 8px;
+  color: var(--lm-ink-2);
+  border-top: 1px solid var(--lm-pending-line);
+}
+
+.publish-reminders {
+  padding: 8px 12px;
+  font-size: 13px;
+  color: var(--lm-ink-2);
+  background: var(--lm-subtle);
+  border: 1px solid var(--lm-line-soft);
+  border-radius: var(--lm-radius);
+}
+
+.publish-reminders .pc-head {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  align-items: baseline;
+}
+
+.publish-reminders .pc-list {
+  padding-left: 18px;
+  margin: 6px 0 0;
+  color: var(--lm-ink);
+}
+
+.publish-reminders .pc-list li + li {
+  margin-top: 2px;
+}
+
+.publish-reminders .link-btn {
+  text-align: left;
+}
+
+.publish-reminders .pc-more {
+  margin-top: 4px;
 }
 
 :deep(.el-table__row.bom-flash > td.el-table__cell) {
