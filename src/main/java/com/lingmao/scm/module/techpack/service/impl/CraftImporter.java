@@ -77,13 +77,7 @@ public class CraftImporter {
             vo.setTable(pick);
             vo.setDirection(best.vertical() ? "V" : "H");
             notes.add(new Note("ok", "尺寸表在「" + best.sheet() + "」这一页：" + best.where()));
-            for (int i = 0; i < all.size(); i++) {
-                if (i != pick) {
-                    notes.add(new Note("info", "还有一张：" + vo.getTables().get(i).getWhere()
-                            + (vo.getTables().get(i).getCode() == null ? "" : "（" + vo.getTables().get(i).getCode() + "）")
-                            + "。默认用页上第一张"));
-                }
-            }
+            // 别的几张不写进 notes：页面照 tables 一张一行列出来，带"换成这张"
             sizeChart(vo, best, target, notes);
         }
         if (vo.getCode() != null && target.styleCode() != null && !vo.getCode().equalsIgnoreCase(target.styleCode())) {

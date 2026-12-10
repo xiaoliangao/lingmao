@@ -189,7 +189,8 @@ class CraftImporterTest {
         assertThat(first.getTable()).isZero();
         assertThat(first.getCode()).isEqualTo("TS301");
         assertThat(first.getSizeGroup().getSizes()).containsExactly("S", "M", "L");
-        assertThat(first.getNotes()).extracting(CraftImportVO.Note::getText).anyMatch(t -> t.startsWith("还有一张：") && t.contains("TS302"));
+        // 另一张只在 tables 里（页面一张一行、带"换成这张"），notes 不重复写
+        assertThat(first.getNotes()).extracting(CraftImportVO.Note::getText).noneMatch(t -> t.contains("TS302"));
 
         CraftImportVO second = importer.parse(wb, "x.xlsx", 1, target, NO_STANDARD);
         assertThat(second.getTable()).isEqualTo(1);
