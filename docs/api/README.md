@@ -190,7 +190,7 @@
   - `POST /api/auth/dingtalk/code` → `{ code, expiresAt }`：6 位数字，10 分钟，每人同时一个（再要一个旧的作废）。机器人没开 1000。本人在钉钉里私聊把数字发给机器人就绑上；对话框每 3 秒 `GET` 一次看绑好没有。
   - `DELETE /api/auth/dingtalk`：解绑（不管怎么对上的都清掉；以后发通知时可能又按名字对上，但机器人不再认）。
 - `GET /api/auth/me` 的 `features.dingtalkBind`：机器人开着、钉钉配好了、不是工厂账号也不是要先改密码的账号，头像菜单才出"绑定钉钉"。
-- **管理后台 › 消息推送**（超级管理员）：`GET /api/admin/notify/robot` → `RobotSettings { enabled, cardTemplateId, configured, state, error, since, lastMessageAt, confirmedCount }`，`state`：`OFF` / `CONNECTING` / `CONNECTED` / `ERROR`；`PUT /api/admin/notify/robot` 收 `{ enabled, cardTemplateId }`（模板 ID 只有字母、数字、点、横线，最多 100 个字，空串是不用卡片）。
+- **管理后台 › 消息推送**（超级管理员）：`GET /api/admin/notify/robot` → `RobotSettings { enabled, cardTemplateId, configured, state, error, since, lastMessageAt, confirmedCount }`，`state`：`OFF` / `CONNECTING` / `CONNECTED` / `ERROR`；`PUT /api/admin/notify/robot` 收 `{ enabled, cardTemplateId }`（模板 ID 只有字母、数字、点、下划线、横线，最多 100 个字，空串是不用卡片）。
 - 消息种类（`NotifyEvent`）多两种：`AUDIT_PENDING` 待你审核、`DOC_APPROVED` 审核通过，V81 默认开。账号列表的 `bind` 多一个 `CONFIRMED`。
 - 钉钉里能回的话、审单和问数怎么走，见 RFC 035 §3.3、§3.4；页面不用管。
 
