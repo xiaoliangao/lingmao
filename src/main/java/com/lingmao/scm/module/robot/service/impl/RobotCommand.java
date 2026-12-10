@@ -71,7 +71,10 @@ record RobotCommand(Kind kind, List<Integer> numbers, String text) {
         return new RobotCommand(kind, List.of(), null);
     }
 
-    /** 「1 3」「1,3」「1-3」→ [1, 3] / [1, 2, 3]；去重、按出现的顺序；超过 MAX_NUMBER 的不要 */
+    /**
+     * 「1 3」「1,3」「1-3」→ [1, 3] / [1, 2, 3]；去重、按出现的顺序。单个的编号原样留着（0、100 也留，由调用方说"清单里没有"），
+     * 范围只展开到 MAX_NUMBER
+     */
     private static List<Integer> numbers(String s) {
         List<Integer> out = new ArrayList<>();
         if (s == null) {
@@ -82,7 +85,11 @@ record RobotCommand(Kind kind, List<Integer> numbers, String text) {
             int from;
             int to;
             if (m.group(3) != null) {
-                from = to = toInt(m.group(3));
+                int n = toInt(m.group(3));
+                if (!out.contains(n)) {
+                    out.add(n);
+                }
+                continue;
             } else {
                 from = toInt(m.group(1));
                 to = toInt(m.group(2));
@@ -97,7 +104,7 @@ record RobotCommand(Kind kind, List<Integer> numbers, String text) {
     }
 
     private static int toInt(String digits) {
-        return digits.length() > 3 ? MAX_NUMBER + 1 : Integer.parseInt(digits);
+        return digits.length() > 6 ? 999_999 : Integer.parseInt(digits);
     }
 
     /** 全角数字、字母、空格、标点换成半角；去掉开头的 @机器人 */

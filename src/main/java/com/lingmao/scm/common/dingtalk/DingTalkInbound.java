@@ -10,4 +10,8 @@ public interface DingTalkInbound {
 
     /** message 是钉钉推来的机器人消息（conversationType、senderStaffId、senderNick、text.content、sessionWebhook……） */
     void onBotMessage(JsonNode message);
+
+    /** 同时在处理的太多，这一条不处理了：回一句话就行，要快 */
+    default void onBusy(JsonNode message) {
+    }
 }

@@ -4,6 +4,8 @@ import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.robot.dto.PendingDoc;
 import com.lingmao.scm.module.system.service.DingTalkSelfBindService;
+import com.lingmao.scm.security.JwtAuthFilter;
+import com.lingmao.scm.security.LoginUser;
 import com.lingmao.scm.security.RunAs;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -12,6 +14,9 @@ import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
 import org.mockito.junit.jupiter.MockitoSettings;
 import org.mockito.quality.Strictness;
+import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
+import org.springframework.security.core.authority.SimpleGrantedAuthority;
+import org.springframework.security.core.context.SecurityContextHolder;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
@@ -82,9 +87,31 @@ class RobotInboundTest {
     /** 规则：6 位数字交给绑定，钉钉号是钉钉推来的发消息的人；对不上把原因回给他 */
     @Test
     void bindCode() {
+        when(selfBind.confirmedUser("staff2")).thenReturn(null);
         when(selfBind.confirm("staff2", "张三", "123456")).thenThrow(new BizException("这个数字不对或者过期了"));
         inbound.onBotMessage(msg("1", "staff2", "123456"));
         verify(reply).text(HOOK, "这个数字不对或者过期了");
+    }
+
+    /** 规则：绑好了的人发 6 位数字不当绑定（不换账号、不耗次数）；没有助手权限的不去换令牌 */
+    @Test
+    void boundCodeAndAssistantPermission() {
+        inbound.onBotMessage(msg("1", "staff1", "654321"));
+        verify(reply).text(HOOK, RobotInbound.ALREADY_BOUND);
+        verify(selfBind, never()).confirm(anyString(), anyString(), anyString());
+
+        inbound.onBotMessage(msg("1", "staff1", "这周要交的订单"));
+        verify(reply).text(HOOK, RobotInbound.NO_ASSISTANT);
+        verify(assistant, never()).ask(anyLong(), anyString(), anyString(), anyString());
+
+        SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(new LoginUser(7L, null), null,
+                List.of(new SimpleGrantedAuthority(JwtAuthFilter.ASSISTANT_PERM))));
+        try {
+            inbound.onBotMessage(msg("1", "staff1", "这周要交的订单"));
+        } finally {
+            SecurityContextHolder.clearContext();
+        }
+        verify(assistant).ask(7L, "staff1", HOOK, "这周要交的订单");
     }
 
     /**

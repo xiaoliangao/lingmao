@@ -25,6 +25,11 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiPredicate;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -35,6 +40,7 @@ import java.util.stream.Stream;
  * 钉钉里问数（RFC 035 §3.4）：替本人换一张几分钟的助手令牌，调助手服务的 {@code POST /assistant/chat}，
  * 和网页上的助手同一条路（只读、AI 开关、助手权限、每天的次数、联系方式不发给模型）。
  * 助手的 SSE 转成钉钉 AI 卡片流式出字；卡片投不出去、半路出错就等答完用一整段 markdown 回。
+ * 出字中途的字（delta）助手没处理过，只当纯文字显示（{@link #plain}：拼不出链接、图片、HTML）；答完的全文（done）助手 sanitize 过，才当 markdown。
  * 回答里的站内链接换成系统外网地址开头的，没配外网地址只留文字。同一个人 30 分钟内接着上一个对话问
  */
 @Slf4j
@@ -47,7 +53,13 @@ class AssistantRelay {
     static final Duration MAX_WAIT = Duration.ofMinutes(5);
     /** 钉钉一条消息放不下太长的：超过就截断 */
     static final int MAX_CHARS = 6000;
-    private static final Pattern LINK = Pattern.compile("\\[([^\\]\\n]+)]\\((/[^)\\s]*)\\)");
+    private static final Pattern LINK = Pattern.compile("\\[([^\\]\\n]+)]\\((/(?!/)[^)\\s]*)\\)");
+    /** 和助手 sanitize 的 WEB_ADDRESS 一样（assistant/src/chat.ts） */
+    private static final Pattern WEB_ADDRESS =
+            Pattern.compile("\\b(?:(?:https?|ftp)://|www\\.)[^\\s，。；：！？、（）【】《》「」“”‘’\"'<>＜]+", Pattern.CASE_INSENSITIVE);
+    /** 到点叫停读 SSE 的线程（助手卡住不发东西、或者只发心跳时，读那一行不会自己返回） */
+    private static final ScheduledExecutorService ALARM =
+            Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("robot-assistant-alarm").daemon().factory());
 
     private final AuthService authService;
     private final DingTalkClient client;
@@ -87,11 +99,11 @@ class AssistantRelay {
             reply.text(webhook, e.getMessage());
             return;
         }
-        Card card = open(staffId);
-        if (card == null) {
-            reply.text(webhook, "收到，在查…");
-        }
         try {
+            Card card = open(staffId);
+            if (card == null) {
+                reply.text(webhook, "收到，在查…");
+            }
             Answer a = chat(userId, token.token(), question, card);
             String text = trim(links(a.text()));
             if (card == null || !card.finish(text)) {
@@ -163,6 +175,12 @@ class AssistantRelay {
         StringBuilder text = new StringBuilder();
         String[] done = {null, null};
         Instant until = clock.instant().plus(MAX_WAIT);
+        Thread reader = Thread.currentThread();
+        AtomicBoolean timedOut = new AtomicBoolean();
+        ScheduledFuture<?> alarm = ALARM.schedule(() -> {
+            timedOut.set(true);
+            reader.interrupt();
+        }, MAX_WAIT.toMillis(), TimeUnit.MILLISECONDS);
         try (Stream<String> lines = res.body()) {
             events(lines.iterator(), (event, data) -> {
                 switch (event) {
@@ -170,13 +188,13 @@ class AssistantRelay {
                     case "delta" -> {
                         text.append(data.path("text").asString(""));
                         if (card != null) {
-                            card.progress(links(text.toString()), false);
+                            card.progress(plain(text.toString()), false);
                         }
                     }
                     case "tool" -> {
-                        String label = data.path("label").asString("");
+                        String label = plain(data.path("label").asString(""));
                         if (card != null && "running".equals(data.path("status").asString("")) && !label.isEmpty()) {
-                            String head = text.isEmpty() ? "" : links(text.toString()) + "\n\n";
+                            String head = text.isEmpty() ? "" : plain(text.toString()) + "\n\n";
                             card.progress(head + "_正在查：" + label + "…_", true);
                         }
                     }
@@ -188,12 +206,20 @@ class AssistantRelay {
                 return done[0] == null && done[1] == null && clock.instant().isBefore(until);
             });
         } catch (UncheckedIOException e) {
-            done[1] = "连智能助手断了，稍后再问";
+            if (!timedOut.get()) {
+                done[1] = "连智能助手断了，稍后再问";
+            }
+        } finally {
+            alarm.cancel(false);
+            if (timedOut.get()) {
+                // 闹钟响过：把它留下的中断清掉，后面还要吊销令牌、回消息
+                Thread.interrupted();
+            }
         }
         if (done[0] != null) {
             return new Exchange(200, new Answer(true, done[0]));
         }
-        String partial = text.toString().strip();
+        String partial = plain(text.toString().strip());
         String why = done[1] != null ? done[1] : "答得太久了，换个问法或者缩小范围再问";
         return new Exchange(200, new Answer(false, partial.isEmpty() ? why : partial + "\n\n（" + why + "）"));
     }
@@ -246,6 +272,12 @@ class AssistantRelay {
         }
         m.appendTail(out);
         return out.toString();
+    }
+
+    /** 助手没处理过的字：方括号、尖括号换全角，网址去掉，拼不出任何链接、图片、HTML（和助手 sanitize 的第 2、3 步一样） */
+    static String plain(String text) {
+        String s = text.replace("[", "［").replace("]", "］").replace("<", "＜");
+        return WEB_ADDRESS.matcher(s).replaceAll("（外部链接已去掉）");
     }
 
     static String trim(String text) {
@@ -310,19 +342,25 @@ class AssistantRelay {
             }
         }
 
-        /** 推完最后的全文、标成完成；推不上返回 false */
+        /**
+         * 全文写进卡片、标成完成（和钉钉 SDK 的 AI 卡片一样：一次更新卡片数据，不再流式推）；推不上返回 false，
+         * 卡片标成失败（不留一张一直"在出字"的卡片），由调用方用 markdown 回
+         */
         boolean finish(String content) {
-            if (!alive) {
-                return false;
+            if (alive) {
+                try {
+                    client.updateCard(outTrackId, Map.of("flowStatus", DingTalkClient.CARD_FINISHED, DingTalkClient.CARD_CONTENT_KEY, content));
+                    return true;
+                } catch (RuntimeException e) {
+                    log.warn("dingtalk_robot_card_finish_failed {}", e.getMessage());
+                }
             }
             try {
-                client.streamCard(outTrackId, content, true);
-                client.updateCard(outTrackId, Map.of("flowStatus", DingTalkClient.CARD_FINISHED, DingTalkClient.CARD_CONTENT_KEY, content));
-                return true;
+                client.updateCard(outTrackId, Map.of("flowStatus", DingTalkClient.CARD_FAILED));
             } catch (RuntimeException e) {
-                log.warn("dingtalk_robot_card_finish_failed {}", e.getMessage());
-                return false;
+                log.warn("dingtalk_robot_card_fail_failed {}", e.getMessage());
             }
+            return false;
         }
     }
 }

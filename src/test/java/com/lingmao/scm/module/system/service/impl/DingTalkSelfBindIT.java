@@ -24,11 +24,11 @@ class DingTalkSelfBindIT {
     private JdbcTemplate jdbc;
 
     /**
-     * 规则：数字发对了记成 CONFIRMED、数字用过就删；同一个钉钉号换账号确认，原来那个解开；
-     * 别的账号按名字对上了这个钉钉号的也清掉；机器人按钉钉号认得出本人
+     * 规则：数字发对了记成 CONFIRMED、数字用过就删；别的账号按名字对上了这个钉钉号的清掉；机器人按钉钉号认得出本人。
+     * 已经确认给别的账号的钉钉号不让绑（数字还留着），解绑以后再发同一个数字就绑上
      */
     @Test
-    void confirmMovesAndClears() {
+    void confirmRefusesTakeoverUntilUnbound() {
         long a = user("a");
         long b = user("b");
         long c = user("c");
@@ -39,19 +39,19 @@ class DingTalkSelfBindIT {
         assertThat(code).matches("\\d{6}");
         DingTalkSelfBind.Confirmed first = bind.confirm(staff, "张三", code);
         assertThat(first.userId()).isEqualTo(a);
-        assertThat(first.movedFrom()).isNull();
         assertThat(row(a)).containsEntry("dingtalk_bind", "CONFIRMED").containsEntry("dingtalk_user_id", staff);
         assertThat(row(c).get("dingtalk_user_id")).isNull();
         assertThat(bind.confirmedUser(staff)).isEqualTo(a);
         assertThatThrownBy(() -> bind.confirm(staff, "张三", code)).isInstanceOf(BizException.class);
 
-        DingTalkSelfBind.Confirmed moved = bind.confirm(staff, "张三", bind.issue(b));
-        assertThat(moved.movedFrom()).isEqualTo(first.nickname());
-        assertThat(bind.confirmedUser(staff)).isEqualTo(b);
-        assertThat(row(a).get("dingtalk_user_id")).isNull();
+        String forB = bind.issue(b);
+        assertThatThrownBy(() -> bind.confirm(staff, "张三", forB)).isInstanceOf(BizException.class).hasMessageContaining("先回「解绑」");
+        assertThat(bind.confirmedUser(staff)).isEqualTo(a);
 
         assertThat(bind.unbindStaff(staff)).isEqualTo(1);
         assertThat(bind.confirmedUser(staff)).isNull();
+        assertThat(bind.confirm(staff, "张三", forB).userId()).isEqualTo(b);
+        assertThat(bind.confirmedUser(staff)).isEqualTo(b);
     }
 
     /** 规则：过期的数字不认；同一个人再拿一个，旧的作废；一个钉钉号不能确认给两个账号（部分唯一索引） */

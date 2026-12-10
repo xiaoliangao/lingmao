@@ -41,6 +41,8 @@ class RobotCommandTest {
     @Test
     void otherCommandsAndQuestions() {
         assertThat(RobotCommand.parse(" 012345 ")).isEqualTo(new RobotCommand(Kind.BIND, List.of(), "012345"));
+        // 清单外的编号留着，由回执说"清单里没有第 100 张"
+        assertThat(RobotCommand.parse("通过 0 100").numbers()).containsExactly(0, 100);
         assertThat(RobotCommand.parse("绑定 123456").text()).isEqualTo("123456");
         assertThat(RobotCommand.parse("待审").kind()).isEqualTo(Kind.PENDING);
         assertThat(RobotCommand.parse("待我审核").kind()).isEqualTo(Kind.PENDING);

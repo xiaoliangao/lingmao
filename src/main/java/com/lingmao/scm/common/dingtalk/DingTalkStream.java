@@ -34,8 +34,10 @@ import java.util.function.Consumer;
  * 不用对外开回调地址。只订机器人收消息一个主题。
  * <p>
  * 管理员开了机器人（{@link DingTalkRobotSwitch}）、钉钉参数配好了、有业务模块收消息（{@link DingTalkInbound}）才连；
- * 断了 5 秒起退避重连（最长 1 分钟）；开关、参数改了，半分钟内断开重连或者停下。3 分钟没收到钉钉任何东西（钉钉会定时发 ping）当断了。
- * 每一帧先回 ACK 再处理；同一条消息（msgId）钉钉重发的只处理一次。消息在虚拟线程里处理，同时最多 16 条，多的回不了就丢（只记日志）。
+ * 断了 5 秒起退避重连（最长 1 分钟），连上不到半分钟就断的也算断了、照样退避；开关、参数在管理后台改了马上断开重连或者停下（{@link #nudge()}），
+ * 别处改的半分钟内发现。3 分钟没收到钉钉任何东西（钉钉会定时发 ping）当断了。
+ * 每一帧先回 ACK 再处理；同一条消息（msgId）钉钉重发的只处理一次。消息在虚拟线程里处理，同时最多 16 条，
+ * 多的交给 {@link DingTalkInbound#onBusy}（回一句"人多，稍后再发"）。
  * 一个应用实例一条连接；部署包只有一个 app 容器，几个实例时钉钉每条消息只推给其中一条连接
  */
 @Component
@@ -47,6 +49,8 @@ public class DingTalkStream implements SmartLifecycle {
     private static final Duration IDLE = Duration.ofMinutes(3);
     private static final Duration MIN_BACKOFF = Duration.ofSeconds(5);
     private static final Duration MAX_BACKOFF = Duration.ofMinutes(1);
+    /** 连上不到这么久就断了的，下次连之前也要退避（防止钉钉一连上就断时一直重连） */
+    private static final Duration STABLE = Duration.ofSeconds(30);
     private static final int MAX_BUSY = 16;
     private static final int SEEN = 2000;
 
@@ -71,6 +75,8 @@ public class DingTalkStream implements SmartLifecycle {
     private volatile Thread loop;
     private volatile Connection current;
     private volatile Status status;
+    /** 管理后台改了开关、参数：连着的时候也马上看一遍 */
+    private volatile CompletableFuture<Void> recheck = new CompletableFuture<>();
 
     /**
      * 连接现在怎么样（管理后台显示）。state：OFF 没开（或没配好）/ CONNECTING 在连 / CONNECTED 连上了 / ERROR 没连上（error 是原因，过一会儿重试）。
@@ -94,8 +100,9 @@ public class DingTalkStream implements SmartLifecycle {
         return status;
     }
 
-    /** 开关、参数刚改过：不等半分钟，马上看一遍 */
+    /** 开关、参数刚改过：不等半分钟，马上看一遍（没连的时候叫醒等待，连着的时候叫醒 hold） */
     public void nudge() {
+        recheck.complete(null);
         synchronized (wake) {
             wake.notifyAll();
         }
@@ -120,6 +127,12 @@ public class DingTalkStream implements SmartLifecycle {
             t.interrupt();
         }
         workers.shutdown();
+        try {
+            // 在审的单、在吊销的助手令牌给几秒收尾，再让数据源关掉
+            workers.awaitTermination(5, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
     }
 
     @Override
@@ -163,13 +176,26 @@ public class DingTalkStream implements SmartLifecycle {
                 setStatus("CONNECTING", null);
                 URI uri = client.openStream(BOT_TOPIC);
                 Connection c = new Connection();
-                WebSocket ws = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
-                        .buildAsync(uri, c).get(15, TimeUnit.SECONDS);
-                c.socket = ws;
                 current = c;
+                CompletableFuture<WebSocket> opening = http.newWebSocketBuilder().connectTimeout(Duration.ofSeconds(10))
+                        .buildAsync(uri, c);
+                WebSocket ws;
+                try {
+                    ws = opening.get(15, TimeUnit.SECONDS);
+                } catch (InterruptedException | TimeoutException e) {
+                    // 停机或超时时还在握手：握手以后连上了也立刻断掉，不留一条没人管的连接
+                    opening.thenAccept(WebSocket::abort);
+                    current = null;
+                    throw e;
+                }
+                c.socket = ws;
+                if (!running) {
+                    c.abort();
+                    break;
+                }
                 setStatus("CONNECTED", null);
                 log.info("dingtalk_stream_connected");
-                backoff = MIN_BACKOFF;
+                Instant connectedAt = clock.instant();
                 String why = hold(c, owner);
                 current = null;
                 if (why != null) {
@@ -178,7 +204,12 @@ public class DingTalkStream implements SmartLifecycle {
                 if (!running) {
                     break;
                 }
-                continue;
+                if (Duration.between(connectedAt, clock.instant()).compareTo(STABLE) >= 0 || "开关或参数改了".equals(why)) {
+                    backoff = MIN_BACKOFF;
+                    continue;
+                }
+                // 连上没多久就断：照没连上处理，退避
+                setStatus("ERROR", "钉钉连上就断开了，稍后重连");
             } catch (DingTalkException e) {
                 setStatus("ERROR", e.getMessage());
             } catch (InterruptedException e) {
@@ -197,9 +228,15 @@ public class DingTalkStream implements SmartLifecycle {
     /** 连着，直到断开、开关参数变了、太久没动静；返回为什么断（正常停机是 null） */
     private String hold(Connection c, String owner) {
         while (running) {
+            CompletableFuture<Void> nudged = recheck;
             try {
-                c.closed.get(CHECK.toMillis(), TimeUnit.MILLISECONDS);
-                return "钉钉断开了连接";
+                CompletableFuture.anyOf(c.closed, nudged).get(CHECK.toMillis(), TimeUnit.MILLISECONDS);
+                if (c.closed.isDone()) {
+                    c.closed.join();
+                    return "钉钉断开了连接";
+                }
+                // 管理后台刚改过：换一个新的再等，下面照常检查一遍
+                recheck = new CompletableFuture<>();
             } catch (TimeoutException e) {
                 // 照常检查一遍
             } catch (InterruptedException e) {
@@ -310,7 +347,15 @@ public class DingTalkStream implements SmartLifecycle {
             return;
         }
         if (!busy.tryAcquire()) {
-            log.warn("dingtalk_stream_busy dropped");
+            log.warn("dingtalk_stream_busy");
+            // 已经回了 ACK，钉钉不会重发：至少告诉他一声
+            Thread.ofVirtual().start(() -> {
+                try {
+                    target.onBusy(message);
+                } catch (RuntimeException e) {
+                    log.warn("dingtalk_robot_busy_reply_failed {}", e.getClass().getSimpleName());
+                }
+            });
             return;
         }
         try {
@@ -337,6 +382,8 @@ public class DingTalkStream implements SmartLifecycle {
 
         @Override
         public void onOpen(WebSocket webSocket) {
+            // 握手一完成就记下：buildAsync 还没返回时就来 disconnect，也能关得掉
+            socket = webSocket;
             webSocket.request(1);
         }
 
@@ -393,15 +440,25 @@ public class DingTalkStream implements SmartLifecycle {
             }
         }
 
+        /** 先发关闭帧（最多等 2 秒，和正在发的 ACK 错开），不管成不成都掐断 */
         void close() {
             WebSocket ws = socket;
-            if (ws != null && !ws.isOutputClosed()) {
-                ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye");
+            try {
+                if (ws != null && !ws.isOutputClosed()) {
+                    synchronized (this) {
+                        ws.sendClose(WebSocket.NORMAL_CLOSURE, "bye").get(2, TimeUnit.SECONDS);
+                    }
+                }
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+            } catch (Exception e) {
+                // 发不出去就直接掐断
+            } finally {
+                if (ws != null) {
+                    ws.abort();
+                }
+                closed.complete(null);
             }
-            if (ws != null) {
-                ws.abort();
-            }
-            closed.complete(null);
         }
 
         void abort() {

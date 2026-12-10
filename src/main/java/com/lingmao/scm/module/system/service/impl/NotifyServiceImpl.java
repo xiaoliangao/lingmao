@@ -41,7 +41,7 @@ import java.util.Set;
 public class NotifyServiceImpl implements NotifyService {
 
     static final String KIND = "DINGTALK_MESSAGE";
-    /** sys_config 里推哪几种：NotifyEvent 名字的 JSON 数组；没有这一行按甲方选的两种 */
+    /** sys_config 里推哪几种：NotifyEvent 名字的 JSON 数组；没有这一行全推 */
     static final String EVENTS_KEY = "notify.events";
     private static final Set<NotifyEvent> DEFAULT_EVENTS = EnumSet.allOf(NotifyEvent.class);
 
@@ -76,6 +76,16 @@ public class NotifyServiceImpl implements NotifyService {
         this.namespace = namespace;
         this.json = json;
         this.publicUrl = publicUrl.strip().replaceAll("/+$", "");
+    }
+
+    @Override
+    public List<Long> onDingTalk(List<Long> userIds) {
+        if (userIds.isEmpty()) {
+            return List.of();
+        }
+        String marks = String.join(", ", java.util.Collections.nCopies(userIds.size(), "?"));
+        return jdbc.queryForList("SELECT id FROM sys_user WHERE dingtalk_user_id IS NOT NULL AND " + DingTalkRecipients.REACHABLE
+                + " AND id IN (" + marks + ")", Long.class, userIds.toArray());
     }
 
     @Override

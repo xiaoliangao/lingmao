@@ -89,7 +89,9 @@ public class NotifyController {
     @PreAuthorize("@superAdmin.check(authentication)")
     @OperLog(module = "消息推送", action = "改钉钉参数")
     public R<DingTalkConfigVO> saveDingTalk(@Valid @RequestBody DingTalkConfigReq req, @AuthenticationPrincipal LoginUser loginUser) {
-        return R.ok(notifyService.saveDingTalk(req, loginUser.userId()));
+        DingTalkConfigVO saved = notifyService.saveDingTalk(req, loginUser.userId());
+        robotService.settingsChanged();
+        return R.ok(saved);
     }
 
     @Operation(summary = "钉钉机器人：开关、AI 卡片模板、连接状态、本人确认绑定了几个人（只给超级管理员，RFC 035 §3.6）")
@@ -112,7 +114,9 @@ public class NotifyController {
     @PreAuthorize("@superAdmin.check(authentication)")
     @OperLog(module = "消息推送", action = "清钉钉参数")
     public R<DingTalkConfigVO> clearDingTalk() {
-        return R.ok(notifyService.clearDingTalk());
+        DingTalkConfigVO cleared = notifyService.clearDingTalk();
+        robotService.settingsChanged();
+        return R.ok(cleared);
     }
 
     @Operation(summary = "给自己发一条测试消息（只给超级管理员）：当场发，不通的报钉钉的原话（1000）")

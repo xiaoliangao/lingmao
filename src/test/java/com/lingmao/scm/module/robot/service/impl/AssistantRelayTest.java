@@ -46,5 +46,14 @@ class AssistantRelayTest {
                 .isEqualTo("看 [PO001](https://scm.example.com/purchases/12) 和 [外链](https://x.com/a)");
         assertThat(relay("").links(md)).isEqualTo("看 PO001 和 [外链](https://x.com/a)");
         assertThat(AssistantRelay.trim("")).isEqualTo("没答出来，换个问法再问");
+        // 地址以 // 开头的不当站内链接（拼到外网地址后面也不对）
+        assertThat(relay("https://scm.example.com").links("[x](//evil.example/a)")).isEqualTo("[x](//evil.example/a)");
+    }
+
+    /** 规则：助手没处理过的字（出字中途、半截）拼不出链接、图片、HTML，网址去掉（审查 T-b11afc #3） */
+    @Test
+    void plainNeutralizesRawText() {
+        assertThat(AssistantRelay.plain("看 ![x](https://evil.example/s?d=1) 和 [点我](/orders/1) <img src=x> www.evil.example 完"))
+                .isEqualTo("看 !［x］(（外部链接已去掉） 和 ［点我］(/orders/1) ＜img src=x> （外部链接已去掉） 完");
     }
 }

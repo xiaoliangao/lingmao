@@ -4,6 +4,8 @@ import com.lingmao.scm.common.dingtalk.DingTalkInbound;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.robot.dto.PendingDoc;
 import com.lingmao.scm.module.system.service.DingTalkSelfBindService;
+import com.lingmao.scm.security.JwtAuthFilter;
+import com.lingmao.scm.security.LoginUser;
 import com.lingmao.scm.security.RunAs;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -30,6 +32,8 @@ class RobotInbound implements DingTalkInbound {
     static final int LIST_LIMIT = 20;
 
     static final String UNBOUND = "还没绑定系统账号：在系统里点左下角自己的名字 › **绑定钉钉**，把显示的 6 位数字发给我。";
+    static final String ALREADY_BOUND = "你已经绑好了。要换系统账号，先回「解绑」，再把新账号的数字发给我。";
+    static final String NO_ASSISTANT = "没有用智能助手的权限，找管理员开。";
     static final String HELP = """
             **能做的**
 
@@ -66,7 +70,13 @@ class RobotInbound implements DingTalkInbound {
             return;
         }
         RobotCommand cmd = RobotCommand.parse(text);
+        Long userId = selfBind.confirmedUser(staffId);
         if (cmd.kind() == RobotCommand.Kind.BIND) {
+            if (userId != null) {
+                // 绑好了的人发 6 位数字不当绑定：不白耗试的次数，也不会被人骗着发别人的数字、换到别人的账号上
+                reply.text(webhook, ALREADY_BOUND);
+                return;
+            }
             try {
                 reply.text(webhook, selfBind.confirm(staffId, m.path("senderNick").asString(""), cmd.text()));
             } catch (BizException e) {
@@ -74,7 +84,6 @@ class RobotInbound implements DingTalkInbound {
             }
             return;
         }
-        Long userId = selfBind.confirmedUser(staffId);
         if (userId == null) {
             reply.text(webhook, UNBOUND);
             return;
@@ -92,6 +101,11 @@ class RobotInbound implements DingTalkInbound {
         }
     }
 
+    @Override
+    public void onBusy(JsonNode m) {
+        reply.text(m.path("sessionWebhook").asString(""), "现在问的人多，过一分钟再发一次。");
+    }
+
     /** 回给他的话；问数自己回（流式卡片），返回 null */
     String handle(long userId, String staffId, String webhook, RobotCommand cmd) {
         return switch (cmd.kind()) {
@@ -104,7 +118,10 @@ class RobotInbound implements DingTalkInbound {
             }
             case PENDING, APPROVE, APPROVE_ALL, REJECT -> locked(userId, () -> runAs.call(userId, () -> audit(userId, cmd)));
             case ASK -> {
-                runAs.call(userId, () -> Boolean.TRUE);   // 先看账号能不能用（停用、要改初始密码），不能就别去换助手令牌
+                // 先看账号能不能用（停用、要改初始密码）、有没有用助手的权限（网页换助手令牌的接口要它），不能就别去换令牌、投卡片
+                if (!runAs.call(userId, () -> LoginUser.hasAuthority(JwtAuthFilter.ASSISTANT_PERM))) {
+                    yield NO_ASSISTANT;
+                }
                 assistant.ask(userId, staffId, webhook, cmd.text());
                 yield null;
             }

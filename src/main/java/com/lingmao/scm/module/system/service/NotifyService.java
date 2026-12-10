@@ -29,6 +29,12 @@ public interface NotifyService {
      */
     void send(NotifyEvent event, long userId, String dedupeKey, String title, String markdown, String path);
 
+    /**
+     * 这些人里已经对上钉钉里的人的（还能用的内部账号）。发给一批候选人的通知（待你审核）先过一遍：
+     * 没对上的不发，免得每张单都给超级管理员这种不在钉钉里的账号记一条"找不到收件人"（和货期预警一样，agy T-e19e38 #7）
+     */
+    List<Long> onDingTalk(List<Long> userIds);
+
     NotifySettingsVO settings();
 
     NotifySettingsVO setEvents(List<NotifyEvent> events);

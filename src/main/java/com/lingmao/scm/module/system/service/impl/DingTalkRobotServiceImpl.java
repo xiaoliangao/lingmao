@@ -51,6 +51,11 @@ public class DingTalkRobotServiceImpl implements DingTalkRobotService, DingTalkR
     }
 
     @Override
+    public void settingsChanged() {
+        stream.nudge();
+    }
+
+    @Override
     public boolean enabled() {
         return robotEnabled() && client.configured();
     }

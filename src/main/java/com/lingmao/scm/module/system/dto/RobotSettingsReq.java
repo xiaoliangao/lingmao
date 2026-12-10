@@ -12,6 +12,6 @@ import jakarta.validation.constraints.Size;
  */
 public record RobotSettingsReq(@NotNull(message = "要说开还是关") Boolean enabled,
                                @Size(max = 100, message = "卡片模板 ID 最多 100 个字")
-                               @Pattern(regexp = "^[A-Za-z0-9._-]*$", message = "卡片模板 ID 只有字母、数字、点、横线")
+                               @Pattern(regexp = "^[A-Za-z0-9._-]*$", message = "卡片模板 ID 只有字母、数字、点、下划线、横线")
                                String cardTemplateId) {
 }

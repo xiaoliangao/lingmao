@@ -15,7 +15,8 @@ import java.util.List;
 /**
  * 本人确认绑定钉钉（RFC 035 §3.2）：系统里给 6 位数字（10 分钟、每人一个），钉钉里发给机器人，
  * 发消息的钉钉号（钉钉服务器推来的 senderStaffId）就记到这个账号上，dingtalk_bind = CONFIRMED。机器人问数、审单只认这种。
- * 一个钉钉号只能确认给一个账号（V81 部分唯一索引）：同一个人换账号确认，原来那个解开；别的账号按名字、手动对上了这个钉钉号的也清掉（对错了人）
+ * 一个钉钉号只能确认给一个账号（V81 部分唯一索引）：已经确认给别的（还能用的）账号的不让绑，要换先在钉钉里回「解绑」；
+ * 别的账号按名字、手动对上了这个钉钉号的清掉（对错了人），确认过、但账号已经停用的也清掉
  */
 @Component
 @RequiredArgsConstructor
@@ -27,8 +28,8 @@ class DingTalkSelfBind {
     private final JdbcTemplate jdbc;
     private final Clock clock;
 
-    /** 确认的结果：绑到哪个账号（名字），原来绑在别的账号上的那个账号名（没有是 null） */
-    record Confirmed(long userId, String nickname, String movedFrom) {
+    /** 确认的结果：绑到哪个账号（名字） */
+    record Confirmed(long userId, String nickname) {
     }
 
     /** 我的绑定：dingtalk_bind、dingtalk_name；账号不在了是 null */
@@ -71,17 +72,21 @@ class DingTalkSelfBind {
         if (names.isEmpty()) {
             throw new BizException("这个系统账号已停用，或者是工厂账号，不能绑钉钉");
         }
-        List<String> before = jdbc.queryForList("""
-                SELECT nickname FROM sys_user WHERE dingtalk_user_id = ? AND dingtalk_bind = 'CONFIRMED' AND deleted = false AND id <> ?
-                """, String.class, staffId, userId);
-        // 别的账号上的这个钉钉号都清掉：本人确认过的是同一个人换账号，按名字、手动对上的是对错了人
+        List<String> holders = jdbc.queryForList("""
+                SELECT nickname FROM sys_user WHERE dingtalk_user_id = ? AND dingtalk_bind = 'CONFIRMED' AND id <> ? AND\s"""
+                + DingTalkRecipients.REACHABLE, String.class, staffId, userId);
+        if (!holders.isEmpty()) {
+            // 抛出去整个事务回滚，数字还在：解绑以后再发一次同一个数字就行
+            throw new BizException("这个钉钉已经绑了系统账号「" + holders.getFirst() + "」。要换账号，先回「解绑」，再发一次这个数字");
+        }
+        // 别的账号上的这个钉钉号都清掉：按名字、手动对上的是对错了人；确认过的只剩停用、删掉的账号
         jdbc.update("""
                 UPDATE sys_user SET dingtalk_user_id = NULL, dingtalk_name = NULL, dingtalk_bind = NULL
                 WHERE dingtalk_user_id = ? AND id <> ?
                 """, staffId, userId);
         jdbc.update("UPDATE sys_user SET dingtalk_user_id = ?, dingtalk_name = ?, dingtalk_bind = 'CONFIRMED' WHERE id = ?",
                 staffId, nick == null || nick.isBlank() ? null : nick.strip(), userId);
-        return new Confirmed(userId, names.getFirst(), before.isEmpty() ? null : before.getFirst());
+        return new Confirmed(userId, names.getFirst());
     }
 
     /** 本人确认绑到这个钉钉号、现在还能用的账号；没有是 null */

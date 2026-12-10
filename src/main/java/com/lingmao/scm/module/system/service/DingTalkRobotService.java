@@ -15,4 +15,7 @@ public interface DingTalkRobotService {
 
     /** AI 卡片模板 ID；空字符串是不用卡片 */
     String cardTemplateId();
+
+    /** 钉钉应用的参数刚保存或清掉：Stream 连接马上换成新的（或者停下），不等半分钟 */
+    void settingsChanged();
 }

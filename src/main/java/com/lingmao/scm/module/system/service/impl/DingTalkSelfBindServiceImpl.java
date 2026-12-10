@@ -7,6 +7,7 @@ import com.lingmao.scm.module.system.service.DingTalkRobotService;
 import com.lingmao.scm.module.system.service.DingTalkSelfBindService;
 import com.lingmao.scm.security.SharedRateLimiter;
 import lombok.RequiredArgsConstructor;
+import org.springframework.dao.DuplicateKeyException;
 import org.springframework.stereotype.Service;
 
 import java.time.Clock;
@@ -52,12 +53,14 @@ public class DingTalkSelfBindServiceImpl implements DingTalkSelfBindService {
         if (wait > 0) {
             throw new BizException("试太多次了，" + Math.max(1, (wait + 59) / 60) + " 分钟以后再发");
         }
-        DingTalkSelfBind.Confirmed c = store.confirm(staffId, nick, code);
-        StringBuilder reply = new StringBuilder("绑好了：系统账号 **").append(c.nickname()).append("**。");
-        if (c.movedFrom() != null) {
-            reply.append("原来绑的「").append(c.movedFrom()).append("」解开了。");
+        DingTalkSelfBind.Confirmed c;
+        try {
+            c = store.confirm(staffId, nick, code);
+        } catch (DuplicateKeyException e) {
+            // 同一个钉钉号同时发了两个账号的数字，另一个先绑上了（V81 部分唯一索引）
+            throw new BizException("这个钉钉刚绑了别的账号。要换账号，先回「解绑」，再发一次这个数字");
         }
-        return reply.append("\n\n回「待审」看等你审的单，或者直接问我数据，比如「这周要交的订单」。").toString();
+        return "绑好了：系统账号 **" + c.nickname() + "**。\n\n回「待审」看等你审的单，或者直接问我数据，比如「这周要交的订单」。";
     }
 
     @Override

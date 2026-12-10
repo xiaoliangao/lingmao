@@ -107,7 +107,7 @@ class RobotAuditsTest {
         verify(orderService).audit(5, new OrderAuditReq(2, LocalDate.of(2026, 12, 30)));
         assertThat(o.ok()).isTrue();
         assertThat(o.note()).isEqualTo("这一级过了，等第 2 级 · 业务主管");
-        verify(operLogService).record("需求订单", "审核（钉钉）", true, null);
+        verify(operLogService).record("需求订单", "审核（钉钉）", "dingtalk://ORDER/5", null);
     }
 
     /** 规则：版本对不上（中间被别人审了、撤回改过）这一张不审，说回「待审」重新看；别的业务错误用原话 */
@@ -124,7 +124,7 @@ class RobotAuditsTest {
         RobotAudits.Outcome o = audits.approve(p);
         assertThat(o.ok()).isFalse();
         assertThat(o.note()).isEqualTo("现在是第 2 级，等生产经理审");
-        verify(operLogService).record("外发加工单", "审核（钉钉）", false, "现在是第 2 级，等生产经理审");
+        verify(operLogService).record(eq("生产单"), eq("审核（钉钉）"), eq("dingtalk://PRODUCTION_ORDER/9"), any(BizException.class));
     }
 
     /** 规则：变更单的审核、驳回要变更单审核权限（网页接口的 @PreAuthorize），没有就不调 */

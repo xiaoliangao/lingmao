@@ -70,7 +70,7 @@ class RobotAudits {
     private final ApprovalService approvalService;
     private final OperLogService operLogService;
 
-    /** 列出来的清单：最多 limit 张，旧的在前；total 是一共几张 */
+    /** 列出来的清单：最多 limit 张，新的在前（和网页的待我审核一样）；total 是一共几张 */
     record Listing(List<PendingDoc> docs, long total) {
     }
 
@@ -78,7 +78,10 @@ class RobotAudits {
     record Outcome(PendingDoc doc, boolean ok, String note) {
     }
 
-    /** 等我审的，按提交（创建）时间旧的在前 */
+    /**
+     * 等我审的，按创建时间新的在前：每种列表查最新的 limit 张（列表接口按创建时间倒序、不能换方向），合在一起再取最新的 limit 张，
+     * 所以超过 limit 张时列的就是最新的那些（回执里说还有几张）
+     */
     Listing pending(int limit) {
         List<Ranked> all = new ArrayList<>();
         long total = 0;
@@ -96,8 +99,7 @@ class RobotAudits {
             for (String kind : PRODUCTION_KINDS) {
                 PageResult<ProductionRowVO> page = productionService.page(productionQuery(kind, null, limit));
                 total += page.getTotal();
-                // 生产单列表行没有创建时间：按单号排（单号带日期）
-                page.getList().forEach(p -> all.add(new Ranked(production(p), null)));
+                page.getList().forEach(p -> all.add(new Ranked(production(p), p.getCreateTime())));
             }
         }
         if (LoginUser.hasAuthority(CHANGE_LIST) && LoginUser.hasAuthority(CHANGE_AUDIT)) {
@@ -106,7 +108,7 @@ class RobotAudits {
             page.getList().forEach(c -> all.add(new Ranked(change(c), c.getCreateTime())));
         }
         List<PendingDoc> docs = all.stream()
-                .sorted(Comparator.comparing(Ranked::sortKey))
+                .sorted(Comparator.comparing(Ranked::sortKey).reversed())
                 .limit(limit).map(Ranked::doc).toList();
         return new Listing(docs, total);
     }
@@ -148,12 +150,11 @@ class RobotAudits {
                 }
                 default -> throw new IllegalArgumentException("钉钉里审不了 " + d.type());
             }
-            operLogService.record(d.label(), "审核（钉钉）", true, null);
+            operLogService.record(module(d.type()), "审核（钉钉）", target(d), null);
             return new Outcome(d, true, nextLevel(d));
         } catch (RuntimeException e) {
-            String why = reason(e);
-            operLogService.record(d.label(), "审核（钉钉）", false, why);
-            return new Outcome(d, false, why);
+            operLogService.record(module(d.type()), "审核（钉钉）", target(d), e);
+            return new Outcome(d, false, reason(e));
         }
     }
 
@@ -171,13 +172,28 @@ class RobotAudits {
                 }
                 default -> throw new IllegalArgumentException("钉钉里驳回不了 " + d.type());
             }
-            operLogService.record(d.label(), "驳回（钉钉）", true, null);
+            operLogService.record(module(d.type()), "驳回（钉钉）", target(d), null);
             return new Outcome(d, true, null);
         } catch (RuntimeException e) {
-            String why = reason(e);
-            operLogService.record(d.label(), "驳回（钉钉）", false, why);
-            return new Outcome(d, false, why);
+            operLogService.record(module(d.type()), "驳回（钉钉）", target(d), e);
+            return new Outcome(d, false, reason(e));
         }
+    }
+
+    /** 操作日志的模块名：和网页上这几种单据审核接口的 @OperLog 一样 */
+    static String module(BizType type) {
+        return switch (type) {
+            case ORDER -> "需求订单";
+            case PURCHASE_ORDER -> "采购单";
+            case PRODUCTION_ORDER -> "生产单";
+            case ORDER_CHANGE -> "订单变更单";
+            default -> type.getLabel();
+        };
+    }
+
+    /** 操作日志里记是哪张单（管理员看的，不发给用户） */
+    private static String target(PendingDoc d) {
+        return "dingtalk://" + d.type().name() + "/" + d.id();
     }
 
     /** 多级审批：这一级过了、还要下一级的，说等谁 */
@@ -301,7 +317,8 @@ class RobotAudits {
     /** 排序：有创建时间的按时间，没有的按单号（单号带日期），两种混排时都换成字符串比 */
     private record Ranked(PendingDoc doc, OffsetDateTime createTime) {
         String sortKey() {
-            return createTime != null ? createTime.toInstant().toString() : "~" + doc.no();
+            // 没有创建时间的排最后（"!" 比数字小），按单号（单号带日期）
+            return createTime != null ? createTime.toInstant().toString() : "!" + doc.no();
         }
     }
 }
