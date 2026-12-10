@@ -15,6 +15,7 @@ import { shortcut } from '@/utils/shortcut'
 import CommandPalette, { type PaletteItem } from './CommandPalette.vue'
 import PasswordDialog from './PasswordDialog.vue'
 import SwitchUserDialog from './SwitchUserDialog.vue'
+import DingTalkBindDialog from './DingTalkBindDialog.vue'
 
 /**
  * 侧边栏（照原型的外框）：浅暖灰底，顶上系统名和收起按钮，下面"搜索功能"（点开是快捷跳转 CommandPalette），再下面按目录分组的菜单；
@@ -128,6 +129,9 @@ const passwordVisible = ref(false)
 /** 试用环境的「切换账号」：后端开了、我是超级管理员或测试账号才出 */
 const switchVisible = ref(false)
 const canSwitch = computed(() => store.info?.features?.switchUser === true)
+/** 绑定钉钉（RFC 035 §3.2）：钉钉机器人开着才出 */
+const dingtalkVisible = ref(false)
+const canBindDingTalk = computed(() => store.info?.features?.dingtalkBind === true)
 const nickname = computed(() => store.info?.nickname ?? '')
 const initial = computed(() => nickname.value.trim().charAt(0))
 
@@ -136,6 +140,8 @@ async function onCommand(command: string) {
     passwordVisible.value = true
   } else if (command === 'switch') {
     switchVisible.value = true
+  } else if (command === 'dingtalk') {
+    dingtalkVisible.value = true
   } else if (command === 'logout') {
     // 页签里有没保存的修改，一起说清楚：退出以后这些页面都没了
     const dirty = tabs.dirtyTitles()
@@ -225,6 +231,7 @@ async function onCommand(command: string) {
           <template #dropdown>
             <el-dropdown-menu class="me-menu">
               <el-dropdown-item v-if="canSwitch" command="switch" icon="Switch">切换账号</el-dropdown-item>
+              <el-dropdown-item v-if="canBindDingTalk" command="dingtalk" icon="ChatDotRound">绑定钉钉</el-dropdown-item>
               <el-dropdown-item command="password" icon="Lock">修改密码</el-dropdown-item>
               <el-dropdown-item command="logout" icon="SwitchButton">退出登录</el-dropdown-item>
               <!-- 版本号只给人看，不是菜单项：报问题时报这个 -->
@@ -236,6 +243,7 @@ async function onCommand(command: string) {
     </div>
     <PasswordDialog v-model="passwordVisible" />
     <SwitchUserDialog v-if="canSwitch" v-model="switchVisible" />
+    <DingTalkBindDialog v-if="canBindDingTalk" v-model="dingtalkVisible" />
   </aside>
   <CommandPalette v-model="paletteOpen" :pages="palettePages" :can-ask="showAssistant" @ask="assistant.ask($event)" />
 </template>

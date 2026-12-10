@@ -2,7 +2,8 @@ import { http } from '@/utils/request'
 import type { PageParams } from '@/api/system'
 import type { PageResult } from '@/types/system'
 import type {
-  DingTalkConfig, DingTalkConfigForm, DingTalkMember, DingTalkUsers, NotifyEvent, NotifyMessageQuery, NotifyMessageRow, NotifySettings,
+  DingTalkBindCode, DingTalkConfig, DingTalkConfigForm, DingTalkMember, DingTalkUsers, MyDingTalk, NotifyEvent, NotifyMessageQuery,
+  NotifyMessageRow, NotifySettings, RobotSettings, RobotSettingsForm,
 } from '@/types/notify'
 
 /** 管理后台 › 消息推送（RFC 019 §4）：只给超级管理员 */
@@ -35,4 +36,16 @@ export const notifyApi = {
   bindDingTalkUser: (userId: string, dingUserId: string) => http.put<void>(`/api/admin/notify/dingtalk/users/${userId}`, { dingUserId }),
   /** 解除；下次发消息时又按名字对 */
   unbindDingTalkUser: (userId: string) => http.delete<void>(`/api/admin/notify/dingtalk/users/${userId}`),
+  /** 钉钉机器人（RFC 035 §3.6）：开关、AI 卡片模板、连接状态 */
+  robot: () => http.get<RobotSettings>('/api/admin/notify/robot'),
+  saveRobot: (form: RobotSettingsForm) =>
+    http.put<RobotSettings>('/api/admin/notify/robot', { enabled: form.enabled, cardTemplateId: form.cardTemplateId.trim() }),
+}
+
+/** 自己绑定钉钉（RFC 035 §3.2）：登录的人都能用 */
+export const myDingTalkApi = {
+  get: () => http.get<MyDingTalk>('/api/auth/dingtalk'),
+  /** 换一个 6 位数字（10 分钟）；机器人没开 1000 */
+  code: () => http.post<DingTalkBindCode>('/api/auth/dingtalk/code'),
+  unbind: () => http.delete<void>('/api/auth/dingtalk'),
 }

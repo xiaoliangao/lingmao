@@ -20,9 +20,10 @@ export interface UserInfo {
   defaultCompany: { id: string; name: string } | null
   /**
    * 功能开关，只决定入口显示不显示（真正的拦截在后端）。ai：AI 功能统一开关（RFC 017 §3.7），改了要刷新页面才变。
-   * switchUser：出不出「切换账号」——试用环境配了测试账号的登录名开头，而且我是超级管理员或测试账号
+   * switchUser：出不出「切换账号」——试用环境配了测试账号的登录名开头，而且我是超级管理员或测试账号。
+   * dingtalkBind：出不出「绑定钉钉」——钉钉机器人开着、钉钉配好了（RFC 035 §3.2）
    */
-  features: { ai: boolean; switchUser?: boolean }
+  features: { ai: boolean; switchUser?: boolean; dingtalkBind?: boolean }
   /** 数据范围是"全部"（PRD §3.2）：只有这样的人，单据列表上才出"我的 / 全部"切换；"本人"范围的切了也只看得到自己的 */
   canSeeAll: boolean
   /**

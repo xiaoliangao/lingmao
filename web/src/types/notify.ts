@@ -1,7 +1,8 @@
 // 管理后台 › 消息推送（RFC 019 §4，docs/api/06-首页.md §2.7），和后端 module/system/dto/Notify* 一一对应
 
 /** 推到钉钉的消息种类 */
-export type NotifyEvent = 'DOC_REJECTED' | 'DUE_WARNING'
+/** 驳回、货期预警（RFC 019 §4）；待你审核、审核通过（RFC 035 §3.5） */
+export type NotifyEvent = 'DOC_REJECTED' | 'DUE_WARNING' | 'AUDIT_PENDING' | 'DOC_APPROVED'
 
 export interface NotifyEventOption {
   value: NotifyEvent
@@ -118,8 +119,8 @@ export interface DingTalkUserRow {
   dingUserId: string | null
   /** 对上时钉钉里的名字 */
   dingName: string | null
-  /** NAME 按名字自动 / MANUAL 管理员手动选 */
-  bind: 'NAME' | 'MANUAL' | null
+  /** NAME 按名字自动 / MANUAL 管理员手动选 / CONFIRMED 本人在钉钉里确认（RFC 035，机器人只认这种） */
+  bind: DingTalkBind | null
   state: DingTalkUserState
   /** 钉钉里同名的有几个 */
   candidates: number
@@ -144,4 +145,59 @@ export interface DingTalkMember {
   depts: string[]
   /** 已经对上的系统账号的名字 */
   boundTo: string[]
+}
+
+/** 怎么对上的（RFC 035 §3.2）：NAME 按名字自动 / MANUAL 管理员手动选（这两种只收通知）/ CONFIRMED 本人确认（机器人问数、审单只认它） */
+export type DingTalkBind = 'NAME' | 'MANUAL' | 'CONFIRMED'
+
+export const DINGTALK_BIND_LABEL: Record<DingTalkBind, string> = {
+  NAME: '按名字',
+  MANUAL: '手动选的',
+  CONFIRMED: '本人确认',
+}
+
+/** 管理后台 › 消息推送 › 机器人（RFC 035 §3.6） */
+export interface RobotSettings {
+  /** 收不收私聊消息（Stream 模式） */
+  enabled: boolean
+  /** 问数用的 AI 卡片模板 ID；空是一整段 markdown 回 */
+  cardTemplateId: string
+  /** 钉钉的 Client ID、Secret 配好了 */
+  configured: boolean
+  /** OFF 没开 / CONNECTING 在连 / CONNECTED 连上了 / ERROR 没连上（看 error，会自己重试） */
+  state: 'OFF' | 'CONNECTING' | 'CONNECTED' | 'ERROR'
+  error: string | null
+  /** 进入这个状态的时间 */
+  since: string | null
+  /** 最近收到一条私聊消息的时间 */
+  lastMessageAt: string | null
+  /** 本人确认绑定了几个账号 */
+  confirmedCount: number
+}
+
+export const ROBOT_STATE: Record<RobotSettings['state'], { label: string; tone: 'off' | 'progress' | 'done' | 'danger' }> = {
+  OFF: { label: '没开', tone: 'off' },
+  CONNECTING: { label: '在连', tone: 'progress' },
+  CONNECTED: { label: '连上了', tone: 'done' },
+  ERROR: { label: '没连上', tone: 'danger' },
+}
+
+export interface RobotSettingsForm {
+  enabled: boolean
+  cardTemplateId: string
+}
+
+/** 我和钉钉的绑定（RFC 035 §3.2，头像菜单 › 绑定钉钉） */
+export interface MyDingTalk {
+  /** 机器人开着、钉钉配好了：能在钉钉里发数字绑定 */
+  robotEnabled: boolean
+  /** 没对上是 null */
+  bind: DingTalkBind | null
+  dingName: string | null
+}
+
+/** 绑定用的 6 位数字，10 分钟有效 */
+export interface DingTalkBindCode {
+  code: string
+  expiresAt: string
 }

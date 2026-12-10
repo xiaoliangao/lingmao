@@ -8,8 +8,9 @@ import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import {
-  DINGTALK_USER_STATE, NOTIFY_ERROR, NOTIFY_MESSAGE_STATUS, type DingTalkConfig, type DingTalkConfigForm, type DingTalkMember, type DingTalkUserRow,
-  type DingTalkUsers, type NotifyEvent, type NotifyMessageRow, type NotifySettings,
+  DINGTALK_BIND_LABEL, DINGTALK_USER_STATE, NOTIFY_ERROR, NOTIFY_MESSAGE_STATUS, ROBOT_STATE, type DingTalkConfig, type DingTalkConfigForm,
+  type DingTalkMember, type DingTalkUserRow, type DingTalkUsers, type NotifyEvent, type NotifyMessageRow, type NotifySettings, type RobotSettings,
+  type RobotSettingsForm,
 } from '@/types/notify'
 import { formatDateTime } from '@/utils/format'
 
@@ -17,7 +18,8 @@ import { formatDateTime } from '@/utils/format'
  * 管理后台 › 消息推送（RFC 019 §4、RFC 022 §3，甲方 11-27 答 Q65）：只给超级管理员。
  * 钉钉应用的 Client ID、Client Secret 在这里填（保存前后端去钉钉验一下；Secret 加密存、只显示后 4 位），
  * 没填的用部署配置里的；AgentId 填了发工作通知，空着用应用的机器人单聊。推哪几种在这里勾，立刻生效。
- * "钉钉里是谁"：系统账号按名字对应钉钉里的人（RFC 022 §3.1，不按手机号），对不上、重名的手动选。
+ * "机器人"（RFC 035 §3.6）：开了以后用 Stream 模式收私聊，绑定过的人能在钉钉里问数、审单；这里看连上没有。
+ * "钉钉里是谁"：系统账号按名字对应钉钉里的人（RFC 022 §3.1，不按手机号），对不上、重名的手动选；本人在钉钉里确认过的标"本人确认"。
  * 下面是最近发的消息：没发出去的写原因、能重发
  */
 const settings = ref<NotifySettings | null>(null)
@@ -67,6 +69,47 @@ const dingSource = () => {
   const how = c.mode === 'WORK_NOTICE' ? `发工作通知（AgentId ${c.agentId}）` : `用应用的机器人单聊发（robotCode ${c.robotCode}）`
   if (c.source === 'ENV') return `用的是部署配置（.env）里的应用 ${c.clientId}，${how}；在下面填了以后用这里的`
   return `${how}；${c.updateByName ?? ''} ${formatDateTime(c.updateTime)} 保存`
+}
+
+// ---------- 机器人（RFC 035 §3.6） ----------
+const robot = ref<RobotSettings | null>(null)
+const robotForm = reactive<RobotSettingsForm>({ enabled: false, cardTemplateId: '' })
+const robotGuard = useUnsavedChanges(robotForm)
+const savingRobot = ref(false)
+
+function fillRobot(r: RobotSettings) {
+  robot.value = r
+  Object.assign(robotForm, { enabled: r.enabled, cardTemplateId: r.cardTemplateId })
+  robotGuard.markSaved()
+}
+async function loadRobot() {
+  const r = await notifyApi.robot()
+  // 只刷新状态：表单改了没存的不盖掉
+  if (robotGuard.dirty.value) robot.value = r
+  else fillRobot(r)
+}
+onMounted(() => void loadRobot())
+
+async function saveRobot() {
+  savingRobot.value = true
+  try {
+    fillRobot(await notifyApi.saveRobot(robotForm))
+    ElMessage.success(robotForm.enabled ? '保存了，几秒内连上钉钉' : '保存了，机器人不再收消息')
+    // 连钉钉要几秒：过一会儿自己再看一次
+    setTimeout(() => void loadRobot(), 4000)
+  } finally {
+    savingRobot.value = false
+  }
+}
+
+function robotText() {
+  const r = robot.value
+  if (!r) return ''
+  if (r.state === 'ERROR') return r.error ?? ''
+  if (r.state === 'OFF') return r.enabled ? '开着，但钉钉还没配好' : '关着：钉钉里发消息给机器人没有回应'
+  if (r.state === 'CONNECTING') return '在连钉钉…'
+  const last = r.lastMessageAt ? ` · 最近一条消息 ${formatDateTime(r.lastMessageAt)}` : ''
+  return `本人确认绑定了 ${r.confirmedCount} 个人${last}`
 }
 
 // ---------- 钉钉里是谁（按名字对应，RFC 022 §3.1） ----------
@@ -241,7 +284,7 @@ function errorText(row: NotifyMessageRow) {
 
 <template>
   <div>
-    <PageHeader title="消息推送" sub="单据被驳回、货期预警发到钉钉" />
+    <PageHeader title="消息推送" sub="钉钉通知和机器人" />
 
     <div class="page">
       <section v-loading="!settings && !settingsFailed" class="panel">
@@ -284,6 +327,31 @@ function errorText(row: NotifyMessageRow) {
         </div>
       </section>
 
+      <section v-if="settings?.configured && robot" class="panel">
+        <div class="panel-head">机器人</div>
+        <div class="panel-body">
+          <div class="status">
+            <div class="row">
+              <StatusTag :tone="ROBOT_STATE[robot.state].tone">{{ ROBOT_STATE[robot.state].label }}</StatusTag>
+              <span class="dim">{{ robotText() }}</span>
+            </div>
+            <el-button icon="Refresh" @click="loadRobot">刷新</el-button>
+          </div>
+          <el-form label-position="top" class="form-grid gap" @submit.prevent>
+            <el-form-item label="私聊里问数、审单">
+              <el-switch v-model="robotForm.enabled" active-text="开" inactive-text="关" />
+            </el-form-item>
+            <el-form-item label="AI 卡片模板 ID（空着用整段文字回）">
+              <el-input v-model="robotForm.cardTemplateId" maxlength="100" placeholder="钉钉卡片平台里的模板 ID，以 .schema 结尾" />
+            </el-form-item>
+          </el-form>
+          <div class="actions">
+            <el-button type="primary" :loading="savingRobot" @click="saveRobot">保存</el-button>
+            <span class="dim small">先在钉钉开发者后台把机器人的消息接收模式改成 Stream 模式，再打开这里</span>
+          </div>
+        </div>
+      </section>
+
       <section v-if="settings?.configured" v-loading="bindingsLoading" class="panel">
         <div class="panel-head bind-head">
           <span>钉钉里是谁</span>
@@ -300,7 +368,7 @@ function errorText(row: NotifyMessageRow) {
             <el-table-column prop="username" label="账号" width="120" class-name="code" />
             <el-table-column label="钉钉里的人" width="140">
               <template #default="{ row }">
-                <template v-if="row.dingName">{{ row.dingName }}<span v-if="row.bind === 'MANUAL'" class="dim">（手动选的）</span></template>
+                <template v-if="row.dingName">{{ row.dingName }}<span v-if="row.bind && row.bind !== 'NAME'" class="dim">（{{ DINGTALK_BIND_LABEL[row.bind as keyof typeof DINGTALK_BIND_LABEL] }}）</span></template>
               </template>
             </el-table-column>
             <el-table-column label="状态" width="180">
@@ -364,7 +432,7 @@ function errorText(row: NotifyMessageRow) {
         <el-button class="refresh" icon="Refresh" :loading="loading" @click="refresh">刷新</el-button>
       </div>
       <el-table v-loading="loading" :data="list" scrollbar-always-on
-        :empty-text="failedOnly ? '没有发失败的消息' : '还没发过消息：钉钉配好、有单据被驳回或者每天早上有预警时才发'">
+        :empty-text="failedOnly ? '没有发失败的消息' : '还没发过消息：钉钉配好、有单据要审、审过、被驳回，或者每天早上有预警时才发'">
         <el-table-column label="时间" width="150">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
