@@ -60,6 +60,9 @@
 
 ### 2.3 接口
 
+细节写在 `docs/api/README.md` §3.8，类型在 `web/src/types/excelImport.ts`（12-10）。
+
+
 - 每个导入多一个 `POST …/import-preview`：和 `import` 一样的参数，multipart 的 `file`，可选 `sheet`、`mapping`（字段 → 文件里第几列）。只认、只查，不写库。返回 `ImportPreview`：
   - `sheets[]`：页名、表头在第几行、文件里的各列（第几列、名字、对上的字段）、这个导入的字段（名字、必填、类型、选项）、行（Excel 行号 + 每个字段的字）、跳过的行；
   - `notes[]`：认出来的那几句；`errors[]`：问题（页、行、字段、原因），和现在 1003 的清单一个样。
