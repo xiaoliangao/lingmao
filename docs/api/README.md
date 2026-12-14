@@ -176,6 +176,7 @@
   - `errors` 最多列 1000 条，多的在 `notes` 里加一条 warn。
   - `options` 是 `@RequestParam`：放 multipart 字段、放查询串都收（openapi.json 里列成参数，不在 multipart 的 schema 里）。`mapping` 的列号从 0 起，值是 null = 这个字段不导，没写的字段照自动认。
   - 盘点单明细的预览不查"期初盘点的账面库存"（那一步要锁库存余额），导入时照查。
+  - `fields[].hidden = true` 的字段（日常盘点表的「盘点校验码」）页面上不显示、不让改，认出来的值原样随 JSON 表带回去。日常盘点导回逐行核对它：导出以后这行有过进出、或者盘点单刷新过账面，那一行回 1003，要重新导出、重数；单上已有的行文件里填了实盘数却没有校验码（升级前导出的老表、自己另做的表）也回 1003。期初盘点不导出、也不认这一列。
 - **导入**：原来的 `POST <importUrl>` 多收 `Content-Type: application/json`，body 是 `ImportTableForm`（页面上改好的表，行号照预览带回来的）。检查、写入和传文件一样：有问题整批不导、回 1003（`row` 是表里带的行号，页面按它标回格子）；成功回 `{ total, notes }`。幂等、限流、权限照旧（`FileImportService`，指纹是规整后的表的 SHA-256；账号导入的初始密码放 `fields.password`，不进指纹）。传 multipart 文件的老调法照旧能用，照新规则全自动认表（不收 `options`）。
   - JSON 表本身不对回 1000（不是 1003）：格子的键不是这张表 `fields` 里的字段名、行号小于 1 或者一张表里出现两次、同名的表出现两次、超过 10 张表、一张表超过 5000 行。空串等于没填；一张表的导入，表名是 null 或空串。`POST …/import` 的 JSON 上限 20MB（别的接口 2MB）。
   - 图片：JSON 表带不了文件里的图片（物料的"图片"列）。对话框的做法：表没改过、列和页都是全自动认的，导入时传原文件（multipart 老调法），图片一起进来；改过的发 JSON 表，不带图片（预览时文件里有图片，`notes` 里有一条 warn 说清楚）。
@@ -345,3 +346,4 @@ cd web && pnpm dev:mock
 | 12-10 | RFC 034：§3.8 Excel 导入先认再导——每个导入加 `…/import-preview`（只认只查），`…/import` 多收 JSON 表；类型 `types/excelImport.ts` |
 | 12-10 | RFC 034 后端做完补进 §3.8：没认出表头 / 没找到必须有的表在 `errors` 里另放一条行号 0 的问题，`errors` 最多 1000 条；`options` 放查询串也收；JSON 表本身不对回 1000，`…/import` 的 JSON 上限 20MB；两个字的别名只认一模一样的；没改过的表传原文件导入（带物料图片）；盘点单预览不查期初账面库存 |
 | 12-10 | §3.9 钉钉机器人（RFC 035）：`/api/auth/dingtalk`（看绑定、拿 6 位数字、解绑），`/api/admin/notify/robot`（开关、卡片模板、连接状态），`features.dingtalkBind`，`NotifyEvent` 加 `AUDIT_PENDING`、`DOC_APPROVED`，绑定方式加 `CONFIRMED` |
+| 12-13 | 上线前审查（codex T-6dc624）：§3.8 预览的 `fields[]` 加 `hidden`（日常盘点表的「盘点校验码」，页面不显示、原样带回） |
