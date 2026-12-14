@@ -24,6 +24,7 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.function.Function;
 
 /** 算料单（docs/api/03 §3.2）、齐料状态（§3.5） */
 public interface MrpService {
@@ -93,13 +94,12 @@ public interface MrpService {
 
     // ---------- 给生产（docs/api/05 §3.4.3，架构 §5.4） ----------
 
-    /** 和这几张订单一起算料的订单：它们所在的已确认算料单里的全部订单（含它们自己）。回写已领前用它拿全要算的订单 */
-    Set<Long> calcPeers(Collection<Long> orderIds);
+    /** 已领合计（订单 → 物料 SKU → 已领数量）和已排满、领齐的订单。 */
+    record Issued(Map<Long, Map<Long, BigDecimal>> byOrder, Set<Long> doneOrders) { }
 
     /**
-     * 生产领料、退料过账以后回写：issuedByOrder 是订单 → 物料 SKU → 从物料仓已领（领料出库 − 退料入库，库存单位），要传齐 calcPeers 给的订单。
-     * 已确认的算料单每一行的已领 = 它的订单加起来；doneOrders 是排满了、生产单都领齐了的订单，一张算料单的订单都在里面就自动关闭（ISSUED）。
-     * 有重新算料的草稿的不自动关（不然确认草稿时关不了上一张）
+     * 生产领料、退料过账或冲销时回写。先锁住已确认的算料单，再由生产域汇总一起算料的全部订单。
+     * 全部领齐且没有重新算料的草稿时，自动关闭算料单。
      */
-    void syncIssued(Map<Long, Map<Long, BigDecimal>> issuedByOrder, Set<Long> doneOrders);
+    void syncIssued(long orderId, Function<Set<Long>, Issued> readIssued);
 }

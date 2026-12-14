@@ -1,6 +1,8 @@
 package com.lingmao.scm.module.inventory.service.impl;
 
+import com.lingmao.scm.common.excel.ImportPreviewRow;
 import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.TestColors;
@@ -321,6 +323,40 @@ class InventoryIT {
         countService.act(daily.id(), "void", new DocActionReq(back.getVersion(), null));
         // 作废的不算没审核的：这个仓能再开一张
         assertThat(countService.create(dailyReq).itemCount()).isEqualTo(1);
+    }
+
+    @Test
+    void countImportRejectsPreRefreshSheetAndKeepsRetriesWithinOneExport() {
+        Fixture f = fixture();
+        audit(create(f, InvDocType.OTHER_IN, null, f.warehouseA, f.skuA, "120"));
+        long id = countService.create(countReq(f, CountPurpose.DAILY, List.of(f.skuA))).id();
+        fill(id, Map.of(f.skuA, "120"));
+        var old = new MockMultipartFile("file", "盘点表.xlsx", Excel.CONTENT_TYPE, countService.sheet(id));
+        var preview = countService.importSheetPreview(id, ImportSource.preview(old, null));
+        assertThat(preview.errors()).isEmpty();
+        // 同一原文件已有成功回执，刷新账面后重传也要逐行复核。
+        assertThat(countService.importSheet(id, ImportSource.file(old)).total()).isEqualTo(1);
+        audit(create(f, InvDocType.OTHER_OUT, f.warehouseA, null, f.skuA, "20"));
+        countService.refreshBook(id, new DocActionReq(countService.detail(id).getVersion(), null));
+        assertThatThrownBy(() -> countService.importSheet(id, ImportSource.file(old))).isInstanceOfSatisfying(BizException.class,
+                e -> assertThat(e.getCode()).isEqualTo(1003));
+        assertThatThrownBy(() -> countService.importSheet(id, table(preview.sheets().getFirst().rows())))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(1003));
+        assertThat(item(countService.detail(id), f.skuA).getCountedQty()).isNull();
+
+        fill(id, Map.of(f.skuA, "100"));
+        int version = countService.detail(id).getVersion();
+        for (int round = 1; round <= 2; round++) {
+            var fresh = new MockMultipartFile("file", "盘点表.xlsx", Excel.CONTENT_TYPE, countService.sheet(id));
+            var rows = countService.importSheetPreview(id, ImportSource.preview(fresh, null)).sheets().getFirst().rows();
+            assertThat(countService.importSheet(id, table(rows)).total()).isEqualTo(1);
+            assertThat(countService.importSheet(id, table(rows)).total()).isEqualTo(1);
+            assertThat(countService.detail(id).getVersion()).isEqualTo(version + round);
+        }
+    }
+
+    private static ImportSource table(List<ImportPreviewRow> rows) {
+        return ImportSource.table(new ImportTableForm(List.of(new ImportTableForm.Sheet(null, rows)), Map.of()));
     }
 
     /** 取账面以后一进一出（净数不变）也要拦；重新取账面只重拍动过的行，别的行实盘留着；反审核不清实盘，改完能直接再提交 */

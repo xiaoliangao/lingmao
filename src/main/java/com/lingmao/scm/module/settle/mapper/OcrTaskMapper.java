@@ -18,7 +18,10 @@ public interface OcrTaskMapper extends BaseMapper<OcrTask> {
 
     /** 管理后台的"最近的识别"，新的在前。BOM 的"已导入"（tp_ocr_task 的 CONFIRMED）对外和对账单一样写 COMPARED，前端一套状态 */
     @Select("""
-            SELECT * FROM (
+            SELECT id, statement_id, statement_no, partner_name, pages, model, status,
+                   CASE WHEN error IS NULL OR error LIKE '识别失败：%' THEN error ELSE '识别失败，请重新识别' END AS error,
+                   edited_cells, input_tokens, output_tokens, duration_ms, create_by_name, create_time, kind, style_id, style_code, tech_pack_id
+            FROM (
                 SELECT t.id, t.statement_id, s.no AS statement_no, p.name AS partner_name, t.pages, t.model, t.status, t.error,
                        t.edited_cells, t.input_tokens, t.output_tokens, t.duration_ms, u.nickname AS create_by_name, t.create_time,
                        'STATEMENT' AS kind, NULL::bigint AS style_id, NULL AS style_code, NULL::bigint AS tech_pack_id

@@ -30,6 +30,7 @@ import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.FileService;
 import com.lingmao.scm.module.system.service.AiModelService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
+import com.lingmao.scm.module.system.service.UploadCatalog;
 import com.lingmao.scm.module.system.service.UserService;
 import org.apache.ibatis.builder.MapperBuilderAssistant;
 import org.junit.jupiter.api.AfterEach;
@@ -99,6 +100,8 @@ class StatementServiceImplTest {
     @Mock
     private OcrTaskMapper ocrTaskMapper;
     @Mock
+    private UploadCatalog uploadCatalog;
+    @Mock
     private FileUrlSigner fileUrlSigner;
 
     private StatementServiceImpl service;
@@ -113,7 +116,7 @@ class StatementServiceImplTest {
         Clock clock = Clock.fixed(Instant.parse("2026-11-28T02:00:00Z"), ZoneId.of("Asia/Shanghai"));
         service = new StatementServiceImpl(statementMapper, itemMapper, deductionMapper, companyService, supplierService, userService,
                 dictDataService, docLogService, attachmentService, fileService, serialNoGenerator, aiModelService, aiSwitchService, recognizer,
-                ocrTaskMapper, fileUrlSigner, JsonMapper.builder().build(), clock);
+                ocrTaskMapper, uploadCatalog, fileUrlSigner, JsonMapper.builder().build(), clock);
         TestIdentity.login(USER, List.of(StatementServiceImpl.EDIT));
     }
 

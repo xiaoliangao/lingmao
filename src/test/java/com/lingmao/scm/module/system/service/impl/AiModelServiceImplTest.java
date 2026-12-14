@@ -138,6 +138,6 @@ class AiModelServiceImplTest {
         when(client.ask(argThat(s -> s != null && s.model().equals("qwen-vl-max")), anyString(), anyString(), any(), any(Duration.class)))
                 .thenAnswer(inv -> new VisionClient.Reply("4821", 10, 5));
         assertThat(service.test("4821")).startsWith("通了").contains("qwen-plus").contains("qwen-vl-max").contains("4821");
-        assertThatThrownBy(() -> service.test("5310")).isInstanceOf(BizException.class).hasMessageContaining("没认出");
+        assertThatThrownBy(() -> service.test("5310")).isInstanceOf(BizException.class).hasMessageContaining("没认出").hasMessageNotContaining("4821");
     }
 }

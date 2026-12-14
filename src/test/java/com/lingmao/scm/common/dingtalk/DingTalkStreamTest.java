@@ -5,12 +5,16 @@ import org.springframework.beans.factory.ObjectProvider;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.net.http.WebSocket;
+import java.nio.ByteBuffer;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.verify;
 
 /** 钉钉 Stream 的帧（RFC 035 §3.1）：ping 原样回，消息先回 ACK 再处理，同一条只处理一次，disconnect 重连 */
 class DingTalkStreamTest {
@@ -20,6 +24,27 @@ class DingTalkStreamTest {
     @SuppressWarnings("unchecked")
     private final DingTalkStream stream = new DingTalkStream(mock(DingTalkClient.class), mock(DingTalkSettingsSource.class),
             mock(ObjectProvider.class), mock(ObjectProvider.class), json, Clock.systemDefaultZone());
+
+    @Test
+    void fragmentedMessagesAreBoundedInBytesAndAbortConnection() {
+        WebSocket socket = mock(WebSocket.class);
+        var connection = stream.new Connection();
+        connection.onOpen(socket);
+        connection.onText(socket, "字".repeat(DingTalkStream.MAX_MESSAGE_BYTES / 3), false);
+        connection.onText(socket, "xx", false);
+        verify(socket, never()).abort();
+        connection.onText(socket, "x", true);
+        verify(socket).abort();
+
+        WebSocket binary = mock(WebSocket.class);
+        var other = stream.new Connection();
+        other.onOpen(binary);
+        other.onBinary(binary, ByteBuffer.allocate(DingTalkStream.MAX_MESSAGE_BYTES), true);
+        other.onBinary(binary, ByteBuffer.allocate(DingTalkStream.MAX_MESSAGE_BYTES), false);
+        verify(binary, never()).abort();
+        other.onBinary(binary, ByteBuffer.allocate(1), true);
+        verify(binary).abort();
+    }
 
     @Test
     void pingIsEchoed() {

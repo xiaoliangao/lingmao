@@ -7,6 +7,7 @@ import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.llm.OcrTaskVO;
 import com.lingmao.scm.common.page.PageQuery;
+import com.lingmao.scm.common.scope.DeploymentNamespace;
 import com.lingmao.scm.module.biz.dto.AttachmentReq;
 import com.lingmao.scm.module.biz.dto.DocActionReq;
 import com.lingmao.scm.module.biz.dto.DocRef;
@@ -38,6 +39,8 @@ import com.lingmao.scm.module.system.dto.FileVO;
 import com.lingmao.scm.module.system.service.AiModelService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
 import com.lingmao.scm.module.system.service.FileService;
+import com.lingmao.scm.module.system.service.UploadStore;
+import com.lingmao.scm.module.system.service.impl.JdbcUploadCatalog;
 import org.apache.poi.ss.usermodel.Row;
 import org.apache.poi.ss.usermodel.Sheet;
 import org.apache.poi.xssf.usermodel.XSSFWorkbook;
@@ -63,6 +66,9 @@ import java.util.concurrent.ThreadLocalRandom;
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.assertj.core.api.Assertions.tuple;
+import static org.mockito.Mockito.mock;
+import static org.mockito.Mockito.verify;
+import static org.mockito.Mockito.verifyNoMoreInteractions;
 
 /**
  * 供应商对账在真库上（RFC 019 §5）：拉单据的 SQL（采购单位、退货负数、回货按生产单单价、次品扣款），
@@ -97,6 +103,44 @@ class SettleIT {
     @AfterEach
     void logout() {
         TestIdentity.clear();
+    }
+
+    @Test
+    void cleanupKeepsOcrOriginalsEvenWhenResumingDeletion() throws Exception {
+        Fixture f = fixture();
+        LocalDate today = LocalDate.now();
+        purchaseDoc(f, "PURCHASE_IN", "RKO" + f.tag, today, null, new String[][]{{"1", "20", "20"}});
+        long statement = statementService.create(new StatementCreateReq(f.company, f.supplier, today, today, null)).id();
+        String tenant = "ocr-" + f.tag;
+        String base = "/files/" + tenant + "/";
+        UploadStore store = mock(UploadStore.class);
+        JdbcUploadCatalog catalog = new JdbcUploadCatalog(jdbc, new DeploymentNamespace(tenant), store);
+        for (String name : List.of("对账", "BOM", "待续删", "孤儿", "未删完")) {
+            jdbc.update("""
+                    INSERT INTO sys_upload_file(file_url, tenant_key, status, touched_at)
+                    VALUES (?, ?, ?, clock_timestamp() - interval '25 hours')
+                    """, base + name, tenant, name.equals("待续删") || name.equals("未删完") ? "DELETING" : "READY");
+        }
+        jdbc.update("""
+                INSERT INTO stl_ocr_task(statement_id, files, pages, model, status)
+                VALUES (?, jsonb_build_array(jsonb_build_object('url', ?, 'name', '原件'), jsonb_build_object('url', ?)), 2, '测试', 'DONE')
+                """, statement, base + "对账", base + "待续删");
+        jdbc.update("""
+                INSERT INTO tp_ocr_task(pack_id, files, pages, model, status)
+                SELECT id, jsonb_build_array(jsonb_build_object('url', ?, 'size', 10)), 1, '测试', 'FAILED'
+                FROM tp_tech_pack WHERE style_id=?
+                """, base + "BOM", f.style);
+
+        catalog.runUntil(() -> false);
+        catalog.runUntil(() -> false);
+
+        verify(store).delete(new UploadStore.Slot(base + "孤儿", null));
+        verify(store).delete(new UploadStore.Slot(base + "未删完", null));
+        verifyNoMoreInteractions(store);
+        assertThat(jdbc.queryForList("SELECT file_url FROM sys_upload_file WHERE tenant_key=? AND status='READY'",
+                String.class, tenant)).containsExactlyInAnyOrder(base + "对账", base + "BOM");
+        assertThat(jdbc.queryForObject("SELECT status FROM sys_upload_file WHERE file_url=?", String.class, base + "待续删"))
+                .isEqualTo("DELETING");
     }
 
     /** 列表返回当前乐观锁版本，可以直接用于发送、撤回这些批量动作 */
@@ -257,7 +301,7 @@ class SettleIT {
         fake.createContext("/v1/chat/completions", ex -> {
             auth.set(ex.getRequestHeaders().getFirst("Authorization"));
             ex.getRequestBody().readAllBytes();
-            byte[] b = (status[0] == 200 ? reply : "{\"error\":{\"message\":\"Incorrect API key provided.\"}}")
+            byte[] b = (status[0] == 200 ? reply : "{\"error\":{\"message\":\"UPSTREAM-MARK-6dc624\"}}")
                     .getBytes(java.nio.charset.StandardCharsets.UTF_8);
             ex.sendResponseHeaders(status[0], b.length);
             ex.getResponseBody().write(b);
@@ -329,7 +373,9 @@ class SettleIT {
             status[0] = 401;
             int v = statementService.detail(sup.id()).getVersion();
             assertThatThrownBy(() -> statementService.recognize(sup.id(), new RecognizeReq(v, List.of(att))))
-                    .isInstanceOf(BizException.class).hasMessageContaining("识别失败").hasMessageContaining("Key 不对");
+                    .isInstanceOf(BizException.class).hasMessageContaining("识别失败").hasMessageContaining("Key 不对").hasMessageNotContaining("UPSTREAM-MARK-6dc624");
+            assertThat(jdbc.queryForObject("SELECT error FROM stl_ocr_task WHERE statement_id = ? AND status = 'FAILED'",
+                    String.class, sup.id())).contains("Key 不对").doesNotContain("UPSTREAM-MARK-6dc624");
             assertThat(jdbc.queryForObject("SELECT count(*) FROM stl_ocr_task WHERE statement_id = ? AND status = 'FAILED'",
                     Integer.class, sup.id())).isEqualTo(1);
         } finally {

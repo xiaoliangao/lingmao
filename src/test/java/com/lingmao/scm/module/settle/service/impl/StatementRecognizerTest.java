@@ -116,8 +116,8 @@ class StatementRecognizerTest {
     /** 规则：模型回的不是表：报哪一页、请再试 */
     @Test
     void parse_rejectsNonTable() {
-        assertThatThrownBy(() -> recognizer.parse("照片 3", new VisionClient.Reply("抱歉，我看不清这张图。", 1, 1)))
-                .isInstanceOf(VisionClient.VisionException.class).hasMessageContaining("照片 3");
+        assertThatThrownBy(() -> recognizer.parse("照片 3", new VisionClient.Reply("NOT-A-TABLE-6dc624", 1, 1)))
+                .isInstanceOf(VisionClient.VisionException.class).hasMessageContaining("照片 3").hasMessageNotContaining("NOT-A-TABLE-6dc624");
     }
 
     /** 规则：核对过的表变成工作表，和 Excel 一样读：认表头、补年份、去千分位、跳过合计行；改了几格按位置数 */

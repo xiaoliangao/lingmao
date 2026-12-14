@@ -1,6 +1,11 @@
 package com.lingmao.scm.module.inventory.service.impl;
 
 import com.lingmao.scm.common.doc.DocStatus;
+import com.lingmao.scm.common.excel.Excel;
+import com.lingmao.scm.common.excel.ImportError;
+import com.lingmao.scm.common.excel.ImportPreviewRow;
+import com.lingmao.scm.common.excel.ImportSource;
+import com.lingmao.scm.common.excel.ImportTableForm;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
 import com.lingmao.scm.module.basic.service.CompanyService;
@@ -28,6 +33,7 @@ import com.lingmao.scm.module.inventory.mapper.InvCountMapper;
 import com.lingmao.scm.module.inventory.mapper.StockLogMapper;
 import com.lingmao.scm.module.inventory.mapper.StockMapper;
 import com.lingmao.scm.module.system.entity.RoleDataScope;
+import com.lingmao.scm.module.system.service.DictDataService;
 import com.lingmao.scm.module.system.service.UserService;
 import com.lingmao.scm.security.LoginUser;
 import org.junit.jupiter.api.AfterEach;
@@ -36,6 +42,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.extension.ExtendWith;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import org.springframework.mock.web.MockMultipartFile;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
@@ -72,7 +79,7 @@ class CountServiceImplTest {
     @Mock
     private StockLedger ledger;
     @Mock
-    private CountExcel excel;
+    private DictDataService dicts;
     @Mock
     private MaterialService materialService;
     @Mock
@@ -96,7 +103,7 @@ class CountServiceImplTest {
 
     @BeforeEach
     void setUp() {
-        service = new CountServiceImpl(countMapper, itemMapper, categoryMapper, stockMapper, stockLogMapper, ledger, excel,
+        service = new CountServiceImpl(countMapper, itemMapper, categoryMapper, stockMapper, stockLogMapper, ledger, new CountExcel(dicts),
                 materialService, materialCategoryService, warehouseService, companyService, userService, docHeaderService,
                 docLogService, attachmentService, serialNoGenerator, Clock.systemDefaultZone(), com.lingmao.scm.DirectFileImports.INSTANCE);
         SecurityContextHolder.getContext().setAuthentication(
@@ -233,6 +240,83 @@ class CountServiceImplTest {
         }
     }
 
+    @Test
+    void oldSheetRejectedAfterRefreshForFileAndEditedPreview() {
+        InvCount count = count(DocStatus.DRAFT, CountPurpose.DAILY);
+        count.setCompanyId(1L);
+        InvCountItem item = item(1, "120", "120");
+        item.setBookRevision(4L);
+        MaterialSkuBrief sku = new MaterialSkuBrief();
+        sku.setSkuCode("A");
+        sku.setStockUnit("米");
+        CountExcel exporter = new CountExcel(dicts);
+        var file = new MockMultipartFile("file", "盘点表.xlsx", Excel.CONTENT_TYPE,
+                exporter.sheet(count, List.of(item), Map.of(11L, sku)));
+        when(countMapper.selectById(7L)).thenReturn(count);
+        when(countMapper.lockById(7L)).thenReturn(count);
+        when(itemMapper.selectByCount(7L)).thenReturn(List.of(item));
+        when(materialService.skuIdsByCodes(any())).thenReturn(Map.of("A", 11L));
+        Stock stock = new Stock();
+        stock.setMaterialSkuId(11L);
+        stock.setQty(new BigDecimal("120"));
+        stock.setMovementRevision(4L);
+        when(stockMapper.selectBySkus(org.mockito.ArgumentMatchers.eq(3L), any())).thenReturn(List.of(stock));
+        when(ledger.lockBalances(3L, List.of(11L))).thenReturn(Map.of(11L, stock));
+        var preview = service.importSheetPreview(7L, ImportSource.preview(file, null));
+        assertThat(preview.errors()).isEmpty();
+        var rows = preview.sheets().getFirst().rows();
+        String token = rows.getFirst().cells().get(CountExcel.SNAPSHOT);
+        assertThat(CountExcel.matches(token, count, item)).isTrue();
+        count.setWarehouseId(9L);
+        assertThat(CountExcel.matches(token, count, item)).isFalse();
+        count.setWarehouseId(3L);
+        count.setId(8L);
+        assertThat(CountExcel.matches(token, count, item)).isFalse();
+        count.setId(7L);
+
+        // 出入相抵，账面数量没变。刷新前和刷新后都不能写回旧计数。
+        stock.setMovementRevision(6L);
+        assertThat(service.importSheetPreview(7L, ImportSource.preview(file, null)).errors())
+                .singleElement().satisfies(e -> assertThat(e.message()).contains("重数"));
+        item.setBookRevision(6L);
+        item.setCountedQty(null);
+        assertRejected(ImportSource.file(file), "重数");
+        assertRejected(edited(rows), "重数");
+        assertRejected(edited(List.of(new ImportPreviewRow(2, Map.of("SKU 码", "A", "实盘数", "120")))), "重新导出");
+        verify(itemMapper, never()).update(any(InvCountItem.class), any());
+        verify(countMapper, never()).update(any(), any());
+    }
+
+    @Test
+    void openingKeepsOriginalColumnsAndAcceptsOldCounts() {
+        InvCount count = count(DocStatus.DRAFT, CountPurpose.OPENING);
+        MaterialSkuBrief sku = new MaterialSkuBrief();
+        sku.setSkuCode("A");
+        sku.setStockUnit("米");
+        CountExcel exporter = new CountExcel(dicts);
+        var file = new MockMultipartFile("file", "期初.xlsx", Excel.CONTENT_TYPE,
+                exporter.sheet(count, List.of(item(1, "0", "120")), Map.of(11L, sku)));
+        var data = exporter.read(ImportSource.file(file), CountPurpose.OPENING).dataOrThrow();
+        assertThat(data).singleElement().satisfies(row -> {
+            assertThat(row.getSnapshot()).isNull();
+            assertThat(row.getCountedQty()).isEqualByComparingTo("120");
+        });
+    }
+
+    private void assertRejected(ImportSource source, String hint) {
+        assertThatThrownBy(() -> service.importSheet(7L, source)).isInstanceOfSatisfying(BizException.class, e -> {
+            assertThat(e.getCode()).isEqualTo(1003);
+            assertThat((List<?>) e.getData()).singleElement().isInstanceOfSatisfying(ImportError.class, error -> {
+                assertThat(error.row()).isEqualTo(2);
+                assertThat(error.message()).contains(hint);
+            });
+        });
+    }
+
+    private ImportSource edited(List<ImportPreviewRow> rows) {
+        return ImportSource.table(new ImportTableForm(List.of(new ImportTableForm.Sheet(null, rows)), Map.of()));
+    }
+
     private static void loginAs(long userId, String... authorities) {
         SecurityContextHolder.getContext().setAuthentication(new UsernamePasswordAuthenticationToken(
                 new LoginUser(userId, "jti"), null, java.util.Arrays.stream(authorities).map(SimpleGrantedAuthority::new).toList()));
@@ -248,6 +332,7 @@ class CountServiceImplTest {
         c.setStatus(status);
         c.setVersion(0);
         c.setCountDate(LocalDate.of(2026, 11, 17));
+        c.setBookTime(java.time.OffsetDateTime.parse("2026-11-17T10:00:00+08:00"));
         c.setCreateBy(1L);
         c.setCounterId(1L);
         return c;

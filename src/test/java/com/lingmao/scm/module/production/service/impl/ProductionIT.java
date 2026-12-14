@@ -64,12 +64,17 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
 import org.springframework.security.core.authority.SimpleGrantedAuthority;
 import org.springframework.security.core.context.SecurityContextHolder;
+import org.springframework.transaction.PlatformTransactionManager;
+import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.Executors;
 import java.util.concurrent.ThreadLocalRandom;
+import java.util.concurrent.TimeUnit;
 
 import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
@@ -123,6 +128,8 @@ class ProductionIT {
     private ProductionOrderItemMapper prdItemMapper;
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    @Autowired
+    private PlatformTransactionManager transactions;
 
     @AfterEach
     void logout() {
@@ -697,6 +704,82 @@ class ProductionIT {
         assertThat(productionOrderService.materials(prdId).docs()).isEmpty();
         assertThat(jdbcTemplate.queryForObject("SELECT count(*) FROM inv_stock_log WHERE material_sku_id=?",
                 Integer.class, f.sku)).isZero();
+    }
+
+    /** 同一张订单拆两张生产单。后过账的一方要等先过账的提交，才能取合计、判断是不是都领齐了。 */
+    @Test
+    void concurrentIssuesRecomputeTotalsAndCompletionAfterCalcLock() throws Exception {
+        Fixture f = fixture();
+        LocalDate commit = LocalDate.now().plusDays(40);
+        long order = approvedOrder(f, commit);
+        long a = scheduleService.schedule(scheduleReq(f, order, commit.minusDays(10),
+                Map.of(orderLine(order, f.skuM), 60))).getFirst().id();
+        long b = scheduleService.schedule(scheduleReq(f, order, commit.minusDays(10),
+                Map.of(orderLine(order, f.skuL), 40))).getFirst().id();
+        for (long id : List.of(a, b)) {
+            productionOrderService.act(id, "submit", new DocActionReq(productionOrderService.detail(id).getVersion(), null));
+            TestIdentity.asAuditor(jdbcTemplate, () -> productionOrderService.act(id, "audit",
+                    new DocActionReq(productionOrderService.detail(id).getVersion(), null)));
+        }
+        jdbcTemplate.update("INSERT INTO inv_stock (warehouse_id, material_sku_id, qty) VALUES (?, ?, 500)", f.warehouse, f.sku);
+        long calc = jdbcTemplate.queryForObject("INSERT INTO mrp_calc(no, company_id, status) VALUES (?, ?, 'CONFIRMED') RETURNING id",
+                Long.class, "SLIT" + order, f.company);
+        jdbcTemplate.update("INSERT INTO mrp_calc_order(calc_id, order_id) VALUES (?, ?)", calc, order);
+        jdbcTemplate.update("""
+                INSERT INTO mrp_calc_item(calc_id, seq, material_sku_id, gross_qty, need_qty, net_qty)
+                VALUES (?, 1, ?, 150, 150, 150)
+                """, calc, f.sku);
+        issueTogether(f, a, "30", b, "20");
+        assertThat(jdbcTemplate.queryForObject("SELECT issued_qty FROM mrp_calc_item WHERE calc_id=?", BigDecimal.class, calc))
+                .isEqualByComparingTo("50");
+        assertThat(jdbcTemplate.queryForObject("SELECT status FROM mrp_calc WHERE id=?", String.class, calc)).isEqualTo("CONFIRMED");
+
+        issueTogether(f, a, "60", b, "40");
+        assertThat(jdbcTemplate.queryForObject("SELECT issued_qty FROM mrp_calc_item WHERE calc_id=?", BigDecimal.class, calc))
+                .isEqualByComparingTo("150");
+        assertThat(jdbcTemplate.queryForMap("SELECT status, close_reason FROM mrp_calc WHERE id=?", calc))
+                .containsEntry("status", "CLOSED").containsEntry("close_reason", "ISSUED");
+    }
+
+    private void issueTogether(Fixture f, long a, String qtyA, long b, String qtyB) throws Exception {
+        InvDocCreatedVO first = invDocService.fromSource(BizType.PRODUCTION_ORDER, a, stockReq(InvDocType.ISSUE_OUT, f, qtyA));
+        InvDocCreatedVO second = invDocService.fromSource(BizType.PRODUCTION_ORDER, b, stockReq(InvDocType.ISSUE_OUT, f, qtyB));
+        var workerPid = new CompletableFuture<Integer>();
+        try (var worker = Executors.newSingleThreadExecutor()) {
+            var tx = new TransactionTemplate(transactions);
+            var posting = tx.execute(status -> {
+                TestIdentity.asAuditor(jdbcTemplate, () -> invDocService.act(first.id(), "audit", new DocActionReq(first.version(), null)));
+                int blocker = jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class);
+                var future = worker.submit(() -> {
+                    TestIdentity.login(f.user, PERMS);
+                    TestIdentity.company(f.company);
+                    try {
+                        tx.executeWithoutResult(secondTx -> {
+                            jdbcTemplate.execute("SET LOCAL lock_timeout='8s'");
+                            workerPid.complete(jdbcTemplate.queryForObject("SELECT pg_backend_pid()", Integer.class));
+                            TestIdentity.asAuditor(jdbcTemplate, () -> invDocService.act(second.id(), "audit",
+                                    new DocActionReq(second.version(), null)));
+                        });
+                    } finally {
+                        TestIdentity.clear();
+                    }
+                });
+                // 第一笔已过账但还没提交，确认第二笔真在等算料单行锁，再让第一笔提交。
+                int pid = workerPid.orTimeout(5, TimeUnit.SECONDS).join();
+                long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+                while (System.nanoTime() < deadline) {
+                    if (Boolean.TRUE.equals(jdbcTemplate.queryForObject("SELECT ? = ANY(pg_blocking_pids(?))",
+                            Boolean.class, blocker, pid))) {
+                        assertThat(jdbcTemplate.queryForObject("SELECT query FROM pg_stat_activity WHERE pid=?", String.class, pid))
+                                .containsIgnoringCase("mrp_calc");
+                        return future;
+                    }
+                    java.util.concurrent.locks.LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+                }
+                throw new AssertionError("第二笔领料没有等第一笔提交");
+            });
+            posting.get(10, TimeUnit.SECONDS);
+        }
     }
 
     /** 删草稿：件数退回订单的待排单，订单记一条；作废同样退回（docs/api/05 §3.2.5、§3.2.6） */

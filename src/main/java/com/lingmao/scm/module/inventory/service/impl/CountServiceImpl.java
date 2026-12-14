@@ -731,7 +731,7 @@ public class CountServiceImpl implements CountService {
     public byte[] sheet(long id) {
         InvCount count = getVisible(id);
         List<InvCountItem> items = itemMapper.selectByCount(id);
-        byte[] bytes = excel.sheet(items, materialService.skuBriefs(items.stream().map(InvCountItem::getMaterialSkuId).toList()));
+        byte[] bytes = excel.sheet(count, items, materialService.skuBriefs(items.stream().map(InvCountItem::getMaterialSkuId).toList()));
         docLogService.add(BizType.INV_COUNT, count.getId(), "export-sheet", null);
         return bytes;
     }
@@ -744,8 +744,12 @@ public class CountServiceImpl implements CountService {
     public ImportResult importSheet(long id, ImportSource source) {
         InvCount count = find(id, false);
         FLOW.next("edit", count.getStatus());
-        return imports.execute("count", "count:" + id, "inventory:count:import", source, Map.of("companyId", count.getCompanyId()),
-                () -> excel.read(source), rows -> writeImport(count, rows));
+        // 重新取账面后要复核旧表，不能直接回放刷新前的成功回执。普通导入只改版本，不改取账时间。
+        var options = count.getPurpose() == CountPurpose.DAILY
+                ? Map.of("companyId", count.getCompanyId(), "bookTime", count.getBookTime().toInstant().toString())
+                : Map.of("companyId", count.getCompanyId());
+        return imports.execute("count", "count:" + id, "inventory:count:import", source, options,
+                () -> excel.read(source, count.getPurpose()), rows -> writeImport(count, rows));
     }
 
     @Override
@@ -753,8 +757,15 @@ public class CountServiceImpl implements CountService {
         InvCount count = find(id, false);
         FLOW.next("edit", count.getStatus());
         return imports.preview("inventory:count:import", source, () -> {
-            ExcelImport<CountExcel.SheetRow> rows = excel.read(source);
-            checkSkus(rows);
+            ExcelImport<CountExcel.SheetRow> rows = excel.read(source, count.getPurpose());
+            Map<String, Long> skuIds = checkSkus(rows);
+            if (count.getPurpose() == CountPurpose.DAILY && !skuIds.isEmpty()) {
+                var bySku = itemMapper.selectByCount(id).stream()
+                        .collect(Collectors.toMap(InvCountItem::getMaterialSkuId, Function.identity()));
+                var stock = stockMapper.selectBySkus(count.getWarehouseId(), skuIds.values()).stream()
+                        .collect(Collectors.toMap(Stock::getMaterialSkuId, s -> new Book(s.getQty(), s.getMovementRevision())));
+                checkSnapshots(count, rows, skuIds, bySku, stock);
+            }
             return rows.dataOrThrow();
         });
     }
@@ -773,13 +784,35 @@ public class CountServiceImpl implements CountService {
         return skuIds;
     }
 
+    /** 预览只读，正式导回锁住单头和库存再查一次。已取账面的行才能接收实盘数。 */
+    private static void checkSnapshots(InvCount count, ExcelImport<CountExcel.SheetRow> rows, Map<String, Long> skuIds,
+                                       Map<Long, InvCountItem> bySku, Map<Long, Book> stock) {
+        for (var line : rows.lines()) {
+            CountExcel.SheetRow row = line.data();
+            String code = codeOf(row);
+            if (row.getCountedQty() == null || code == null || !skuIds.containsKey(code)) continue;
+            Long sku = skuIds.get(code);
+            InvCountItem item = bySku.get(sku);
+            if (row.getSnapshot() == null || row.getSnapshot().isBlank()) {
+                // 新加物料只拍账，不沿用文件里的计数。
+                if (item != null) rows.error(line.row(), "实盘数", "缺少盘点校验码，请重新导出这张盘点表，重数后再导回");
+            } else if (!CountExcel.matches(row.getSnapshot(), count, item)) {
+                rows.error(line.row(), "实盘数", "盘点单或行不符，或导出后这行有进出、账面变了，请重新导出并重数");
+            } else if (!stock.containsKey(sku) || item.getBookRevision() != stock.get(sku).revision()) {
+                rows.error(line.row(), "实盘数", "取账面后这行有进出，账面变了，请重新取账面数、导出并重数");
+            }
+        }
+    }
+
     private ImportResult writeImport(InvCount count, ExcelImport<CountExcel.SheetRow> rows) {
         long id = count.getId();
         Map<String, Long> skuIds = checkSkus(rows);
+        InvCount locked = lock(id, count.getVersion());
+        FLOW.next("edit", locked.getStatus());
         List<InvCountItem> existing = itemMapper.selectByCount(id);
         Map<Long, InvCountItem> bySku = existing.stream().collect(Collectors.toMap(InvCountItem::getMaterialSkuId, Function.identity()));
 
-        List<Long> newSkus = new ArrayList<>();
+        List<Long> filledSkus = new ArrayList<>();
         Map<Long, Integer> newRowOf = new LinkedHashMap<>();
         int skipped = 0;
         for (ExcelImport.Line<CountExcel.SheetRow> line : rows.lines()) {
@@ -789,15 +822,17 @@ public class CountServiceImpl implements CountService {
                 continue;
             } else if (line.data().getCountedQty() == null) {
                 skipped++;
-            } else if (!bySku.containsKey(skuId) && !newRowOf.containsKey(skuId)) {
-                newSkus.add(skuId);
-                newRowOf.put(skuId, line.row());
+            } else {
+                filledSkus.add(skuId);
+                if (!bySku.containsKey(skuId)) newRowOf.putIfAbsent(skuId, line.row());
             }
         }
-        InvCount locked = lock(id, count.getVersion());
-        FLOW.next("edit", locked.getStatus());
-        Map<Long, Book> stock = books(locked, newSkus);
-        if (count.getPurpose() == CountPurpose.OPENING) {
+        Map<Long, Book> stock;
+        if (locked.getPurpose() == CountPurpose.DAILY) {
+            stock = books(locked, filledSkus);
+            checkSnapshots(locked, rows, skuIds, bySku, stock);
+        } else {
+            stock = books(locked, newRowOf.keySet());
             newRowOf.forEach((skuId, row) -> {
                 if (stock.get(skuId).qty().signum() != 0) {
                     rows.error(row, "SKU 码", "这个仓已经有它的库存，期初录入只录还没有库存的，请用日常盘点");
@@ -808,7 +843,7 @@ public class CountServiceImpl implements CountService {
 
         int seq = existing.stream().mapToInt(InvCountItem::getSeq).max().orElse(0);
         Map<Long, InvCountItem> added = new LinkedHashMap<>();
-        for (Long skuId : newSkus) {
+        for (Long skuId : newRowOf.keySet()) {
             added.put(skuId, newItem(id, ++seq, skuId, stock.get(skuId)));
         }
         if (!added.isEmpty()) {
@@ -824,7 +859,7 @@ public class CountServiceImpl implements CountService {
             InvCountItem item = bySku.containsKey(skuId) ? bySku.get(skuId) : added.get(skuId);
             // 新行是在本次导入才拍账，文件里的旧计数不属于这个测量窗口。
             if (count.getPurpose() == CountPurpose.DAILY && added.containsKey(skuId)) {
-                rows.note(line.row(), "实盘数", "新加物料已取账面；请从现在开始重新数货后填写或重新导回，旧实盘数未沿用");
+                rows.note(line.row(), "实盘数", "新加物料已取账面，请重新导出并重数后填写或导回，旧实盘数未沿用");
                 continue;
             }
             itemMapper.update(new InvCountItem(), new LambdaUpdateWrapper<InvCountItem>()

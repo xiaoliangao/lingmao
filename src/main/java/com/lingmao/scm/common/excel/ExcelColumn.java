@@ -67,6 +67,7 @@ public final class ExcelColumn<R, V> {
     private boolean code;
     private boolean percent;
     private boolean raw;
+    private boolean hidden;
     private int maxLength;
     private String example;
     private String note;
@@ -197,6 +198,16 @@ public final class ExcelColumn<R, V> {
 
     Kind kind() {
         return kind;
+    }
+
+    /** 导出时隐藏供原表导回核对的列，读表时照常识别。 */
+    public ExcelColumn<R, V> hidden() {
+        this.hidden = true;
+        return this;
+    }
+
+    boolean isHidden() {
+        return hidden;
     }
 
     boolean isRequired() {

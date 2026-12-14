@@ -388,6 +388,32 @@ class PurchaseIT {
                 Long.class, purchase.getId())).containsExactlyInAnyOrder(firstCalc, secondCalc);
     }
 
+    @Test
+    void reverseWithRoundingResidueRollsBackBeforeStockAndNamesLaterReturn() {
+        Fixture f = fixture(null);
+        jdbcTemplate.update("UPDATE bas_material SET purchase_unit='YARD', conversion_factor=0.9144, ref_price=10.15 WHERE id=?",
+                f.material);
+        long po = approvedStockPo(f, "3", LocalDate.now().plusDays(3));
+        long a = postFromPo(po, stockReq(f, po, InvDocType.PURCHASE_IN, "1.5"));
+        long b = postFromPo(po, stockReq(f, po, InvDocType.PURCHASE_IN, "1.5"));
+        long returned = postFromPo(po, stockReq(f, po, InvDocType.PURCHASE_RETURN, "1.5"));
+        var original = invDocService.detail(b);
+        String no = invDocService.detail(returned).getNo();
+        assertThatThrownBy(() -> invDocService.act(b, "unaudit", new DocActionReq(original.getVersion(), null)))
+                .isInstanceOf(BizException.class).hasMessageContaining("尾差").hasMessageContaining(no);
+        assertThat(invDocService.detail(b).getVersion()).isEqualTo(original.getVersion());
+        assertThat(stockLogCount(b)).isEqualTo(1);
+        assertReceiptTotals(f, po, "3", "1.5", "1.372");
+
+        for (long id : List.of(returned, b, a)) {
+            invDocService.act(id, "unaudit", new DocActionReq(invDocService.detail(id).getVersion(), null));
+            assertThat(stockLogCount(id)).isEqualTo(2);
+        }
+        assertReceiptTotals(f, po, "0", "0", "0");
+        assertThat(jdbcTemplate.queryForObject("SELECT sum(amount) FROM inv_stock_log WHERE material_sku_id=?",
+                BigDecimal.class, f.sku)).isZero();
+    }
+
     /** 同一采购行按缸号拆行：新建、增行保存、过账、退货、反审核、作废都保留独立明细，来源按合计回写。 */
     @Test
     void splitDyeLotsPersistThroughDraftPostingReturnAndReversal() {

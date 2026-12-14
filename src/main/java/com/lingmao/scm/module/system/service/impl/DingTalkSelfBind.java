@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.system.service.impl;
 
+import com.lingmao.scm.common.dingtalk.DingTalkClient.Member;
 import com.lingmao.scm.common.exception.BizException;
 import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -57,6 +58,22 @@ class DingTalkSelfBind {
         throw new IllegalStateException("连着 8 次撞上别人的数字");
     }
 
+    /** 同一个钉钉号的本人确认和姓名匹配排队。等到锁后用下一条语句查最新绑定。 */
+    private void lockStaff(String staffId) {
+        jdbc.queryForObject("SELECT 1 FROM pg_advisory_xact_lock(7601, hashtext(?))", Integer.class, staffId);
+    }
+
+    /** 只写仍在用、姓名没变、尚未绑定的账号。查通讯录在事务外。 */
+    @Transactional
+    boolean bindByName(long userId, String nickname, Member member) {
+        lockStaff(member.userId());
+        return jdbc.update("""
+                UPDATE sys_user SET dingtalk_user_id = ?, dingtalk_name = ?, dingtalk_bind = 'NAME'
+                WHERE id = ? AND nickname = ? AND dingtalk_user_id IS NULL AND dingtalk_bind IS NULL
+                  AND NOT EXISTS (SELECT 1 FROM sys_user WHERE dingtalk_user_id = ? AND dingtalk_bind = 'CONFIRMED' AND deleted = false)
+                  AND\s""" + DingTalkRecipients.REACHABLE, member.userId(), member.name(), userId, nickname, member.userId()) == 1;
+    }
+
     /** 钉钉里发来数字：对上了记成本人确认；对不上抛 BizException（原因给发消息的人看） */
     @Transactional
     Confirmed confirm(String staffId, String nick, String code) {
@@ -72,6 +89,7 @@ class DingTalkSelfBind {
         if (names.isEmpty()) {
             throw new BizException("这个系统账号已停用，或者是工厂账号，不能绑钉钉");
         }
+        lockStaff(staffId);
         List<String> holders = jdbc.queryForList("""
                 SELECT nickname FROM sys_user WHERE dingtalk_user_id = ? AND dingtalk_bind = 'CONFIRMED' AND id <> ? AND\s"""
                 + DingTalkRecipients.REACHABLE, String.class, staffId, userId);

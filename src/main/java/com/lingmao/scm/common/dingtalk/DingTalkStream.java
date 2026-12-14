@@ -45,6 +45,7 @@ public class DingTalkStream implements SmartLifecycle {
 
     private static final Logger log = LoggerFactory.getLogger(DingTalkStream.class);
     public static final String BOT_TOPIC = "/v1.0/im/bot/messages/get";
+    static final int MAX_MESSAGE_BYTES = 512 * 1024;
     private static final Duration CHECK = Duration.ofSeconds(30);
     private static final Duration IDLE = Duration.ofMinutes(3);
     private static final Duration MIN_BACKOFF = Duration.ofSeconds(5);
@@ -374,9 +375,10 @@ public class DingTalkStream implements SmartLifecycle {
     }
 
     /** 一条 WebSocket 连接 */
-    private final class Connection implements WebSocket.Listener {
+    final class Connection implements WebSocket.Listener {
         private final CompletableFuture<Void> closed = new CompletableFuture<>();
         private final StringBuilder partial = new StringBuilder();
+        private int messageBytes;
         private volatile WebSocket socket;
         private volatile Instant lastFrame = clock.instant();
 
@@ -390,8 +392,18 @@ public class DingTalkStream implements SmartLifecycle {
         @Override
         public CompletionStage<?> onText(WebSocket webSocket, CharSequence data, boolean last) {
             lastFrame = clock.instant();
+            // 拼接前按 UTF-8 计字节。补充字符的一对代理项各算两字节，跨分片也一样。
+            for (int i = 0; i < data.length(); i++) {
+                char ch = data.charAt(i);
+                messageBytes += ch < 128 ? 1 : ch < 2048 || Character.isSurrogate(ch) ? 2 : 3;
+                if (messageBytes > MAX_MESSAGE_BYTES) {
+                    oversized();
+                    return null;
+                }
+            }
             partial.append(data);
             if (last) {
+                messageBytes = 0;
                 String text = partial.toString();
                 partial.setLength(0);
                 String reply = onFrame(text, DingTalkStream.this::dispatch, this::close);
@@ -403,9 +415,20 @@ public class DingTalkStream implements SmartLifecycle {
             return null;
         }
 
+        private void oversized() {
+            log.warn("钉钉消息过大，断开后重连");
+            partial.setLength(0);
+            abort();
+        }
+
         @Override
         public CompletionStage<?> onBinary(WebSocket webSocket, ByteBuffer data, boolean last) {
             lastFrame = clock.instant();
+            if (data.remaining() > MAX_MESSAGE_BYTES - messageBytes) {
+                oversized();
+                return null;
+            }
+            messageBytes = last ? 0 : messageBytes + data.remaining();
             webSocket.request(1);
             return null;
         }

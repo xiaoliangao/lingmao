@@ -164,6 +164,17 @@ class DingTalkClientTest {
         assertThat(tokenCalls.get()).isEqualTo(2);
     }
 
+    @Test
+    void oversizedDirectoryOrErrorIsControlled() {
+        DingTalkClient c = client(null);
+        memberError = "x".repeat(DingTalkClient.MAX_RESPONSE_BYTES + 1);
+        assertThatThrownBy(c::members).isInstanceOf(DingTalkException.class).hasMessageContaining("过大");
+        robotStatus = 502;
+        robotReply = "x".repeat(64 * 1024 + 1);
+        assertThatThrownBy(() -> c.send("u1", "标题", "内容", "打开", null))
+                .isInstanceOf(DingTalkException.class).hasMessageContaining("过大");
+    }
+
     /** 规则：连不上是 errcode -1（发件箱按临时问题重试） */
     @Test
     void unreachable_isMinusOne() {

@@ -1,5 +1,6 @@
 package com.lingmao.scm.common.dingtalk;
 
+import com.lingmao.scm.common.http.BoundedHttp;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
@@ -10,7 +11,6 @@ import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -40,6 +40,7 @@ import java.util.regex.Pattern;
  */
 @Component
 public class DingTalkClient {
+    static final int MAX_RESPONSE_BYTES = 2 * 1024 * 1024;
 
     /** 查不到这个人（已离职） */
     private static final int USER_NOT_FOUND = 60121;
@@ -302,7 +303,7 @@ public class DingTalkClient {
                 .header("Content-Type", "application/json;charset=utf-8")
                 .header("Accept", "application/json")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
-        HttpResponse<String> res = exchange(req);
+        BoundedHttp.Response res = exchange(req);
         JsonNode body = parse(res.body());
         String endpoint = body.path("endpoint").asString("");
         String ticket = body.path("ticket").asString("");
@@ -363,7 +364,7 @@ public class DingTalkClient {
                 .header("Content-Type", "application/json;charset=utf-8")
                 .header("x-acs-dingtalk-access-token", token())
                 .method(method, HttpRequest.BodyPublishers.ofString(json.writeValueAsString(payload)));
-        HttpResponse<String> res = exchange(req);
+        BoundedHttp.Response res = exchange(req);
         JsonNode body = parse(res.body());
         int status = res.statusCode();
         if (status == 200) {
@@ -410,7 +411,7 @@ public class DingTalkClient {
     }
 
     private JsonNode call(HttpRequest.Builder req) {
-        HttpResponse<String> res = exchange(req);
+        BoundedHttp.Response res = exchange(req);
         if (res.statusCode() != 200) {
             throw new DingTalkException(-1, "钉钉返回 HTTP " + res.statusCode());
         }
@@ -422,9 +423,11 @@ public class DingTalkClient {
         return body;
     }
 
-    private HttpResponse<String> exchange(HttpRequest.Builder req) {
+    private BoundedHttp.Response exchange(HttpRequest.Builder req) {
         try {
-            return http.send(req.timeout(Duration.ofSeconds(8)).build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            return BoundedHttp.send(http, req.timeout(Duration.ofSeconds(8)).build(), MAX_RESPONSE_BYTES);
+        } catch (BoundedHttp.TooLarge e) {
+            throw new DingTalkException(-1, "钉钉返回的内容过大，请稍后重试");
         } catch (IOException e) {
             throw new DingTalkException(-1, "连不上钉钉：" + e.getClass().getSimpleName());
         } catch (InterruptedException e) {

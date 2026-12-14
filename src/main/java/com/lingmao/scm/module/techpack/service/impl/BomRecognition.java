@@ -11,6 +11,7 @@ import com.lingmao.scm.common.llm.VisionClient;
 import com.lingmao.scm.common.llm.VisionSettings;
 import com.lingmao.scm.module.system.service.AiModelService;
 import com.lingmao.scm.module.system.service.AiSwitchService;
+import com.lingmao.scm.module.system.service.UploadCatalog;
 import com.lingmao.scm.module.techpack.dto.BomRecognizeReq;
 import com.lingmao.scm.module.techpack.entity.BomOcrTask;
 import com.lingmao.scm.module.techpack.mapper.BomOcrTaskMapper;
@@ -28,6 +29,7 @@ class BomRecognition {
     private final BomOcrTaskMapper ocrTaskMapper;
     private final AiModelService aiModelService;
     private final AiSwitchService aiSwitchService;
+    private final UploadCatalog uploadCatalog;
     private final FileUrlSigner fileUrlSigner;
     private final BomRecognizer recognizer;
     private final Clock clock;
@@ -58,17 +60,17 @@ class BomRecognition {
             r = recognizer.recognize(settings, pages);
         } catch (VisionClient.VisionException e) {
             task.setStatus(BomOcrTask.FAILED);
-            task.setError(e.getMessage().length() > 500 ? e.getMessage().substring(0, 500) : e.getMessage());
+            task.setError("识别失败：" + e.getMessage());
             task.setDurationMs((int) ((System.nanoTime() - t0) / 1_000_000));
-            ocrTaskMapper.insert(task);
-            throw new BizException("识别失败：" + e.getMessage());
+            uploadCatalog.saveWithReferences(files.stream().map(OcrFile::url).toList(), () -> ocrTaskMapper.insert(task));
+            throw new BizException(task.getError());
         }
         task.setStatus(BomOcrTask.DONE);
         task.setResult(r.table());
         task.setInputTokens(r.inputTokens());
         task.setOutputTokens(r.outputTokens());
         task.setDurationMs((int) ((System.nanoTime() - t0) / 1_000_000));
-        ocrTaskMapper.insert(task);
+        uploadCatalog.saveWithReferences(files.stream().map(OcrFile::url).toList(), () -> ocrTaskMapper.insert(task));
         if (r.table().rows().isEmpty()) {
             throw new BizException("照片里没认出表格：拍清楚、拍全一点再试（PDF 是扫描件的，换清楚点的）");
         }

@@ -121,6 +121,7 @@ final class ExcelWriter {
             cell.setCellValue(columns.get(i).header());
             cell.setCellStyle(styles.header);
             sheet.setColumnWidth(i, width(columns.get(i).header()));
+            if (columns.get(i).isHidden()) sheet.setColumnHidden(i, true);
         }
         sheet.createFreezePane(0, 1);
         List<R> rows = data.rows();

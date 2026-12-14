@@ -662,7 +662,12 @@ public class InvDocServiceImpl implements InvDocService {
         referenceService.assertNoReferrer(BizType.INV_DOC, doc.getId(), "反审核");
         List<InvDocItem> items = itemMapper.selectByDoc(doc.getId());
         if (doc.getSourceType() != null) {
-            handler(BizType.valueOf(doc.getSourceType())).preparePosting(sourcePosting(doc, items), true);
+            StockSourceHandler handler = handler(BizType.valueOf(doc.getSourceType()));
+            SourcePosting sourcePosting = sourcePosting(doc, items);
+            handler.preparePosting(sourcePosting, true);
+            if (isPurchase(doc.getDocType())) {
+                PurchasePostingPrecision.checkReversal(doc, items, handler.purchasePostingBasis(sourcePosting), stockLogMapper);
+            }
         }
         ledger.post(posting(doc, items).reversed());
         docLogService.add(BizType.INV_DOC, doc.getId(), "unaudit", APPROVED, DRAFT, req.reason());

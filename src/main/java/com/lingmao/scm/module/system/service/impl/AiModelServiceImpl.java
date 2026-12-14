@@ -205,8 +205,7 @@ public class AiModelServiceImpl implements AiModelService {
         }
         String said = reply.text().strip();
         if (!said.replaceAll("\\D", "").contains(digits)) {
-            throw new BizException("模型回话了，但没认出图里的数（图里是 " + digits + "，它说「" + (said.length() > 60 ? said.substring(0, 60) + "…" : said)
-                    + "」）。确认是能看图的视觉模型，如 qwen-vl-max、qwen3-vl-plus");
+            throw new BizException("模型回话了，但没认出图里的数，请确认配的是能看图的视觉模型");
         }
         return s.model() + " 认出了图里的 " + digits + "，用时 " + seconds(t0);
     }

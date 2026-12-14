@@ -10,6 +10,7 @@ import com.lingmao.scm.module.production.dto.ProductionStockDocVO;
 import com.lingmao.scm.module.production.entity.ProductionOrder;
 import com.lingmao.scm.security.DataScope;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.Select;
 import org.apache.ibatis.annotations.Update;
@@ -129,6 +130,7 @@ public interface ProductionOrderMapper extends BaseMapper<ProductionOrder> {
             + "WHERE d.source_type = 'PRODUCTION_ORDER' AND d.status = 'APPROVED' AND d.doc_type IN ('ISSUE_OUT', 'RETURN_IN') "
             + "AND p.order_id IN <foreach collection='orderIds' item='id' open='(' separator=',' close=')'>#{id}</foreach> "
             + "GROUP BY p.order_id, i.material_sku_id</script>")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     List<OrderSkuQtyRow> selectIssuedByOrders(@Param("orderIds") Collection<Long> orderIds);
 
     record OrderSkuQtyRow(long orderId, long skuId, BigDecimal qty) {
@@ -144,6 +146,7 @@ public interface ProductionOrderMapper extends BaseMapper<ProductionOrder> {
             + "AND EXISTS (SELECT 1 FROM prd_order p WHERE p.order_id = o.id AND p.status &lt;&gt; 'VOIDED') "
             + "AND NOT EXISTS (SELECT 1 FROM prd_order p WHERE p.order_id = o.id AND p.status NOT IN ('VOIDED', 'CLOSED') "
             + "AND p.issue_status IN ('NONE', 'PARTIAL'))</script>")
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
     List<Long> selectIssuedOrders(@Param("orderIds") Collection<Long> orderIds);
 
     /** 回写领料状态：动作改，不走实体（issue_status 是 updateStrategy = NEVER） */

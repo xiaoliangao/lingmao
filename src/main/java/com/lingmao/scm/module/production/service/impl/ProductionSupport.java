@@ -295,11 +295,12 @@ class ProductionSupport {
         if (status != p.getIssueStatus()) {
             prdMapper.updateIssueStatus(id, status == null ? null : status.name());
         }
-        Set<Long> orders = mrpService.calcPeers(List.of(p.getOrderId()));
-        Map<Long, Map<Long, BigDecimal>> byOrder = new HashMap<>();
-        orders.forEach(o -> byOrder.put(o, new HashMap<>()));
-        prdMapper.selectIssuedByOrders(orders).forEach(r -> byOrder.get(r.orderId()).put(r.skuId(), r.qty()));
-        mrpService.syncIssued(byOrder, new HashSet<>(prdMapper.selectIssuedOrders(orders)));
+        mrpService.syncIssued(p.getOrderId(), orders -> {
+            Map<Long, Map<Long, BigDecimal>> byOrder = new HashMap<>();
+            orders.forEach(o -> byOrder.put(o, new HashMap<>()));
+            prdMapper.selectIssuedByOrders(orders).forEach(r -> byOrder.get(r.orderId()).put(r.skuId(), r.qty()));
+            return new MrpService.Issued(byOrder, new HashSet<>(prdMapper.selectIssuedOrders(orders)));
+        });
     }
 
     // ---------- 列表行 ----------

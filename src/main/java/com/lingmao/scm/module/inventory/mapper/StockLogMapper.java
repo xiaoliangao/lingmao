@@ -37,7 +37,7 @@ public interface StockLogMapper extends BaseMapper<StockLog> {
     /** 采购单锁已持有；只按未冲销原事件聚合，历史已反审草稿后来修改也不会污染本次累计。 */
     @Select("<script>SELECT i.source_item_id, i.material_sku_id, l.change_type, i.purchase_qty, "
             + "i.conversion_factor, i.purchase_price, l.change_qty AS quantity, l.amount, "
-            + "l.purchase_rounding_version AS rounding_version "
+            + "l.purchase_rounding_version AS rounding_version, d.id AS doc_id, d.no AS doc_no "
             + "FROM inv_stock_log l JOIN inv_doc d ON d.id=l.inv_doc_id JOIN inv_doc_item i ON i.id=l.inv_doc_item_id "
             + "WHERE d.source_type='PURCHASE_ORDER' AND d.source_id=#{sourceId} "
             + "AND i.source_item_id IN <foreach collection='sourceItems' item='id' open='(' separator=',' close=')'>#{id}</foreach> "

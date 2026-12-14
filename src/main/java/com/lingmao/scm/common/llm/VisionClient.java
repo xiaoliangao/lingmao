@@ -1,5 +1,7 @@
 package com.lingmao.scm.common.llm;
 
+import com.lingmao.scm.common.http.BoundedHttp;
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
@@ -8,8 +10,6 @@ import java.io.IOException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
-import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Base64;
@@ -23,14 +23,16 @@ import java.util.regex.Pattern;
  * 国内的通义千问（百炼按量付费）、智谱、Kimi，自己部署的 vLLM、Ollama 都认这个格式；地址、Key、模型名由调用方给
  * （管理后台 › AI 功能 配的）。
  * <p>
- * 出错抛 {@link VisionException}，message 是给人看的一句话（不含 Key）：连不上、超时、Key 不对、模型名不对、服务方的原话。
+ * 出错抛 {@link VisionException}，message 是给人看的一句话（不含 Key）：只用本地提示，不透传服务方的报错。
  * <p>
  * 百炼的混合思考模型（qwen3.5-plus 起默认先"思考"再回答）：抄表、"试一下"用不着思考，白等几十秒、白花 token，
  * 所以发给百炼的请求带 {@code enable_thinking: false}；只会思考的模型（qwq、*-thinking）不认这一项回 400，就去掉再问一次。
  * 助手那边同样处理（assistant/src/llm.ts）
  */
+@Slf4j
 @Component
 public class VisionClient {
+    static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
     /** 百炼的地址：dashscope.aliyuncs.com、dashscope-intl.aliyuncs.com 这类 */
     private static final Pattern DASHSCOPE = Pattern.compile("^https?://([a-z0-9-]+\\.)*dashscope[a-z0-9-]*\\.aliyuncs\\.com(:\\d+)?(/.*)?$",
@@ -80,9 +82,17 @@ public class VisionClient {
             res = send(s, body, timeout);
         }
         if (res.status() != 200) {
-            throw new VisionException(describe(res.status(), res.node()));
+            log.warn("识别服务请求失败，状态码 {}", res.status());
+            throw new VisionException(describe(res.status()));
         }
-        String text = res.node().path("choices").path(0).path("message").path("content").asString("");
+        JsonNode choice = res.node().path("choices").path(0);
+        if (res.node().hasNonNull("error")) {
+            throw new VisionException("识别服务处理失败，请稍后再试");
+        }
+        if ("length".equals(choice.path("finish_reason").asString(""))) {
+            throw new VisionException("识别结果不完整，请把表格拆成几份再识别");
+        }
+        String text = choice.path("message").path("content").asString("");
         if (text.isBlank()) {
             throw new VisionException("识别服务没回内容");
         }
@@ -109,17 +119,22 @@ public class VisionClient {
                 .header("Authorization", "Bearer " + s.apiKey())
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                 .build();
-        HttpResponse<String> res;
+        BoundedHttp.Response res;
         try {
-            res = http.send(req, HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+            res = BoundedHttp.send(http, req, MAX_RESPONSE_BYTES);
+        } catch (BoundedHttp.TooLarge e) {
+            throw new VisionException("识别服务返回的内容过大，请把表格拆成几份再识别");
         } catch (java.net.http.HttpTimeoutException e) {
             throw new VisionException("识别服务 " + timeout.toSeconds() + " 秒没回话，超时了");
         } catch (IOException e) {
-            throw new VisionException("连不上识别服务（" + e.getClass().getSimpleName() + "）：看看地址对不对、服务器能不能上外网");
+            log.warn("识别服务连接失败，异常类型 {}", e.getClass().getSimpleName());
+            throw new VisionException("连不上识别服务，请检查地址和网络");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new VisionException("识别被中断");
         }
+        // 错误页可能含请求原文，按状态码处理，不解析也不记录正文。
+        if (res.statusCode() != 200) return new Answer(res.statusCode(), null);
         try {
             return new Answer(res.statusCode(), json.readTree(res.body()));
         } catch (RuntimeException e) {
@@ -127,25 +142,19 @@ public class VisionClient {
         }
     }
 
-    /** 服务方报错：常见的几种翻成人话，其余带上原话 */
-    static String describe(int status, JsonNode node) {
-        JsonNode err = node.path("error");
-        String said = err.isObject() ? err.path("message").asString("") : node.path("message").asString(err.asString(""));
-        if (said.length() > 200) {
-            said = said.substring(0, 200) + "…";
-        }
+    private static String describe(int status) {
         String why = switch (status) {
             case 401, 403 -> "Key 不对、过期了，或者没开通这个模型";
             case 404 -> "地址或模型名不对";
             case 429 -> "调用太频繁或额度用完了";
             default -> status >= 500 ? "识别服务暂时不可用" : "识别服务拒绝了请求";
         };
-        return why + "（HTTP " + status + (said.isBlank() ? "" : "：" + said) + "）";
+        return why + "（HTTP " + status + "）";
     }
 
     /** 识别服务出错：message 给人看 */
     public static final class VisionException extends RuntimeException {
-        public VisionException(String message) {
+        VisionException(String message) {
             super(message);
         }
     }

@@ -5,6 +5,9 @@ import com.sun.net.httpserver.HttpServer;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.extension.ExtendWith;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import tools.jackson.databind.json.JsonMapper;
 
 import java.io.IOException;
@@ -71,16 +74,18 @@ class VisionClientTest {
         assertThat(settings().toString()).doesNotContain("sk-test");
     }
 
-    /** 规则：Key 不对、模型名不对、回的不是 JSON、连不上：一句人话，带上服务方的原话 */
+    /** 规则：Key 不对、模型名不对、回的不是 JSON、连不上：只给本地提示，日志里不记服务方的原话 */
     @Test
-    void errors_inPlainWords() {
+    @ExtendWith(OutputCaptureExtension.class)
+    void errors_inPlainWords(CapturedOutput output) {
         VisionClient c = new VisionClient(JsonMapper.builder().build());
         List<VisionClient.Image> img = List.of(new VisionClient.Image("image/png", new byte[]{1}));
 
         status = 401;
-        reply = "{\"error\":{\"message\":\"Incorrect API key provided.\",\"code\":\"invalid_api_key\"}}";
+        reply = "{\"error\":{\"message\":\"UPSTREAM-MARK-6dc624\",\"code\":\"invalid_api_key\"}}";
         assertThatThrownBy(() -> c.ask(settings(), "s", "p", img, Duration.ofSeconds(5)))
-                .isInstanceOf(VisionException.class).hasMessageContaining("Key 不对").hasMessageContaining("Incorrect API key");
+                .isInstanceOf(VisionException.class).hasMessageContaining("Key 不对").hasMessageNotContaining("UPSTREAM-MARK-6dc624");
+        assertThat(output.getAll()).doesNotContain("UPSTREAM-MARK-6dc624");
 
         status = 404;
         reply = "{\"error\":{\"message\":\"model not found\"}}";
@@ -95,6 +100,18 @@ class VisionClientTest {
         VisionSettings nowhere = new VisionSettings("http://127.0.0.1:1/v1", "k", "m");
         assertThatThrownBy(() -> c.ask(nowhere, "s", "p", img, Duration.ofSeconds(5)))
                 .isInstanceOf(VisionException.class).hasMessageContaining("连不上");
+    }
+
+    @Test
+    void responseLimitsAreDifferentForSuccessAndError() {
+        VisionClient client = new VisionClient(JsonMapper.builder().build());
+        reply = "x".repeat(VisionClient.MAX_RESPONSE_BYTES + 1);
+        assertThatThrownBy(() -> client.ask(settings(), "角色", "问题", List.of(), Duration.ofSeconds(5)))
+                .isInstanceOf(VisionException.class).hasMessageContaining("过大");
+        status = 503;
+        reply = "x".repeat(64 * 1024 + 1);
+        assertThatThrownBy(() -> client.ask(settings(), "角色", "问题", List.of(), Duration.ofSeconds(5)))
+                .isInstanceOf(VisionException.class).hasMessageContaining("过大");
     }
 
     /** 规则：百炼的地址才关思考（别家不认这个参数）；只会思考的模型回 400 就去掉 enable_thinking 再问一次 */

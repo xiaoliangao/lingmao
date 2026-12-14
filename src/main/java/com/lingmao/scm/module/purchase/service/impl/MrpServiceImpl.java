@@ -1026,39 +1026,28 @@ public class MrpServiceImpl implements MrpService {
     // ---------- 齐料 ----------
 
     @Override
-    public Set<Long> calcPeers(Collection<Long> orderIds) {
-        Set<Long> out = new HashSet<>(orderIds);
-        if (orderIds.isEmpty()) {
-            return out;
-        }
-        Set<Long> calcIds = calcMapper.selectOrderCalcs(orderIds).stream()
-                .filter(c -> CONFIRMED.name().equals(c.status())).map(MrpCalcMapper.OrderCalc::calcId).collect(Collectors.toSet());
-        if (!calcIds.isEmpty()) {
-            calcMapper.selectCalcOrders(calcIds).forEach(o -> out.add(o.orderId()));
-        }
-        return out;
-    }
-
-    @Override
     @Transactional
-    public void syncIssued(Map<Long, Map<Long, BigDecimal>> issuedByOrder, Set<Long> doneOrders) {
-        Set<Long> calcIds = issuedByOrder.isEmpty() ? Set.of() : calcMapper.selectOrderCalcs(issuedByOrder.keySet()).stream()
+    public void syncIssued(long sourceOrderId, Function<Set<Long>, Issued> readIssued) {
+        List<Long> locked = calcMapper.lockConfirmedForOrder(sourceOrderId);
+        // 等锁时可能已确认了重新算料的新单。不能带着旧关系汇总，也不能再无序补锁。
+        Set<Long> live = calcMapper.selectOrderCalcs(List.of(sourceOrderId)).stream()
                 .filter(c -> CONFIRMED.name().equals(c.status())).map(MrpCalcMapper.OrderCalc::calcId).collect(Collectors.toSet());
-        if (calcIds.isEmpty()) {
-            return;
+        if (!locked.containsAll(live)) {
+            throw new BizException(ErrorCodes.STATE_CHANGED, "领料对应的算料单刚有变化，请刷新后重试");
         }
-        calcMapper.lockByIds(calcIds);
+        if (live.isEmpty()) return;
         Map<Long, List<Long>> ordersOf = new HashMap<>();
-        calcMapper.selectCalcOrders(calcIds).forEach(o -> ordersOf.computeIfAbsent(o.calcId(), k -> new ArrayList<>()).add(o.orderId()));
-        List<MrpCalc> calcs = calcMapper.selectByIds(calcIds).stream().filter(c -> c.getStatus() == CONFIRMED).toList();
-        Set<Long> live = calcs.stream().map(MrpCalc::getId).collect(Collectors.toSet());
+        calcMapper.selectCalcOrders(live).forEach(o -> ordersOf.computeIfAbsent(o.calcId(), k -> new ArrayList<>()).add(o.orderId()));
+        Set<Long> ordersToRead = ordersOf.values().stream().flatMap(Collection::stream).collect(Collectors.toSet());
+        Issued totals = readIssued.apply(ordersToRead);
+        List<MrpCalc> calcs = calcMapper.selectByIds(live);
         for (MrpCalcItem i : itemMapper.selectByCalcs(live)) {
             if (i.getBlock() != MrpBlock.PURCHASE) {
                 continue;
             }
             BigDecimal issued = BigDecimal.ZERO;
             for (Long orderId : ordersOf.getOrDefault(i.getCalcId(), List.of())) {
-                issued = issued.add(issuedByOrder.getOrDefault(orderId, Map.of()).getOrDefault(i.getMaterialSkuId(), BigDecimal.ZERO));
+                issued = issued.add(totals.byOrder().getOrDefault(orderId, Map.of()).getOrDefault(i.getMaterialSkuId(), BigDecimal.ZERO));
             }
             issued = Num.qty(issued.max(BigDecimal.ZERO));
             if (issued.compareTo(i.getIssuedQty()) != 0) {
@@ -1067,7 +1056,7 @@ public class MrpServiceImpl implements MrpService {
         }
         for (MrpCalc c : calcs) {
             List<Long> orders = ordersOf.getOrDefault(c.getId(), List.of());
-            if (orders.isEmpty() || !doneOrders.containsAll(orders) || nextDraft(c) != null) {
+            if (orders.isEmpty() || !totals.doneOrders().containsAll(orders) || nextDraft(c) != null) {
                 continue;
             }
             StatusCas.update(calcMapper, new MrpCalc(), StatusCas.of(MrpCalc::getId, c.getId(), MrpCalc::getStatus, CONFIRMED, CLOSED)

@@ -299,10 +299,10 @@ public class TableRecognizer {
             }
             return merge(results, pages.size() > 1);
         } catch (ExecutionException e) {
-            if (e.getCause() instanceof RuntimeException re) {
-                throw re;
+            if (e.getCause() instanceof VisionException failure) {
+                throw failure;
             }
-            throw new VisionException("识别出错了：" + e.getCause());
+            throw new VisionException("识别出错了，请稍后再试");
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new VisionException("识别被中断");
@@ -341,20 +341,35 @@ public class TableRecognizer {
             }
         }
         if (node == null || !node.path("rows").isArray()) {
-            throw new VisionException(label + "：识别服务回的不是表格（" + (t.length() > 80 ? t.substring(0, 80) + "…" : t) + "），再试一次，或者换个清楚点的照片");
+            throw new VisionException(label + "：识别服务回的不是表格，请重试或换一张清楚的照片");
         }
         List<List<String>> rows = new ArrayList<>();
         for (JsonNode r : node.path("rows")) {
             if (!r.isArray()) {
-                continue;
+                throw new VisionException(label + "：识别结果里有一行格式不完整，请重新识别");
             }
             List<String> cells = new ArrayList<>();
             for (JsonNode c : r) {
                 String v = c.isNull() ? "" : c.isString() ? c.asString() : c.toString();
                 v = v.replaceAll("\\s+", " ").strip();
-                cells.add(v.length() > MAX_CELL ? v.substring(0, MAX_CELL) : v);
+                if (v.length() > MAX_CELL) {
+                    throw new VisionException(label + "：单格超过 " + MAX_CELL + " 个字，请把长文字拆到几个格子再识别");
+                }
+                cells.add(v);
+            }
+            // 模型常在行尾补空格子：只按最后一个有字的格子算列数，超出上限的空格子去掉
+            int used = cells.size();
+            while (used > 0 && cells.get(used - 1).isEmpty()) {
+                used--;
+            }
+            if (used > MAX_COLS) {
+                throw new VisionException(label + "：表格超过 " + MAX_COLS + " 列，请按列拆成几张表再识别");
+            }
+            if (cells.size() > MAX_COLS) {
+                cells = new ArrayList<>(cells.subList(0, MAX_COLS));
             }
             if (cells.stream().anyMatch(c -> !c.isEmpty())) {
+                checkRows(label, rows.size() + 1);
                 rows.add(cells);
             }
         }
@@ -366,6 +381,12 @@ public class TableRecognizer {
             }
         }
         return new PageResult(label, rows, unclear, reply.inputTokens(), reply.outputTokens());
+    }
+
+    private static void checkRows(String label, int size) {
+        if (size > MAX_ROWS) {
+            throw new VisionException(label + "：表格合计超过 " + MAX_ROWS + " 行（含表头），请按行或页拆成几份再识别");
+        }
     }
 
     /** 拼页：第一页有内容的第一行当表头；后面几页第一行和表头一样（大半格子相同）的去掉；宽度补齐到最宽的一行 */
@@ -390,12 +411,13 @@ public class TableRecognizer {
             } else if (sameHeader(header, body.getFirst())) {
                 body = body.subList(1, body.size());
             }
+            checkRows(p.label(), rows.size() + body.size());
             rows.addAll(body);
         }
-        int width = Math.min(MAX_COLS, rows.stream().mapToInt(List::size).max().orElse(0));
+        int width = rows.stream().mapToInt(List::size).max().orElse(0);
         List<List<String>> fixed = new ArrayList<>();
-        for (List<String> r : rows.subList(0, Math.min(rows.size(), MAX_ROWS))) {
-            List<String> cells = new ArrayList<>(r.subList(0, Math.min(r.size(), width)));
+        for (List<String> r : rows) {
+            List<String> cells = new ArrayList<>(r);
             while (cells.size() < width) {
                 cells.add("");
             }

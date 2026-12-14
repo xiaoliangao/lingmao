@@ -11,6 +11,7 @@ import org.apache.ibatis.annotations.Delete;
 import org.apache.ibatis.annotations.Insert;
 import com.lingmao.scm.security.LineScope;
 import org.apache.ibatis.annotations.Mapper;
+import org.apache.ibatis.annotations.Options;
 import org.apache.ibatis.annotations.Param;
 import org.apache.ibatis.annotations.ResultMap;
 import org.apache.ibatis.annotations.Select;
@@ -28,6 +29,14 @@ public interface MrpCalcMapper extends BaseMapper<MrpCalc> {
     @Select("SELECT * FROM mrp_calc WHERE id = #{id} FOR UPDATE")
     @ResultMap("mybatis-plus_MrpCalc")
     MrpCalc lockById(@Param("id") long id);
+
+    /** 跨生产单汇总之前按固定顺序锁算料单。清掉本事务里等锁之前查过的订单关系和数量。 */
+    @Select("""
+            SELECT c.id FROM mrp_calc c JOIN mrp_calc_order co ON co.calc_id = c.id
+            WHERE co.order_id = #{orderId} AND c.status = 'CONFIRMED' ORDER BY c.id FOR UPDATE OF c
+            """)
+    @Options(flushCache = Options.FlushCachePolicy.TRUE)
+    List<Long> lockConfirmedForOrder(@Param("orderId") long orderId);
 
     /** 几张一起锁（按 id 排，免得互相等）：采购单改数量、删除、作废要回写算料行的已转采购，先锁住算料单 */
     @Select("<script>SELECT id FROM mrp_calc WHERE id IN "

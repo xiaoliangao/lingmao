@@ -2,6 +2,7 @@ package com.lingmao.scm.module.robot.service.impl;
 
 import com.lingmao.scm.common.dingtalk.DingTalkClient;
 import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.http.BoundedHttp;
 import com.lingmao.scm.module.system.service.AuthService;
 import com.lingmao.scm.module.system.service.DingTalkRobotService;
 import lombok.extern.slf4j.Slf4j;
@@ -10,13 +11,16 @@ import org.springframework.stereotype.Component;
 import tools.jackson.databind.JsonNode;
 import tools.jackson.databind.json.JsonMapper;
 
+import java.io.BufferedReader;
 import java.io.IOException;
+import java.io.InputStream;
+import java.io.InputStreamReader;
 import java.io.UncheckedIOException;
 import java.net.ConnectException;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
-import java.net.http.HttpResponse;
+import java.nio.charset.StandardCharsets;
 import java.net.http.HttpTimeoutException;
 import java.time.Clock;
 import java.time.Duration;
@@ -25,16 +29,10 @@ import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.UUID;
-import java.util.concurrent.Executors;
-import java.util.concurrent.ScheduledExecutorService;
-import java.util.concurrent.ScheduledFuture;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BiPredicate;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
 
 /**
  * 钉钉里问数（RFC 035 §3.4）：替本人换一张几分钟的助手令牌，调助手服务的 {@code POST /assistant/chat}，
@@ -57,9 +55,9 @@ class AssistantRelay {
     /** 和助手 sanitize 的 WEB_ADDRESS 一样（assistant/src/chat.ts） */
     private static final Pattern WEB_ADDRESS =
             Pattern.compile("\\b(?:(?:https?|ftp)://|www\\.)[^\\s，。；：！？、（）【】《》「」“”‘’\"'<>＜]+", Pattern.CASE_INSENSITIVE);
-    /** 到点叫停读 SSE 的线程（助手卡住不发东西、或者只发心跳时，读那一行不会自己返回） */
-    private static final ScheduledExecutorService ALARM =
-            Executors.newSingleThreadScheduledExecutor(Thread.ofPlatform().name("robot-assistant-alarm").daemon().factory());
+    static final int MAX_SSE_BYTES = 4 * 1024 * 1024;
+    static final int MAX_LINE_BYTES = 128 * 1024;
+    private static final int MAX_EVENT_CHARS = 256 * 1024;
 
     private final AuthService authService;
     private final DingTalkClient client;
@@ -104,7 +102,7 @@ class AssistantRelay {
             if (card == null) {
                 reply.text(webhook, "收到，在查…");
             }
-            Answer a = chat(userId, token.token(), question, card);
+            Answer a = chat(userId, token.token(), question, card, MAX_WAIT);
             String text = trim(links(a.text()));
             if (card == null || !card.finish(text)) {
                 reply.text(webhook, text);
@@ -119,12 +117,13 @@ class AssistantRelay {
     }
 
     /** 问一句；接着的对话找不到了（被删、过期）就开新的再问一次 */
-    private Answer chat(long userId, String token, String question, Card card) {
+    Answer chat(long userId, String token, String question, Card card, Duration budget) {
+        long deadline = System.nanoTime() + budget.toNanos();
         String conversation = sessions.conversation(userId);
-        Exchange e = post(userId, token, question, conversation, card);
+        Exchange e = post(userId, token, question, conversation, card, deadline);
         if (e.status() == 404 && conversation != null) {
             sessions.resetConversation(userId);
-            e = post(userId, token, question, null, card);
+            e = post(userId, token, question, null, card, deadline);
         }
         return e.answer();
     }
@@ -132,22 +131,26 @@ class AssistantRelay {
     private record Exchange(int status, Answer answer) {
     }
 
-    private Exchange post(long userId, String token, String question, String conversation, Card card) {
+    private Exchange post(long userId, String token, String question, String conversation, Card card, long deadline) {
         Map<String, Object> body = new LinkedHashMap<>();
         body.put("message", question);
         if (conversation != null) {
             body.put("conversationId", conversation);
         }
+        Duration left = Duration.ofNanos(deadline - System.nanoTime());
+        if (!left.isPositive()) return new Exchange(0, new Answer(false, "智能助手太久没回，稍后再问"));
         HttpRequest req = HttpRequest.newBuilder(URI.create(assistantUrl + "/assistant/chat"))
-                .timeout(Duration.ofMinutes(2))
+                .timeout(left.compareTo(Duration.ofMinutes(2)) < 0 ? left : Duration.ofMinutes(2))
                 .header("Authorization", "Bearer " + token)
                 .header("Content-Type", "application/json")
                 .header("Accept", "text/event-stream")
                 .POST(HttpRequest.BodyPublishers.ofString(json.writeValueAsString(body)))
                 .build();
-        HttpResponse<Stream<String>> res;
         try {
-            res = http.send(req, HttpResponse.BodyHandlers.ofLines());
+            return BoundedHttp.receive(http, req, left, MAX_SSE_BYTES, MAX_LINE_BYTES,
+                    (status, sse, input) -> sse ? readEvents(userId, input, card) : readError(status, input));
+        } catch (BoundedHttp.TooLarge e) {
+            return new Exchange(0, new Answer(false, "智能助手返回的内容过大，请缩小范围再问"));
         } catch (ConnectException e) {
             return new Exchange(0, new Answer(false, "智能助手没开（连不上），找管理员看看"));
         } catch (HttpTimeoutException e) {
@@ -158,44 +161,36 @@ class AssistantRelay {
             Thread.currentThread().interrupt();
             return new Exchange(0, new Answer(false, "被打断了，再问一次"));
         }
-        String type = res.headers().firstValue("Content-Type").orElse("");
-        if (res.statusCode() != 200 || !type.startsWith("text/event-stream")) {
-            String raw;
-            try (Stream<String> lines = res.body()) {
-                raw = lines.collect(Collectors.joining("\n"));
-            }
-            String msg;
-            try {
-                msg = json.readTree(raw).path("msg").asString("");
-            } catch (RuntimeException ex) {
-                msg = "";
-            }
-            return new Exchange(res.statusCode(), new Answer(false, msg.isEmpty() ? "智能助手没答（HTTP " + res.statusCode() + "）" : msg));
+    }
+
+    private Exchange readError(int status, InputStream input) throws IOException {
+        String msg;
+        byte[] raw = input.readAllBytes();
+        try {
+            msg = json.readTree(raw).path("msg").asString("");
+        } catch (RuntimeException ex) {
+            msg = "";
         }
+        return new Exchange(status, new Answer(false, msg.isEmpty() ? "智能助手没答（HTTP " + status + "）" : msg));
+    }
+
+    private Exchange readEvents(long userId, InputStream input, Card card) throws IOException {
         StringBuilder text = new StringBuilder();
         String[] done = {null, null};
-        Instant until = clock.instant().plus(MAX_WAIT);
-        Thread reader = Thread.currentThread();
-        AtomicBoolean timedOut = new AtomicBoolean();
-        ScheduledFuture<?> alarm = ALARM.schedule(() -> {
-            timedOut.set(true);
-            reader.interrupt();
-        }, MAX_WAIT.toMillis(), TimeUnit.MILLISECONDS);
-        try (Stream<String> lines = res.body()) {
-            events(lines.iterator(), (event, data) -> {
+        try (BufferedReader lines = new BufferedReader(new InputStreamReader(input, StandardCharsets.UTF_8))) {
+            events(lines.lines().iterator(), (event, data) -> {
                 switch (event) {
                     case "meta" -> sessions.saveConversation(userId, data.path("conversationId").asString(null));
                     case "delta" -> {
-                        text.append(data.path("text").asString(""));
-                        if (card != null) {
-                            card.progress(plain(text.toString()), false);
-                        }
+                        // 增量只用于卡片预览，最终显示仍用助手处理过的全文。
+                        String delta = data.path("text").asString("");
+                        text.append(delta, 0, Math.min(delta.length(), MAX_CHARS + 1 - text.length()));
+                        if (card != null) card.progress(() -> plain(text.toString()), false);
                     }
                     case "tool" -> {
                         String label = plain(data.path("label").asString(""));
                         if (card != null && "running".equals(data.path("status").asString("")) && !label.isEmpty()) {
-                            String head = text.isEmpty() ? "" : plain(text.toString()) + "\n\n";
-                            card.progress(head + "_正在查：" + label + "…_", true);
+                            card.progress(() -> (text.isEmpty() ? "" : plain(text.toString()) + "\n\n") + "_正在查：" + label + "…_", true);
                         }
                     }
                     case "done" -> done[0] = data.path("text").asString(null);
@@ -203,24 +198,14 @@ class AssistantRelay {
                     default -> {
                     }
                 }
-                return done[0] == null && done[1] == null && clock.instant().isBefore(until);
+                return done[0] == null && done[1] == null;
             });
-        } catch (UncheckedIOException e) {
-            if (!timedOut.get()) {
-                done[1] = "连智能助手断了，稍后再问";
-            }
-        } finally {
-            alarm.cancel(false);
-            if (timedOut.get()) {
-                // 闹钟响过：把它留下的中断清掉，后面还要吊销令牌、回消息
-                Thread.interrupted();
-            }
         }
         if (done[0] != null) {
             return new Exchange(200, new Answer(true, done[0]));
         }
         String partial = plain(text.toString().strip());
-        String why = done[1] != null ? done[1] : "答得太久了，换个问法或者缩小范围再问";
+        String why = done[1] != null ? done[1] : "连智能助手断了，稍后再问";
         return new Exchange(200, new Answer(false, partial.isEmpty() ? why : partial + "\n\n（" + why + "）"));
     }
 
@@ -254,7 +239,9 @@ class AssistantRelay {
                 if (!data.isEmpty()) {
                     data.append('\n');
                 }
-                data.append(line.substring(5).stripLeading());
+                String part = line.substring(5).stripLeading();
+                if (part.length() > MAX_EVENT_CHARS - data.length()) throw new UncheckedIOException(new BoundedHttp.TooLarge());
+                data.append(part);
             }
         }
     }
@@ -323,11 +310,11 @@ class AssistantRelay {
             this.outTrackId = outTrackId;
         }
 
-        void progress(String content, boolean force) {
+        void progress(Supplier<String> render, boolean force) {
             Instant now = clock.instant();
-            if (!alive || content.equals(lastContent) || (!force && now.isBefore(lastPush.plus(PUSH_EVERY)))) {
-                return;
-            }
+            if (!alive || (!force && now.isBefore(lastPush.plus(PUSH_EVERY)))) return;
+            String content = render.get();
+            if (content.equals(lastContent)) return;
             try {
                 if (!inputing) {
                     client.updateCard(outTrackId, Map.of("flowStatus", DingTalkClient.CARD_INPUTING));

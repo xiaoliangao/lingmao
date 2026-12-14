@@ -22,6 +22,8 @@ class DingTalkRecipientsIT {
 
     @Autowired
     private JdbcTemplate jdbc;
+    @Autowired
+    private DingTalkSelfBind bindings;
 
     /**
      * 规则：发消息时没对上的按名字对，对上记下 userid、钉钉名字、NAME，以后直接用；系统里重名的不自动对；
@@ -39,7 +41,7 @@ class DingTalkRecipientsIT {
                 new Member("ding-b-" + tag, "乙" + tag, List.of()), new Member("ding-c-" + tag, "丙" + tag, List.of()));
         when(directory.members(false)).thenReturn(members);
         when(directory.members(true)).thenReturn(members);
-        DingTalkRecipients recipients = new DingTalkRecipients(jdbc, directory);
+        DingTalkRecipients recipients = new DingTalkRecipients(jdbc, directory, bindings);
 
         assertThat(recipients.resolve(a)).isEqualTo("ding-a-" + tag);
         assertThat(jdbc.queryForMap("SELECT dingtalk_user_id, dingtalk_name, dingtalk_bind FROM sys_user WHERE id = ?", a))
@@ -65,6 +67,26 @@ class DingTalkRecipientsIT {
         jdbc.update("UPDATE sys_user SET status = 0 WHERE id = ?", a);
         assertThatThrownBy(() -> recipients.resolve(a)).isInstanceOf(DingTalkRecipients.NoRecipient.class)
                 .hasMessageContaining("已停用");
+    }
+
+    @Test
+    void confirmationDuringLookupWinsOverNameAndCannotBeClaimedByAnotherUser() {
+        String tag = UUID.randomUUID().toString().substring(0, 8);
+        long id = user("甲" + tag);
+        long other = user("乙" + tag);
+        var directory = mock(DingTalkDirectory.class);
+        var recipients = new DingTalkRecipients(jdbc, directory, bindings);
+        String staff = "confirmed-" + tag;
+        String code = bindings.issue(id);
+        when(directory.members(false)).thenAnswer(c -> {
+            bindings.confirm(staff, "甲", code);
+            return List.of(new Member("candidate-" + tag, "甲" + tag, List.of()));
+        });
+        assertThat(recipients.resolve(id)).isEqualTo(staff);
+        assertThat(bindings.confirmedUser(staff)).isEqualTo(id);
+        assertThat(bindings.bindByName(other, "乙" + tag, new Member(staff, "乙" + tag, List.of()))).isFalse();
+        jdbc.update("UPDATE sys_user SET status=0 WHERE id=?", other);
+        assertThat(bindings.bindByName(other, "乙" + tag, new Member("other-" + tag, "乙" + tag, List.of()))).isFalse();
     }
 
     private long user(String nickname) {

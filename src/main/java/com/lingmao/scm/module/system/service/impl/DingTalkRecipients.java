@@ -6,11 +6,9 @@ import lombok.RequiredArgsConstructor;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.stereotype.Component;
 
-import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
-import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -30,6 +28,7 @@ class DingTalkRecipients {
 
     private final JdbcTemplate jdbc;
     private final DingTalkDirectory directory;
+    private final DingTalkSelfBind bindings;
 
     /** 发不了的原因（给管理员看的一句话） */
     static final class NoRecipient extends RuntimeException {
@@ -48,13 +47,17 @@ class DingTalkRecipients {
     record Match(Member member, String state, int candidates, String reason) {
     }
 
-    /** 钉钉 userid；发不了抛 NoRecipient，钉钉连不上抛 DingTalkException（errcode -1，发件箱重试） */
-    String resolve(long userId) {
+    private UserRow recipient(long userId) {
         List<UserRow> rows = jdbc.query("SELECT " + COLUMNS + " FROM sys_user WHERE id = ?", DingTalkRecipients::row, userId);
         if (rows.isEmpty() || !rows.getFirst().reachable()) {
             throw new NoRecipient("收件人已停用、删除，或是工厂账号（工厂账号不推钉钉）");
         }
-        UserRow u = rows.getFirst();
+        return rows.getFirst();
+    }
+
+    /** 钉钉 userid；发不了抛 NoRecipient，钉钉连不上抛 DingTalkException（errcode -1，发件箱重试） */
+    String resolve(long userId) {
+        UserRow u = recipient(userId);
         if (u.dingUserId() != null) {
             return u.dingUserId();
         }
@@ -69,14 +72,14 @@ class DingTalkRecipients {
         }
         long sameName = reachableUsers().stream().filter(x -> norm(x.nickname()).equals(norm(u.nickname()))).count();
         Match m = match(u.nickname(), members, sameName);
-        if (m.member() == null) {
-            throw new NoRecipient(m.reason());
+        if (m.member() != null && bindings.bindByName(userId, u.nickname(), m.member())) {
+            return m.member().userId();
         }
-        if (confirmedIds().contains(m.member().userId())) {
-            throw new NoRecipient("钉钉里叫「" + u.nickname() + "」的人已经本人确认绑了别的账号：在 管理后台 › 消息推送 里手动选，或者让本人在系统里绑定钉钉");
-        }
-        bind(userId, m.member(), "NAME");
-        return m.member().userId();
+        // 查通讯录期间可能已有本人确认、管理员指定或停用。以库里现在能收消息的人为准。
+        UserRow latest = recipient(userId);
+        if (latest.dingUserId() != null) return latest.dingUserId();
+        if (m.member() == null) throw new NoRecipient(m.reason());
+        throw new NoRecipient("账号资料已变化或这个钉钉号已确认绑定其他账号，请重新核对收件人");
     }
 
     /** 还没对应的人一起按名字对一遍，返回新对上了几个；钉钉报错抛 DingTalkException */
@@ -84,7 +87,6 @@ class DingTalkRecipients {
         List<Member> members = directory.members(fresh);
         List<UserRow> users = reachableUsers();
         Map<String, Long> counts = users.stream().collect(Collectors.groupingBy(u -> norm(u.nickname()), Collectors.counting()));
-        Set<String> confirmed = confirmedIds();
         int bound = 0;
         for (UserRow u : users) {
             if (u.dingUserId() != null) {
@@ -92,19 +94,11 @@ class DingTalkRecipients {
             }
             Match m = match(u.nickname(), members, counts.getOrDefault(norm(u.nickname()), 0L));
             // 本人确认绑给了别的账号的钉钉号不再按名字给这个账号（RFC 035 §3.2）
-            if (m.member() != null && !confirmed.contains(m.member().userId())) {
-                bind(u.id(), m.member(), "NAME");
+            if (m.member() != null && bindings.bindByName(u.id(), u.nickname(), m.member())) {
                 bound++;
             }
         }
         return bound;
-    }
-
-    /** 本人确认绑定了的钉钉号（RFC 035）：按名字对时不再分给别的账号 */
-    private Set<String> confirmedIds() {
-        return new HashSet<>(jdbc.queryForList(
-                "SELECT dingtalk_user_id FROM sys_user WHERE dingtalk_bind = 'CONFIRMED' AND deleted = false AND dingtalk_user_id IS NOT NULL",
-                String.class));
     }
 
     /** 记下对应关系；member 是 null 是解除 */
