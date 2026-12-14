@@ -217,7 +217,7 @@ const currentPageModel = computed({
 })
 
 const activeColumnLayout = computed(() =>
-  activeSheet.value ? computeColumnLayout(activeSheet.value.fields) : [],
+  activeSheet.value ? computeColumnLayout(activeSheet.value.fields.filter((f) => !f.hidden)) : [],
 )
 
 const activeColumnByField = computed(() => {
@@ -727,12 +727,13 @@ function onTextEsc(event: KeyboardEvent) {
 function onTextTab(event: KeyboardEvent, row: ImportPreviewRow, fieldName: string) {
   const sheet = activeSheet.value
   if (!sheet) return
-  const idx = sheet.fields.findIndex((f) => f.name === fieldName)
+  const shown = sheet.fields.filter((f) => !f.hidden)
+  const idx = shown.findIndex((f) => f.name === fieldName)
   const nextIdx = idx + (event.shiftKey ? -1 : 1)
-  if (nextIdx < 0 || nextIdx >= sheet.fields.length) return
+  if (nextIdx < 0 || nextIdx >= shown.length) return
   event.preventDefault()
   commitTextEdit()
-  startEdit(row, sheet.fields[nextIdx]!)
+  startEdit(row, shown[nextIdx]!)
 }
 
 function onSelectChange(val: string | undefined) {

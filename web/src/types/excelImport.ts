@@ -20,6 +20,8 @@ export interface ImportField {
   kind: 'text' | 'integer' | 'decimal' | 'date' | 'choice'
   /** choice 的选项（显示的字）；别的类型是 [] */
   options: string[]
+  /** 核对用的隐藏列（日常盘点表的「盘点校验码」）：预览表里不显示、不能改，值原样带回去 */
+  hidden: boolean
 }
 
 /** 文件里的一列 */
