@@ -102,7 +102,9 @@ const form = reactive({
   reason: '',
   refNo: '',
 })
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form, visible, {
+  identity: () => (editing.value ? `edit:${editing.value.companyId}:${editing.value.id}` : 'new'),
+})
 const saving = ref(false)
 const rules: FormRules = {
   companyId: [{ required: true, message: '请选主体', trigger: 'change' }],

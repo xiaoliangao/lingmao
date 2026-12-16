@@ -55,7 +55,25 @@ const form = reactive({
   photos: [] as FileVO[],
   deductAmount: null as number | null,
 })
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form, visible, {
+  identity: () =>
+    props.record
+      ? `edit:${props.record.companyId}:${props.record.id}`
+      : source.value
+        ? `new:${source.value.companyId}:${source.value.kind}:${source.value.sourceId}`
+        : null,
+  ready: () => !loadingSource.value && (!!props.record || !!source.value),
+})
+watch(
+  visible,
+  (open) => {
+    if (!open) {
+      source.value = null
+      pickedOrder.value = null
+    }
+  },
+  { flush: 'sync' },
+)
 /** 结论是不是人自己选的：选了就不再按不合格数自动改 */
 let resultTouched = false
 

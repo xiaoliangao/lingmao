@@ -186,7 +186,9 @@ const skuForm = reactive({
   supplierColorNo: '', supplierItemNo: '', price: undefined as number | null | undefined,
   safetyStock: undefined as number | null | undefined, remark: '', images: [] as FileVO[],
 })
-const skuGuard = useUnsavedChanges(skuForm, skuVisible)
+const skuGuard = useUnsavedChanges(skuForm, skuVisible, {
+  identity: () => skuEditing.value?.id ?? null,
+})
 
 function openSku(sku: MaterialSku) {
   skuEditing.value = sku

@@ -85,7 +85,9 @@ const form = reactive<FormState>({
 })
 /** 样衣转款：颜色在样衣上改过名的，卡片上提示"样衣上叫 xx"（RFC 023 §11） */
 const colorHints = ref<Record<string, string>>({})
-const guard = useUnsavedChanges(form)
+const guard = useUnsavedChanges(form, undefined, {
+  identity: () => (id ? `edit:${id}` : fromSample ? `sample:${fromSample}` : activeCopyFrom.value ? `copy:${activeCopyFrom.value}` : 'new'),
+})
 /** 干净的新建沿用上次新建选的（RFC 025 §2）；复制、转款不用 */
 const last = useLastChoices('style')
 const REMEMBERED = ['styleClass', 'brand', 'year', 'season', 'wave', 'categoryId', 'sizeGroupId'] as const

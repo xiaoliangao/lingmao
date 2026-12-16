@@ -173,7 +173,9 @@ async function unbind(r: DingTalkUserRow) {
 const pickVisible = ref(false)
 const pickFor = ref<DingTalkUserRow | null>(null)
 const pickForm = reactive({ dingUserId: '' })
-const pickGuard = useUnsavedChanges(pickForm, pickVisible)
+const pickGuard = useUnsavedChanges(pickForm, pickVisible, {
+  identity: () => pickFor.value?.userId ?? null,
+})
 const members = ref<DingTalkMember[]>([])
 const membersLoading = ref(false)
 const picking = ref(false)

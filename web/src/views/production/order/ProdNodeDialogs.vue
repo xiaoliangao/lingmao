@@ -62,7 +62,9 @@ const reportForm = reactive({
   photos: [] as FileVO[],
   cutQtys: {} as Record<string, number>,
 })
-const reportGuard = useUnsavedChanges(reportForm, reportVisible)
+const reportGuard = useUnsavedChanges(reportForm, reportVisible, {
+  identity: () => (activeNodeId.value ? `${props.orderId}:${activeNodeId.value}` : null),
+})
 const cut = useCutMatrix(() => props.items)
 const isCut = computed(() => currentNode.value?.nodeCode === 'CUT')
 const cutTotal = computed(() => cut.total(reportForm.cutQtys))
@@ -106,6 +108,14 @@ function resetReportForm(node: ProductionNode | undefined) {
   reportGuard.markSaved()
 }
 
+watch(
+  reportVisible,
+  (on) => {
+    if (!on) activeNodeId.value = null
+  },
+  { flush: 'sync' },
+)
+
 watch(reportVisible, (on) => {
   if (!on) return
   const firstOpen = props.nodes.find((n) => !n.actualFinish) ?? props.nodes[0]
@@ -117,6 +127,7 @@ async function selectNode(node: ProductionNode) {
   if (node.id === activeNodeId.value) return
   if (reportGuard.dirty.value) {
     try { await ElMessageBox.confirm('此节点有没保存的修改或上传中的照片，换节点后会丢弃。', '换节点', { confirmButtonText: '放弃并换节点', cancelButtonText: '继续编辑' }) } catch { return }
+    reportGuard.discardDraft()
   }
   reportGuard.discardUploads()
   activeNodeId.value = node.id

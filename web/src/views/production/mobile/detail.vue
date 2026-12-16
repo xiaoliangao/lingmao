@@ -81,7 +81,9 @@ const issueForm = reactive({
 /** 实裁数：明细 id → 填的数，空 = 没登记 */
 const cutForm = reactive<Record<string, number | null>>({})
 // 三个表单各记"打开时的样子"：切进表单那一刻（view 变）记下
-const reportGuard = useUnsavedChanges(reportForm, computed(() => view.value === 'report'))
+const reportGuard = useUnsavedChanges(reportForm, computed(() => view.value === 'report'), {
+  identity: () => (selectedNode.value?.id ? `${id}:${selectedNode.value.id}` : null),
+})
 const issueGuard = useUnsavedChanges(issueForm, computed(() => view.value === 'issue'))
 const cutGuard = useUnsavedChanges(cutForm, computed(() => view.value === 'cut'))
 

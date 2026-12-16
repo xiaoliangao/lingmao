@@ -333,6 +333,7 @@ async function exportSelected() {
 
     <BatchReasonDialog
       v-model="rejectVisible"
+      :draft-identity="selected.filter(canAuditSupplier).map((r) => r.id).sort().join(',')"
       :title="`驳回 ${rejectableCount} 家供应商`"
       :description="rejectDesc"
       label="驳回原因"

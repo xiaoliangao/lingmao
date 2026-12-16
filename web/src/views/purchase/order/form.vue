@@ -126,7 +126,9 @@ const selectedLines = ref<LineDraft[]>([])
 const batchRef = ref<{ run: (action: BatchAction<LineDraft>) => Promise<void> }>()
 const skuPicking = ref(false)
 const stylePicking = ref(false)
-const guard = useUnsavedChanges(() => ({ head, lines: lines.value }))
+const guard = useUnsavedChanges(() => ({ head, lines: lines.value }), undefined, {
+  identity: () => (id ? `edit:${id}` : copyFrom ? `copy:${copyFrom}` : 'new'),
+})
 
 type BatchField = 'lineDueDate' | 'expectDate' | 'price' | 'priceChangeReason'
 const BATCH_FIELD_LABEL: Record<BatchField, string> = {

@@ -100,7 +100,17 @@ const head = reactive({
 })
 
 const lines = ref<LineRow[]>([])
-const guard = useUnsavedChanges(() => ({ head, lines: lines.value }), visible)
+const initReady = ref(false)
+const guard = useUnsavedChanges(() => ({ head, lines: lines.value }), visible, {
+  identity: () => {
+    if (props.editingDoc) return `edit:${props.editingDoc.companyId}:${props.editingDoc.id}`
+    const draftPart = props.initialDraft
+      ? `${props.initialDraft.fromWarehouseId ?? ''}:${props.initialDraft.items.map((i) => i.materialSkuId).sort().join(',')}`
+      : ''
+    return `new:${activeType.value}:${draftPart}`
+  },
+  ready: () => initReady.value,
+})
 
 const activeType = computed<InvDocType>(() => props.editingDoc?.docType ?? props.docType)
 /** 新建时沿用上次建这种单据选的出仓、入仓（RFC 025 §2） */
@@ -213,6 +223,7 @@ function onPickedProduction(order: IssueOption) {
 
 async function init() {
   if (!visible.value) return
+  initReady.value = false
   const [comps, whs] = await Promise.all([companyApi.options(), warehouseApi.options()])
   companies.value = comps
   warehouses.value = whs
@@ -302,7 +313,16 @@ async function init() {
   }
   await refreshStocks()
   guard.markSaved()
+  initReady.value = true
 }
+
+watch(
+  visible,
+  (on) => {
+    if (!on) initReady.value = false
+  },
+  { flush: 'sync' },
+)
 
 watch(visible, (on) => {
   if (on) void init()

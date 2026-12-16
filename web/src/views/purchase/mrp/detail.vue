@@ -246,7 +246,12 @@ async function removeLine(row: MrpItem) {
 // ---------- 批量设供应商 ----------
 const supplierDialogVisible = ref(false)
 const supplierForm = reactive({ supplierId: null as string | null, supplierName: null as string | null })
-const supplierGuard = useUnsavedChanges(supplierForm, supplierDialogVisible)
+const supplierGuard = useUnsavedChanges(supplierForm, supplierDialogVisible, {
+  identity: () => {
+    const ids = selected.value.filter(supplierEditable).map((r) => r.id).sort()
+    return ids.length ? ids.join(',') : null
+  },
+})
 const editableSelectedCount = computed(() => selected.value.filter(supplierEditable).length)
 const skippedSupplierCount = computed(() => selected.value.length - editableSelectedCount.value)
 

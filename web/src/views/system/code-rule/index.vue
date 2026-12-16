@@ -91,7 +91,9 @@ const dialogVisible = ref(false)
 const editing = ref<CodeRule | null>(null)
 const formRef = ref<FormInstance>()
 const form = reactive({ name: '', scopeValues: [] as string[], segments: [] as CodeSegment[] })
-const guard = useUnsavedChanges(form, dialogVisible)
+const guard = useUnsavedChanges(form, dialogVisible, {
+  identity: () => (editing.value ? `edit:${editing.value.id}` : `new:${target.value}`),
+})
 const formRules: FormRules = {
   name: [
     { required: true, message: '请填规则名', trigger: 'blur' },

@@ -55,7 +55,12 @@ const compareTableRef = ref<TableInstance>()
 const selectedCompare = ref<CompareRow[]>([])
 const compareNoteVisible = ref(false)
 const compareNoteForm = reactive({ note: '' })
-const compareNoteGuard = useUnsavedChanges(compareNoteForm, compareNoteVisible)
+const compareNoteGuard = useUnsavedChanges(compareNoteForm, compareNoteVisible, {
+  identity: () => {
+    const keys = editableSelectedCompare.value.map((r) => r.key).sort()
+    return keys.length ? `${id}:${keys.join(',')}` : null
+  },
+})
 const statementApi = bindCompanyApi(statementApiBase, () => detail.value?.companyId)
 
 const can = (a: StatementAction) => detail.value?.actions.includes(a) ?? false
@@ -688,7 +693,7 @@ const loadLogs = () => statementApiBase.logs(id)
         <el-button type="primary" :disabled="!compareNoteForm.note.trim()" @click="applyBatchCompareNote">填入</el-button>
       </template>
     </el-dialog>
-    <RecognizeDialog v-if="detail" v-model="recognizeVisible" :title="`识别对方的对账单：${detail.no}`" submit-text="用这个表比对"
+    <RecognizeDialog v-if="detail" v-model="recognizeVisible" :draft-identity="`stmt:${detail.id}`" :title="`识别对方的对账单：${detail.no}`" submit-text="用这个表比对"
       check-hint="对着原件改，第一行是表头。合计行留着也行，比的时候会跳过" :recognize="recognizeFiles" :submit="compareChecked"
       @done="onCompared" />
   </div>

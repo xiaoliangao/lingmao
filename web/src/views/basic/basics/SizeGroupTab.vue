@@ -69,7 +69,9 @@ async function create() {
 const appendVisible = ref(false)
 const appendGroup = ref<SizeGroup | null>(null)
 const appendForm = reactive({ sizes: '' })
-const appendGuard = useUnsavedChanges(appendForm, appendVisible)
+const appendGuard = useUnsavedChanges(appendForm, appendVisible, {
+  identity: () => appendGroup.value?.id ?? null,
+})
 const appended = computed(() => splitSizes(appendForm.sizes))
 
 function openAppend(row: SizeGroup) {

@@ -209,7 +209,10 @@ function bomStart(owner: BomOwner): number {
   }
   return n
 }
-const guard = useUnsavedChanges(() => (editable.value ? draft : null), undefined, { ready: () => !loading.value && (!canSeeCost.value || costState.value !== 'loading') })
+const guard = useUnsavedChanges(() => (editable.value ? draft : null), undefined, {
+  identity: () => detail.value?.id ?? null,
+  ready: () => !loading.value && (!canSeeCost.value || costState.value !== 'loading') && !!detail.value?.id,
+})
 const can = (act: TechPackAction) => detail.value?.actions.includes(act) ?? false
 
 function hydrateDraft(d: TechPackDetail) {
@@ -445,6 +448,7 @@ async function switchPack(id: string) {
     } catch {
       return
     }
+    guard.discardDraft()
   }
   guard.discardUploads()
   activePackId.value = id
@@ -810,7 +814,12 @@ const batchSourceForm = reactive({
   supplierName: null as string | null,
   clearSupplier: false,
 })
-const batchSourceGuard = useUnsavedChanges(batchSourceForm, batchSourceVisible)
+const batchSourceGuard = useUnsavedChanges(batchSourceForm, batchSourceVisible, {
+  identity: () => {
+    const ids = editablePickedRows.value.map((r) => r.id).sort()
+    return detail.value?.id && ids.length ? `${detail.value.id}:${ids.join(',')}` : null
+  },
+})
 const editablePickedRows = computed(() => bomPicked.value.filter((r) => canFillBom(bomOwnerOf(r.materialType))))
 const skippedPickedCount = computed(() => bomPicked.value.length - editablePickedRows.value.length)
 const batchSourceReady = computed(

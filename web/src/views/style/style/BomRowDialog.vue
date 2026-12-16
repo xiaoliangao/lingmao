@@ -92,7 +92,12 @@ const form = reactive({
 
 /** 配料：格子（'FIXED' | 'C:款色' | 'S:尺码' | 'CS:款色:尺码'）→ 选的物料 SKU 和它单独的单价（null = 用行上的） */
 const skuMap = reactive<Record<string, { materialSkuId: string; refPrice?: number | null }>>({})
-const guard = useUnsavedChanges(() => ({ form, skuMap }), visible)
+const guard = useUnsavedChanges(() => ({ form, skuMap }), visible, {
+  identity: () =>
+    props.editingRow
+      ? `${props.packId}:edit:${props.editingRow.id}`
+      : `${props.packId}:new:${props.owner ?? ''}`,
+})
 
 /** 这个物料的 SKU（配料下拉） */
 const materialSkus = ref<MaterialSku[]>([])

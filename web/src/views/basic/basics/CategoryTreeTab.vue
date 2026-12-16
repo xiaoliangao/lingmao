@@ -87,10 +87,13 @@ const levelOf = (parentId: string | null) => {
 // ---------- 新增、修改 ----------
 const visible = ref(false)
 const editing = ref<TreeNode | null>(null)
+const createParentId = ref<string | null>(null)
 const formRef = ref<FormInstance>()
 const EMPTY = { parentId: null as string | null, name: '', code: '', sort: 0 }
 const form = reactive({ ...EMPTY })
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form, visible, {
+  identity: () => `${props.kind}:${editing.value ? `edit:${editing.value.id}` : `new:${createParentId.value ?? ''}`}`,
+})
 /** 正在建、改的是第几级：物料分类的二级要编码 */
 const formLevel = computed(() => (editing.value ? editing.value.level : levelOf(form.parentId)))
 const needCode = computed(() => isMaterial.value && formLevel.value === 2)
@@ -110,6 +113,7 @@ const rules = computed<FormRules>(() => ({
 
 function openCreate(parent: TreeNode | null) {
   editing.value = null
+  createParentId.value = parent?.id ?? null
   Object.assign(form, EMPTY, { parentId: parent?.id ?? null })
   visible.value = true
 }

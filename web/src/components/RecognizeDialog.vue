@@ -19,6 +19,8 @@ import type { FileVO } from '@/types/system'
 const props = withDefaults(defineProps<{
   title: string
   submitText: string
+  /** 同一路由下给不同目标/版本打开时传身份，避免识别草稿串到另一份单据 */
+  draftIdentity?: string | null
   hint?: string
   checkHint?: string
   recognize: (files: FileVO[]) => Promise<OcrTask>
@@ -38,6 +40,7 @@ const comparing = ref(false)
 // 识别完的表在核对时刷新了页面，重新打开对话框能恢复草稿（接着核对，不用再识别一遍）
 type Draft = { files: FileVO[]; task: OcrTask | null; rows: string[][] }
 const guard = useUnsavedChanges((): Draft => ({ files: files.value, task: task.value, rows: rows.value }), visible, {
+  identity: () => props.draftIdentity || null,
   restore: (value) => {
     const d = value as Draft
     files.value = d.files ?? []

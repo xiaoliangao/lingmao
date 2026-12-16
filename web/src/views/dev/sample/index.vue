@@ -255,6 +255,7 @@ function confirmEliminate(reason: string) {
 
     <BatchReasonDialog
       v-model="eliminateVisible"
+      :draft-identity="selected.filter(canEliminate).map((r) => r.id).sort().join(',')"
       :title="`淘汰 ${eliminableCount} 件样衣`"
       :description="eliminateDesc"
       label="淘汰原因"

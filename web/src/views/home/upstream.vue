@@ -149,7 +149,9 @@ const handleVisible = ref(false)
 const handleSaving = ref(false)
 const handling = ref<UpstreamRow | null>(null)
 const handleForm = reactive({ remark: '' })
-const guard = useUnsavedChanges(handleForm, handleVisible)
+const guard = useUnsavedChanges(handleForm, handleVisible, {
+  identity: () => (handling.value ? `${handling.value.doc.type}:${handling.value.doc.id}` : null),
+})
 
 function startHandle(row: UpstreamRow) {
   handling.value = row

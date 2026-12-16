@@ -253,6 +253,7 @@ function confirmReject(reason: string) {
 
     <BatchReasonDialog
       v-model="rejectVisible"
+      :draft-identity="selected.filter(canReject).map((r) => r.id).sort().join(',')"
       :title="`驳回 ${rejectableCount} 张变更单`"
       :description="rejectDesc"
       label="驳回原因"

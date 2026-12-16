@@ -343,7 +343,7 @@ function skuText(item: NonNullable<BomImportRow['item']>) {
     </template>
 
     <DataPick v-model="picking" kind="material" single :params="pickParams" @pick="onPicked" />
-    <RecognizeDialog v-if="recognizable" v-model="recognizeVisible" title="识别 BOM 表" submit-text="用这个表导入"
+    <RecognizeDialog v-if="recognizable" v-model="recognizeVisible" :draft-identity="`pack:${props.packId}`" title="识别 BOM 表" submit-text="用这个表导入"
       hint="拍清楚、拍全，几页一起传（按页的顺序）。会发给管理员配的模型服务，一页大概十几秒"
       check-hint="对着原件改，第一行是表头。面料、辅料、费用几块都留着，和 Excel 一样认"
       :recognize="recognizeFiles" :submit="importTable" @done="onRecognized" />

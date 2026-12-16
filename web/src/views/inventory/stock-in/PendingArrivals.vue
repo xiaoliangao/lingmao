@@ -347,7 +347,12 @@ const batchFollowForm = reactive({
   clearExpect: false,
   followNote: '',
 })
-const batchFollowGuard = useUnsavedChanges(batchFollowForm, batchFollowVisible)
+const batchFollowGuard = useUnsavedChanges(batchFollowForm, batchFollowVisible, {
+  identity: () => {
+    const ids = picked.value.filter(canFollow).map((r) => r.purchaseItemId).sort()
+    return ids.length ? ids.join(',') : null
+  },
+})
 const followableCount = computed(() => picked.value.filter(canFollow).length)
 const followSkippedCount = computed(() => picked.value.length - followableCount.value)
 const batchFollowReady = computed(

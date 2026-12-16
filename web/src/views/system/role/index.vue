@@ -109,7 +109,23 @@ const copyRoleOptions = ref<Role[]>([])
 const copyFromRoleId = ref('')
 const copyingRole = ref(false)
 const menuCheckedKeys = ref<string[]>([])
-const menuGuard = useUnsavedChanges(menuCheckedKeys, menuDialogVisible)
+const menuReady = ref(false)
+const menuGuard = useUnsavedChanges(menuCheckedKeys, menuDialogVisible, {
+  identity: () => menuRole.value?.id ?? null,
+  ready: () => menuReady.value,
+  restore(value) {
+    if (!Array.isArray(value)) return
+    treeRef.value?.setCheckedKeys(value.map(String))
+    syncMenuCheckedSnapshot()
+  },
+})
+watch(
+  menuDialogVisible,
+  (open) => {
+    if (!open) menuReady.value = false
+  },
+  { flush: 'sync' },
+)
 
 /** 全部业务权限的角色（RFC 024 §6）：分配权限的树灰掉、全勾上，分配照存但不起作用 */
 const menuAll = computed(() => !!menuRole.value?.allBusiness)
@@ -161,6 +177,7 @@ async function copyFromRole(sourceId: string) {
 }
 
 async function openMenus(row: Role) {
+  menuReady.value = false
   menuRole.value = row
   menuKeyword.value = ''
   copyFromRoleId.value = ''
@@ -173,6 +190,7 @@ async function openMenus(row: Role) {
   treeRef.value?.setCheckedKeys(row.allBusiness ? allLeafIds(menuTree.value) : leafIds(menuTree.value, new Set(ids)))
   syncMenuCheckedSnapshot()
   menuGuard.markSaved()
+  menuReady.value = true
 }
 
 async function saveMenus() {

@@ -18,6 +18,8 @@ const props = withDefaults(
     confirmText?: string
     danger?: boolean
     maxlength?: number
+    /** 同一路由下对不同勾选行集合打开时传身份，避免把上一批的原因草稿带到下一批 */
+    draftIdentity?: string | null
   }>(),
   {
     label: '原因',
@@ -33,7 +35,9 @@ const emit = defineEmits<{
 }>()
 
 const form = reactive({ reason: '' })
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form, visible, {
+  identity: () => props.draftIdentity || null,
+})
 
 watch(visible, (open) => {
   if (open) {

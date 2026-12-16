@@ -123,7 +123,12 @@ async function onSupplierChange(row: EditableReorderRow) {
 // ---------- 批量设供应商 ----------
 const supplierDialogVisible = ref(false)
 const supplierForm = reactive({ supplierId: null as string | null, supplierName: null as string | null })
-const supplierGuard = useUnsavedChanges(supplierForm, supplierDialogVisible)
+const supplierGuard = useUnsavedChanges(supplierForm, supplierDialogVisible, {
+  identity: () => {
+    const ids = [...new Set(selected.value.map((r) => r.materialSkuId))].sort()
+    return ids.length ? ids.join(',') : null
+  },
+})
 
 function openSetSupplier() {
   if (!selected.value.length) return

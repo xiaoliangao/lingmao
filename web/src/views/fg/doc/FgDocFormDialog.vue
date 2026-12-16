@@ -63,7 +63,11 @@ const head = reactive({
   remark: '',
 })
 const blocks = ref<Block[]>([])
-const guard = useUnsavedChanges(() => ({ head, qtys: blocks.value.map((b) => b.qtys) }), visible)
+const initReady = ref(false)
+const guard = useUnsavedChanges(() => ({ head, qtys: blocks.value.map((b) => b.qtys) }), visible, {
+  identity: () => (props.editingDoc ? `edit:${props.editingDoc.companyId}:${props.editingDoc.id}` : `new:${activeType.value}`),
+  ready: () => initReady.value && !loading.value,
+})
 
 const fgDocApi = bindCompanyApi(fgDocApiBase, () => head.companyId)
 
@@ -141,11 +145,20 @@ function clearAllQtys() {
 }
 
 // ---------- 打开 ----------
+watch(
+  visible,
+  (on) => {
+    if (!on) initReady.value = false
+  },
+  { flush: 'sync' },
+)
+
 watch(visible, (on) => {
   if (on) void init()
 })
 
 async function init() {
+  initReady.value = false
   loading.value = true
   blocks.value = []
   stocks.value = new Map()
@@ -193,6 +206,7 @@ async function init() {
       if (isShip.value) void searchOrders('')
     }
     guard.markSaved()
+    initReady.value = true
   } catch (e) {
     visible.value = false
     throw e

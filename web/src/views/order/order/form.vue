@@ -122,6 +122,7 @@ const pickParams = computed(() => (blocks.value.length && orderLine.value ? { pr
 
 // 款式信息（opt）不进快照：回到页签时重取能不能下（资料包刚生效），不算改了东西。草稿里也就只有 styleId，
 // 恢复草稿时按 styleId 重取款式信息再把件数、单价填回去（restoreDraft）
+const initialStyleId = !id && !copySource && typeof route.query.styleId === 'string' && /^\d+$/.test(route.query.styleId) ? route.query.styleId : null
 const guard = useUnsavedChanges(
   () => ({
     head,
@@ -129,7 +130,10 @@ const guard = useUnsavedChanges(
     blocks: blocks.value.map(({ opt, ...rest }) => ({ styleId: opt.styleId, ...rest })),
   }),
   undefined,
-  { restore: restoreDraft },
+  {
+    identity: () => (id ? `edit:${id}` : copySource ? `repeat:${copySource.from}` : `new:${initialStyleId ?? ''}`),
+    restore: restoreDraft,
+  },
 )
 
 async function restoreDraft(data: unknown) {

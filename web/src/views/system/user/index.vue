@@ -256,7 +256,9 @@ async function resetPassword(row: User) {
 const roleDialogVisible = ref(false)
 const roleUser = ref<User | null>(null)
 const checkedRoleIds = ref<string[]>([])
-const roleGuard = useUnsavedChanges(checkedRoleIds, roleDialogVisible)
+const roleGuard = useUnsavedChanges(checkedRoleIds, roleDialogVisible, {
+  identity: () => roleUser.value?.id ?? null,
+})
 
 async function openRoles(row: User) {
   roleUser.value = row

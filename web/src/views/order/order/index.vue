@@ -516,6 +516,7 @@ function onImported(count: number) {
 
     <BatchReasonDialog
       v-model="rejectVisible"
+      :draft-identity="selected.filter(canReject).map((r) => r.id).sort().join(',')"
       :title="`驳回 ${rejectableCount} 张需求订单`"
       :description="rejectDesc"
       label="驳回原因"

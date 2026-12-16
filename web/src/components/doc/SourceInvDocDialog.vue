@@ -87,6 +87,7 @@ const loading = ref(false)
 const loadError = ref<string | null>(null)
 const submitting = ref(false)
 const draft = ref<InvDocDraft | null>(null)
+const loadedActionKey = ref<string | null>(null)
 const sourceCompanyId = ref<string>()
 const warehouses = ref<WarehouseOption[]>([])
 const rows = ref<DraftRow[]>([])
@@ -104,7 +105,10 @@ const head = reactive({
 const guard = useUnsavedChanges(
   () => ({ head, rows: rows.value.map((r) => ({ materialSkuId: r.materialSkuId, sourceItemId: r.sourceItemId, thisQty: r.thisQty, dyeLotInput: r.dyeLotInput, rollsInput: r.rollsInput, overReasonInput: r.overReasonInput, remarkInput: r.remarkInput })) }),
   visible,
-  { ready: () => !loading.value && !!draft.value, restore(value) {
+  {
+    identity: () => (props.sourceId && sourceCompanyId.value && loadedActionKey.value === actionKey.value ? `${sourceCompanyId.value}:${actionKey.value}` : null),
+    ready: () => !loading.value && !!draft.value && loadedActionKey.value === actionKey.value,
+    restore(value) {
     if (!value || typeof value !== 'object' || !('rows' in value) || !Array.isArray(value.rows)) return
     if ('head' in value) restoreDraftValue(head, value.head)
     const templates = new Map<string, DraftRow>()
@@ -278,6 +282,7 @@ async function init() {
   const sourceId = props.sourceId
   if (!visible.value || !sourceId) return
   sourceCompanyId.value = undefined
+  loadedActionKey.value = null
   loading.value = true
   loadError.value = null
   try {
@@ -299,6 +304,7 @@ async function init() {
     if (seq !== initSeq || key !== actionKey.value || !visible.value) return
     sourceCompanyId.value = d.companyId
     draft.value = d
+    loadedActionKey.value = key
     Object.assign(head, {
       docDate: todayStr(),
       fromWarehouseId: preferredFromWh ?? d.fromWarehouseId,
@@ -537,7 +543,18 @@ async function restartAction() {
     await init()
   } catch { /* 保留原动作 */ }
 }
-watch(visible, (on) => { if (!on) { stockRequest.cancel(); prefillRequest.cancel() } })
+watch(
+  visible,
+  (on) => {
+    if (!on) {
+      stockRequest.cancel()
+      prefillRequest.cancel()
+      loadedActionKey.value = null
+      sourceCompanyId.value = undefined
+    }
+  },
+  { flush: 'sync' },
+)
 </script>
 
 <template>

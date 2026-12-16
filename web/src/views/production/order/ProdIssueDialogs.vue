@@ -98,7 +98,9 @@ const closeForm = reactive({
   measure: '',
   responsibleParty: '' as '' | ResponsibleParty,
 })
-const closeGuard = useUnsavedChanges(closeForm, closeVisible)
+const closeGuard = useUnsavedChanges(closeForm, closeVisible, {
+  identity: () => (props.closingIssue?.id ? `${props.orderId}:${props.closingIssue.id}` : null),
+})
 
 watch(closeVisible, (on) => {
   if (!on) return

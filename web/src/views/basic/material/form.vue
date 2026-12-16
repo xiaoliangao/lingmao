@@ -83,7 +83,11 @@ const EMPTY = {
   specCodes: {} as SpecCodeOverrides,
 }
 const form = reactive(structuredClone(EMPTY))
-const guard = useUnsavedChanges(form)
+const initialCategoryId = !editId && !copyFrom && typeof route.query.categoryId === 'string' ? route.query.categoryId : null
+const guard = useUnsavedChanges(form, undefined, {
+  identity: () => (editId ? `edit:${editId}` : copyFrom ? `copy:${copyFrom}` : `new:${initialCategoryId ?? ''}`),
+  ready: () => loaded.value,
+})
 
 /** 领猫导进来的带吊牌物料没有吊牌名称（领猫没有这一列）：没改成别的时名称可以先空着，后端同样放行；新选"是"的必填 */
 const tagNamesOptional = computed(() => detail.value?.material.withTag === true && !detail.value.material.tagNames)

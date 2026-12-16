@@ -58,6 +58,7 @@ interface PendingReceiptEntry {
 const warehouses = ref<WarehouseOption[]>([])
 const draft = ref<FgReceiptDraft | null>(null)
 const loading = ref(false)
+const initReady = ref(false)
 const submitting = ref(false)
 /** 按回货单 id 分桶，避免一张单超时后换另一张回货单串单 */
 const pendingActions = ref<Record<string, PendingReceiptEntry>>({})
@@ -73,7 +74,26 @@ const form = reactive({
   /** 款式 SKU id → 这次入几件 */
   qtys: {} as Record<string, number>,
 })
-const guard = useUnsavedChanges(form, visible)
+const guard = useUnsavedChanges(form, visible, {
+  identity: () => {
+    if (props.editingDoc) return `edit:${props.editingDoc.companyId}:${props.editingDoc.id}`
+    if (props.receiptId && draft.value && draft.value.receiptId === props.receiptId) {
+      return `receipt:${draft.value.companyId}:${draft.value.receiptId}`
+    }
+    return null
+  },
+  ready: () => initReady.value && !loading.value && (!!props.editingDoc || (!!props.receiptId && draft.value?.receiptId === props.receiptId)),
+})
+watch(
+  visible,
+  (on) => {
+    if (!on) {
+      initReady.value = false
+      draft.value = null
+    }
+  },
+  { flush: 'sync' },
+)
 
 /** 回货单上的 SKU：格子 id → 上限、小字 */
 interface Line {
@@ -157,12 +177,14 @@ watch(visible, (on) => {
     })
     if (!warehouses.value.length) void warehouseApi.options('PRODUCT').then((w) => { warehouses.value = w }).catch(() => {})
     guard.markSaved()
+    initReady.value = true
     return
   }
   void init()
 })
 
 async function init() {
+  initReady.value = false
   loading.value = true
   draft.value = null
   try {
@@ -186,6 +208,7 @@ async function init() {
       })
     }
     guard.markSaved()
+    initReady.value = true
   } catch (e) {
     visible.value = false
     throw e

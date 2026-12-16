@@ -226,6 +226,7 @@ defineExpose({ reload: load })
 
     <BatchReasonDialog
       v-model="voidVisible"
+      :draft-identity="selected.filter(canVoidContractRow).map((r) => r.id).sort().join(',')"
       :title="`作废 ${voidableCount} 份合同`"
       :description="voidDesc"
       label="作废原因"

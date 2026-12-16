@@ -114,7 +114,9 @@ const dataForm = reactive({ label: '', value: '', sort: 0, status: 1, remark: ''
 const textDict = useDict(() => currentType.value?.textDict ?? '')
 /** 正在编辑的是内置项：不能停用 */
 const dataBuiltin = ref(false)
-const dataGuard = useUnsavedChanges(dataForm, dataDialog)
+const dataGuard = useUnsavedChanges(dataForm, dataDialog, {
+  identity: () => (dataEditingId.value ? `edit:${dataEditingId.value}` : currentType.value?.code ? `new:${currentType.value.code}` : null),
+})
 
 function openDataForm(row?: DictData) {
   dataEditingId.value = row?.id ?? null
