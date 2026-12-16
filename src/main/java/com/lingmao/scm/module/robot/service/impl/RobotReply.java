@@ -5,7 +5,7 @@ import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
 import org.springframework.stereotype.Component;
 
-/** 回私聊一段 markdown（用消息里带的 sessionWebhook）；发不出去只记日志 */
+/** 回私聊一段 markdown（用消息里带的 sessionWebhook） */
 @Slf4j
 @Component
 @RequiredArgsConstructor
@@ -14,10 +14,16 @@ class RobotReply {
     private final DingTalkClient client;
 
     void text(String webhook, String markdown) {
+        tryText(webhook, markdown);
+    }
+
+    boolean tryText(String webhook, String markdown) {
         try {
             client.replySession(webhook, title(markdown), markdown);
+            return true;
         } catch (RuntimeException e) {
             log.warn("dingtalk_robot_reply_failed {}", e.getMessage());
+            return false;
         }
     }
 

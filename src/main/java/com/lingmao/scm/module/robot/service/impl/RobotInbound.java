@@ -34,6 +34,7 @@ class RobotInbound implements DingTalkInbound {
     static final String UNBOUND = "还没绑定系统账号：在系统里点左下角自己的名字 › **绑定钉钉**，把显示的 6 位数字发给我。";
     static final String ALREADY_BOUND = "你已经绑好了。要换系统账号，先回「解绑」，再把新账号的数字发给我。";
     static final String NO_ASSISTANT = "没有用智能助手的权限，找管理员开。";
+    private static final String NEED_LIST = "先回「待审」重新看，再按编号审。上一份清单可能没发到或已过期。";
     static final String HELP = """
             **能做的**
 
@@ -106,7 +107,7 @@ class RobotInbound implements DingTalkInbound {
         reply.text(m.path("sessionWebhook").asString(""), "现在问的人多，过一分钟再发一次。");
     }
 
-    /** 回给他的话；问数自己回（流式卡片），返回 null */
+    /** 回给他的话；待审清单和问数自己回，返回 null */
     String handle(long userId, String staffId, String webhook, RobotCommand cmd) {
         return switch (cmd.kind()) {
             case HELP -> HELP;
@@ -116,7 +117,7 @@ class RobotInbound implements DingTalkInbound {
                 sessions.resetConversation(userId);
                 yield "好，换个话题问吧。";
             }
-            case PENDING, APPROVE, APPROVE_ALL, REJECT -> locked(userId, () -> runAs.call(userId, () -> audit(userId, cmd)));
+            case PENDING, APPROVE, APPROVE_ALL, REJECT -> locked(userId, () -> runAs.call(userId, () -> audit(userId, webhook, cmd)));
             case ASK -> {
                 // 先看账号能不能用（停用、要改初始密码）、有没有用助手的权限（网页换助手令牌的接口要它），不能就别去换令牌、投卡片
                 if (!runAs.call(userId, () -> LoginUser.hasAuthority(JwtAuthFilter.ASSISTANT_PERM))) {
@@ -129,9 +130,12 @@ class RobotInbound implements DingTalkInbound {
         };
     }
 
-    private String audit(long userId, RobotCommand cmd) {
+    private String audit(long userId, String webhook, RobotCommand cmd) {
         return switch (cmd.kind()) {
-            case PENDING -> list(userId);
+            case PENDING -> {
+                list(userId, webhook);
+                yield null;
+            }
             case APPROVE -> approve(userId, cmd.numbers(), false);
             case APPROVE_ALL -> approve(userId, List.of(), true);
             case REJECT -> reject(userId, cmd.numbers(), cmd.text());
@@ -139,9 +143,16 @@ class RobotInbound implements DingTalkInbound {
         };
     }
 
-    private String list(long userId) {
+    private void list(long userId, String webhook) {
         RobotAudits.Listing listing = audits.pending(LIST_LIMIT);
-        sessions.savePending(userId, listing.docs());
+        if (reply.tryText(webhook, listingText(listing))) {
+            sessions.savePending(userId, listing.docs());
+        } else {
+            sessions.clearPending(userId);
+        }
+    }
+
+    private static String listingText(RobotAudits.Listing listing) {
         if (listing.docs().isEmpty()) {
             return "现在没有等你审的单。";
         }
@@ -163,7 +174,7 @@ class RobotInbound implements DingTalkInbound {
     private String approve(long userId, List<Integer> numbers, boolean all) {
         List<PendingDoc> listed = sessions.pending(userId);
         if (listed == null) {
-            return "先回「待审」看看有哪些，再按编号审。";
+            return NEED_LIST;
         }
         if (!all && numbers.isEmpty()) {
             return "审哪几张？回「通过 1 3」，或者「全部通过」。";
@@ -216,7 +227,7 @@ class RobotInbound implements DingTalkInbound {
         }
         List<PendingDoc> listed = sessions.pending(userId);
         if (listed == null) {
-            return "先回「待审」看看有哪些，再按编号驳回。";
+            return NEED_LIST;
         }
         int n = numbers.getFirst();
         if (n < 1 || n > listed.size()) {

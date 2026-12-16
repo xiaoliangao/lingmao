@@ -1,5 +1,6 @@
 package com.lingmao.scm.module.robot.service.impl;
 
+import com.lingmao.scm.common.dingtalk.DingTalkClient;
 import com.lingmao.scm.common.exception.BizException;
 import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.robot.dto.PendingDoc;
@@ -31,8 +32,11 @@ import static org.mockito.ArgumentMatchers.anyLong;
 import static org.mockito.ArgumentMatchers.anyString;
 import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
+import static org.mockito.Mockito.doAnswer;
+import static org.mockito.Mockito.doNothing;
 import static org.mockito.Mockito.doThrow;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.spy;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -54,8 +58,9 @@ class RobotInboundTest {
     @Mock
     private AssistantRelay assistant;
     @Mock
-    private RobotReply reply;
+    private DingTalkClient client;
 
+    private RobotReply reply;
     private RobotSessions sessions;
     private RobotInbound inbound;
 
@@ -66,6 +71,7 @@ class RobotInboundTest {
     @SuppressWarnings("unchecked")
     void setUp() {
         sessions = new RobotSessions(Clock.systemDefaultZone());
+        reply = spy(new RobotReply(client));
         inbound = new RobotInbound(selfBind, runAs, audits, sessions, assistant, reply);
         when(runAs.call(anyLong(), any())).thenAnswer(inv -> ((Supplier<Object>) inv.getArgument(1)).get());
         when(selfBind.confirmedUser("staff1")).thenReturn(7L);
@@ -125,7 +131,7 @@ class RobotInboundTest {
 
         when(audits.pending(RobotInbound.LIST_LIMIT)).thenReturn(new RobotAudits.Listing(List.of(order, purchase), 2));
         inbound.onBotMessage(msg("1", "staff1", "待审"));
-        verify(reply).text(eq(HOOK), argThat(s -> s.contains("1. 需求订单 DD001 · ST1 · 300 件") && s.contains("2. 采购单 CG001")));
+        verify(client).replySession(eq(HOOK), anyString(), argThat(s -> s.contains("1. 需求订单 DD001 · ST1 · 300 件") && s.contains("2. 采购单 CG001")));
 
         when(audits.approve(order)).thenReturn(new RobotAudits.Outcome(order, true, "这一级过了，等第 2 级 · 业务主管"));
         when(audits.approve(purchase)).thenReturn(new RobotAudits.Outcome(purchase, false, "变了（被别人审过、撤回或改过），回「待审」重新看"));
@@ -136,6 +142,55 @@ class RobotInboundTest {
         inbound.onBotMessage(msg("1", "staff1", "全部通过"));
         verify(audits, times(1)).approve(order);
         verify(audits, times(2)).approve(purchase);
+    }
+
+    @Test
+    void failedListingBlocksAllAuditCommands() {
+        when(audits.pending(RobotInbound.LIST_LIMIT)).thenReturn(new RobotAudits.Listing(List.of(order), 1));
+        doThrow(new DingTalkClient.DingTalkException(-1, "超时")).doNothing().when(client).replySession(anyString(), anyString(), anyString());
+        inbound.onBotMessage(msg("1", "staff1", "待审"));
+        for (String command : List.of("通过 1", "全部通过", "驳回 1 数量不对")) {
+            inbound.onBotMessage(msg("1", "staff1", command));
+        }
+        verify(reply, times(3)).text(eq(HOOK), argThat(text -> text.contains("待审") && text.contains("没发到")));
+        verify(audits, never()).approve(any());
+        verify(audits, never()).reject(any(), anyString());
+    }
+
+    @Test
+    void failedRefreshInvalidatesBothListsUntilNextSuccessfulDelivery() {
+        when(audits.pending(RobotInbound.LIST_LIMIT)).thenReturn(new RobotAudits.Listing(List.of(order), 1),
+                new RobotAudits.Listing(List.of(purchase, order), 2));
+        doNothing().doThrow(new DingTalkClient.DingTalkException(123, "发送失败")).doNothing()
+                .when(client).replySession(eq(HOOK), anyString(), argThat(text -> text.startsWith("**等你审的")));
+        inbound.onBotMessage(msg("1", "staff1", "待审"));
+        assertThat(sessions.pending(7)).containsExactly(order);
+        inbound.onBotMessage(msg("1", "staff1", "待审"));
+        assertThat(sessions.pending(7)).isNull();
+        inbound.onBotMessage(msg("1", "staff1", "通过 1"));
+        verify(audits, never()).approve(any());
+        verify(reply).text(eq(HOOK), argThat(text -> text.contains("「待审」重新看")));
+
+        inbound.onBotMessage(msg("1", "staff1", "待审"));
+        when(audits.approve(purchase)).thenReturn(new RobotAudits.Outcome(purchase, true, null));
+        inbound.onBotMessage(msg("1", "staff1", "通过 1"));
+        inbound.onBotMessage(msg("1", "staff1", "通过 1"));
+        verify(audits).approve(purchase);
+        verify(audits, never()).approve(order);
+        verify(reply).text(eq(HOOK), argThat(text -> text.contains("采购单 CG001：刚才已经处理过了")));
+    }
+
+    @Test
+    void deliveryHoldsUserLockAndPublishesOnlyAfterSuccess() {
+        when(audits.pending(RobotInbound.LIST_LIMIT)).thenReturn(new RobotAudits.Listing(List.of(order), 1));
+        doAnswer(invocation -> {
+            assertThat(sessions.lock(7).isHeldByCurrentThread()).isTrue();
+            assertThat(sessions.pending(7)).isNull();
+            return null;
+        }).when(client).replySession(anyString(), anyString(), anyString());
+        inbound.onBotMessage(msg("1", "staff1", "待审"));
+        verify(client).replySession(eq(HOOK), anyString(), anyString());
+        assertThat(sessions.pending(7)).containsExactly(order);
     }
 
     /** 规则：驳回要编号和原因，缺了问回去、不驳；驳回成功说已告诉提交的人 */

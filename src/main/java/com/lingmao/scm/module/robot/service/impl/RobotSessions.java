@@ -52,6 +52,10 @@ class RobotSessions {
         pending.put(userId, new Pending(List.copyOf(docs), clock.instant(), ConcurrentHashMap.newKeySet()));
     }
 
+    void clearPending(long userId) {
+        pending.remove(userId);
+    }
+
     /** 清单里这一张在钉钉里审过、驳回过了（再「全部通过」时跳过） */
     void markDone(long userId, PendingDoc doc) {
         Pending p = pending.get(userId);
