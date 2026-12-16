@@ -195,6 +195,22 @@ export interface StatementDetail extends StatementRow {
   actions: StatementAction[]
 }
 
+/** 待对账的筛选（分页另加 page、size） */
+export interface PendingStatementQuery {
+  companyId?: string
+  partnerId?: string | null
+  /** yyyy-MM；不传是全部月份 */
+  month?: string
+}
+
+/** 有待对账的月份 */
+export interface PendingMonth {
+  /** yyyy-MM */
+  month: string
+  /** 这个月待对账有几行（主体 × 供应商） */
+  groups: number
+}
+
 /** 待对账：某主体、某家、某个月还没进对账单的单据 */
 export interface PendingStatementRow {
   companyId: string

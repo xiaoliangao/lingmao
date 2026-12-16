@@ -3,7 +3,7 @@ import type { OcrTask } from '@/types/ocr'
 import type { FileVO, PageResult } from '@/types/system'
 import type { Attachment, DocActionReq, DocLog } from '@/types/biz'
 import type {
-  CompareResult, DeductionForm, DeductionQuery, DeductionRow, PendingStatementRow, StatementCreated, StatementCreateForm,
+  CompareResult, DeductionForm, DeductionQuery, DeductionRow, PendingMonth, PendingStatementQuery, PendingStatementRow, StatementCreated, StatementCreateForm,
   StatementDeductionForm, StatementDetail, StatementQuery, StatementRow,
 } from '@/types/settle'
 import type { PageParams } from './system'
@@ -18,8 +18,10 @@ const base = '/api/statements'
 export const statementApi = {
   /** 要 settle:statement:list */
   page: (params: PageParams & StatementQuery) => http.get<PageResult<StatementRow>>(base, params),
-  /** 待对账：主体 × 供应商 × 月份，新的月份在前（最多 500 组） */
-  pending: (params: { companyId?: string; partnerId?: string | null }) => http.get<PendingStatementRow[]>(`${base}/pending`, params),
+  /** 待对账：主体 × 供应商 × 月份，新的月份在前，分页 */
+  pending: (params: PageParams & PendingStatementQuery) => http.get<PageResult<PendingStatementRow>>(`${base}/pending`, params),
+  /** 有待对账的月份（新的在前，全部列出），给"月份"筛选 */
+  pendingMonths: (params: Omit<PendingStatementQuery, 'month'>) => http.get<PendingMonth[]>(`${base}/pending/months`, params),
   get: (id: string) => http.get<StatementDetail>(`${base}/${id}`),
   /** 生成：这段时间里这家还没对过的单据一张都没有报 1000 */
   create: (data: StatementCreateForm, options?: RequestOptions) => http.post<StatementCreated>(base, snapshotRequestBody(data), options),

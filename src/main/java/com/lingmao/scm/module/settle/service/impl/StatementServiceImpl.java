@@ -30,6 +30,8 @@ import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.CompareTableReq;
 import com.lingmao.scm.module.settle.dto.OcrTaskRow;
+import com.lingmao.scm.module.settle.dto.PendingMonth;
+import com.lingmao.scm.module.settle.dto.PendingMonthQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;
@@ -163,8 +165,13 @@ public class StatementServiceImpl implements StatementService {
     }
 
     @Override
-    public List<PendingStatementRow> pending(PendingStatementQuery query) {
-        return statementMapper.selectPending(query, LineScope.current());
+    public PageResult<PendingStatementRow> pending(PendingStatementQuery query) {
+        return PageResult.of(statementMapper.selectPending(query.toPage(), query, LineScope.current()));
+    }
+
+    @Override
+    public List<PendingMonth> pendingMonths(PendingMonthQuery query) {
+        return statementMapper.selectPendingMonths(query, LineScope.current());
     }
 
     @Override

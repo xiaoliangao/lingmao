@@ -13,6 +13,8 @@ import com.lingmao.scm.module.biz.service.DocCommonService;
 import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.CompareTableReq;
+import com.lingmao.scm.module.settle.dto.PendingMonth;
+import com.lingmao.scm.module.settle.dto.PendingMonthQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;
@@ -60,11 +62,18 @@ public class StatementController {
         return R.ok(statementService.page(query));
     }
 
-    @Operation(summary = "待对账：按主体 × 供应商 × 月份列出还没进对账单的单据数和实付金额，新的月份在前（最多 500 组）")
+    @Operation(summary = "待对账：按主体 × 供应商 × 月份分页列出单据数和实付金额，新的月份在前")
     @GetMapping("/pending")
     @PreAuthorize("hasAuthority('settle:statement:list')")
-    public R<List<PendingStatementRow>> pending(@Valid PendingStatementQuery query) {
+    public R<PageResult<PendingStatementRow>> pending(@Valid PendingStatementQuery query) {
         return R.ok(statementService.pending(query));
+    }
+
+    @Operation(summary = "有待对账单据的全部月份和各月组数，新的月份在前")
+    @GetMapping("/pending/months")
+    @PreAuthorize("hasAuthority('settle:statement:list')")
+    public R<List<PendingMonth>> pendingMonths(@Valid PendingMonthQuery query) {
+        return R.ok(statementService.pendingMonths(query));
     }
 
     @Operation(summary = "详情：明细、合计、比对结果、能做的动作")

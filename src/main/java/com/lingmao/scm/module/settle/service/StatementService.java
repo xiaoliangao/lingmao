@@ -9,6 +9,8 @@ import com.lingmao.scm.module.settle.dto.CompareNotesReq;
 import com.lingmao.scm.module.settle.dto.CompareResult;
 import com.lingmao.scm.module.settle.dto.CompareTableReq;
 import com.lingmao.scm.module.settle.dto.OcrTaskRow;
+import com.lingmao.scm.module.settle.dto.PendingMonth;
+import com.lingmao.scm.module.settle.dto.PendingMonthQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;
@@ -28,8 +30,10 @@ public interface StatementService {
 
     PageResult<StatementRowVO> page(StatementQuery query);
 
-    /** 待对账：按主体 × 供应商 × 月份合计还没进对账单的单据（不按单据的制单人限，最多 500 组） */
-    List<PendingStatementRow> pending(PendingStatementQuery query);
+    /** 待对账：按主体 × 供应商 × 月份合计还没进对账单的单据（不按单据的制单人限） */
+    PageResult<PendingStatementRow> pending(PendingStatementQuery query);
+
+    List<PendingMonth> pendingMonths(PendingMonthQuery query);
 
     StatementDetailVO detail(long id);
 

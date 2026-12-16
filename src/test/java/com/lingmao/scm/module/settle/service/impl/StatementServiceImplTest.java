@@ -13,6 +13,10 @@ import com.lingmao.scm.module.biz.entity.BizType;
 import com.lingmao.scm.module.biz.service.AttachmentService;
 import com.lingmao.scm.module.biz.service.DocLogService;
 import com.lingmao.scm.module.settle.dto.CompareResult;
+import com.lingmao.scm.module.settle.dto.PendingMonth;
+import com.lingmao.scm.module.settle.dto.PendingMonthQuery;
+import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
+import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.StatementCreateReq;
 import com.lingmao.scm.module.settle.dto.StatementQuery;
 import com.lingmao.scm.module.settle.dto.StatementRowVO;
@@ -56,6 +60,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.ArgumentMatchers.anyLong;
+import static org.mockito.ArgumentMatchers.argThat;
 import static org.mockito.ArgumentMatchers.eq;
 import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.verify;
@@ -123,6 +128,29 @@ class StatementServiceImplTest {
     @AfterEach
     void clear() {
         TestIdentity.clear();
+    }
+
+    @Test
+    void pendingAndMonthsUseSameLineScope() {
+        TestIdentity.login(USER, List.of("line:APPAREL"));
+        PendingStatementQuery query = new PendingStatementQuery();
+        query.setMonth("2026-10");
+        query.setPage(3);
+        query.setSize(10);
+        PendingStatementRow row = new PendingStatementRow();
+        when(statementMapper.selectPending(argThat(page -> page.getCurrent() == 3 && page.getSize() == 10), eq(query),
+                argThat(lines -> lines.getValues().equals(List.of("APPAREL")))))
+                .thenReturn(new Page<PendingStatementRow>(3, 10, 21).setRecords(List.of(row)));
+        var result = service.pending(query);
+        assertThat(result.getTotal()).isEqualTo(21);
+        assertThat(result.getList()).containsExactly(row);
+
+        PendingMonthQuery months = new PendingMonthQuery();
+        months.setPartnerId(3L);
+        PendingMonth month = new PendingMonth("2026-10", 21);
+        when(statementMapper.selectPendingMonths(eq(months), argThat(lines -> lines.getValues().equals(List.of("APPAREL")))))
+                .thenReturn(List.of(month));
+        assertThat(service.pendingMonths(months)).containsExactly(month);
     }
 
     @Test

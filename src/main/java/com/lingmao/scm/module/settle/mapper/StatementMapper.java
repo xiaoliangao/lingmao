@@ -2,6 +2,8 @@ package com.lingmao.scm.module.settle.mapper;
 
 import com.baomidou.mybatisplus.core.mapper.BaseMapper;
 import com.baomidou.mybatisplus.core.metadata.IPage;
+import com.lingmao.scm.module.settle.dto.PendingMonth;
+import com.lingmao.scm.module.settle.dto.PendingMonthQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.StatementQuery;
@@ -39,7 +41,10 @@ public interface StatementMapper extends BaseMapper<Statement> {
     Statement lockById(@Param("id") long id);
 
     /** 待对账（XML）：按主体 × 供应商 × 月份合计还没进对账单的单据；只列做的线我都能看的供应商，回货只算我能看的线 */
-    List<PendingStatementRow> selectPending(@Param("q") PendingStatementQuery query, @Param("lines") LineScope lines);
+    IPage<PendingStatementRow> selectPending(IPage<PendingStatementRow> page, @Param("q") PendingStatementQuery query,
+                                              @Param("lines") LineScope lines);
+
+    List<PendingMonth> selectPendingMonths(@Param("q") PendingMonthQuery query, @Param("lines") LineScope lines);
 
     /** 这段时间里这家还没进对账单的采购入库、采购退货明细（XML）；数量、金额都是正的，退货由 Service 记负数 */
     List<StatementItem> selectPurchaseLines(@Param("companyId") long companyId, @Param("partnerId") long partnerId,

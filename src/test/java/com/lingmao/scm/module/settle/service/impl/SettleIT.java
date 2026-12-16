@@ -20,6 +20,8 @@ import com.lingmao.scm.module.settle.dto.CompareTableReq;
 import com.lingmao.scm.module.settle.dto.DeductionQuery;
 import com.lingmao.scm.module.settle.dto.DeductionReq;
 import com.lingmao.scm.module.settle.dto.DeductionRowVO;
+import com.lingmao.scm.module.settle.dto.PendingMonth;
+import com.lingmao.scm.module.settle.dto.PendingMonthQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
 import com.lingmao.scm.module.settle.dto.PendingStatementRow;
 import com.lingmao.scm.module.settle.dto.RecognizeReq;
@@ -54,6 +56,7 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.ByteArrayOutputStream;
 import java.math.BigDecimal;
 import java.time.LocalDate;
+import java.time.YearMonth;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
@@ -187,7 +190,7 @@ class SettleIT {
         long deduction = deductionService.create(new DeductionReq(null, f.company, f.factory, from.plusDays(24), new BigDecimal("100"),
                 "延期 2 天", "JG" + s));
 
-        List<PendingStatementRow> pending = statementService.pending(new PendingStatementQuery());
+        List<PendingStatementRow> pending = statementService.pending(pendingQuery(f)).getList();
         assertThat(pending).filteredOn(p -> p.getCompanyId() == f.company && p.getPeriodStart().equals(from))
                 .extracting(PendingStatementRow::getPartnerId, PendingStatementRow::getDocCount, r -> n(r.getAmount()))
                 .containsExactlyInAnyOrder(tuple(f.supplier, 2, "310"), tuple(f.factory, 2, "3624"));
@@ -265,7 +268,7 @@ class SettleIT {
         assertThat(round.diff()).isEqualByComparingTo("0");
         statementService.act(fac.id(), "void", new DocActionReq(v + 1, "重开"));
         assertThat(referenceService.referrers(BizType.PRODUCTION_RECEIPT, receipt)).isEmpty();
-        assertThat(statementService.pending(new PendingStatementQuery()))
+        assertThat(statementService.pending(pendingQuery(f)).getList())
                 .filteredOn(p -> p.getCompanyId() == f.company && p.getPartnerId() == f.factory && p.getPeriodStart().equals(from))
                 .extracting(PendingStatementRow::getDocCount).containsExactly(2);
         assertThat(ret).isPositive();
@@ -403,7 +406,10 @@ class SettleIT {
 
         // 只看服装的：面料厂能对；加工厂还做鞋类，待对账里没有，生成报 1000 说清楚
         TestIdentity.login(f.user, withLine("APPAREL"));
-        assertThat(statementService.pending(new PendingStatementQuery())).filteredOn(p -> p.getCompanyId() == f.company)
+        PendingMonthQuery months = new PendingMonthQuery();
+        months.setCompanyId(f.company);
+        assertThat(statementService.pendingMonths(months)).containsExactly(new PendingMonth(YearMonth.from(from).toString(), 1));
+        assertThat(statementService.pending(pendingQuery(f)).getList()).filteredOn(p -> p.getCompanyId() == f.company)
                 .extracting(PendingStatementRow::getPartnerId).containsExactly(f.supplier);
         assertThatThrownBy(() -> statementService.create(new StatementCreateReq(f.company, f.factory, from, to, null)))
                 .isInstanceOf(BizException.class).hasMessageContaining("还做鞋类");
@@ -422,7 +428,85 @@ class SettleIT {
         dq.setCompanyId(f.company);
         assertThat(deductionService.page(dq).getList()).extracting(DeductionRowVO::getId).containsExactly(ded);
         // 加工厂还做服装，鞋类的人也对不了它的账
-        assertThat(statementService.pending(new PendingStatementQuery())).filteredOn(p -> p.getCompanyId() == f.company).isEmpty();
+        assertThat(statementService.pending(pendingQuery(f)).getList()).filteredOn(p -> p.getCompanyId() == f.company).isEmpty();
+        assertThat(statementService.pendingMonths(months)).isEmpty();
+    }
+
+    private static PendingStatementQuery pendingQuery(Fixture fixture) {
+        PendingStatementQuery query = new PendingStatementQuery();
+        query.setCompanyId(fixture.company);
+        return query;
+    }
+
+    @Test
+    void pendingAcrossFiveHundredGroupsAndMonths() {
+        Fixture fixture = fixture();
+        LocalDate november = LocalDate.of(2026, 11, 1);
+        LocalDate october = november.minusMonths(1);
+        String prefix = "ITP" + fixture.tag;
+        jdbc.update("""
+                WITH partners AS (
+                    INSERT INTO sup_supplier (code, name, short_name, status)
+                    SELECT ? || lpad(seq::text, 3, '0'), '分页供应商' || seq, '分页' || seq, 'ACTIVE'
+                    FROM generate_series(1, 499) seq RETURNING id
+                )
+                INSERT INTO stl_deduction(company_id, partner_id, biz_date, amount, reason)
+                SELECT ?, id, ?, 1, '延期' FROM partners
+                """, prefix, fixture.company, november);
+        PendingMonthQuery months = new PendingMonthQuery();
+        months.setCompanyId(fixture.company);
+        try {
+            assertPendingPages(fixture, 499);
+            assertThat(statementService.pendingMonths(months)).containsExactly(new PendingMonth("2026-11", 499));
+            purchaseDoc(fixture, "PURCHASE_IN", "RKN" + fixture.tag, november, null, new String[][]{{"1", "10", "10"}});
+            assertPendingPages(fixture, 500);
+            assertThat(statementService.pendingMonths(months)).containsExactly(new PendingMonth("2026-11", 500));
+            purchaseDoc(fixture, "PURCHASE_IN", "RKO" + fixture.tag, october, null,
+                    new String[][]{{"2", "10", "20"}, {"1", "12", "12"}});
+            assertPendingPages(fixture, 501);
+            assertThat(statementService.pendingMonths(months)).containsExactly(new PendingMonth("2026-11", 500), new PendingMonth("2026-10", 1));
+            months.setPartnerId(fixture.supplier);
+            assertThat(statementService.pendingMonths(months)).containsExactly(new PendingMonth("2026-11", 1), new PendingMonth("2026-10", 1));
+            PendingStatementQuery query = pendingQuery(fixture);
+            query.setMonth("2026-10");
+            var older = statementService.pending(query);
+            assertThat(older.getTotal()).isOne();
+            assertThat(older.getList()).singleElement().satisfies(row -> {
+                assertThat(row.getMonth()).isEqualTo("2026-10");
+                assertThat(row.getPartnerId()).isEqualTo(fixture.supplier);
+                assertThat(row.getDocCount()).isOne();
+                assertThat(row.getAmount()).isEqualByComparingTo("32");
+            });
+            var request = new StatementCreateReq(fixture.company, fixture.supplier, october, november.minusDays(1), null);
+            assertThat(statementService.create(request).added()).isEqualTo(2);
+            assertThatThrownBy(() -> statementService.create(request)).isInstanceOfSatisfying(BizException.class,
+                    failure -> assertThat(failure.getCode()).isEqualTo(1000));
+            assertThat(jdbc.queryForObject("SELECT count(*) FROM stl_statement WHERE company_id=?", Integer.class, fixture.company)).isOne();
+            assertThat(statementService.pending(query).getTotal()).isZero();
+            assertThat(statementService.pendingMonths(months)).containsExactly(new PendingMonth("2026-11", 1));
+        } finally {
+            jdbc.update("DELETE FROM stl_deduction WHERE company_id=?", fixture.company);
+            jdbc.update("DELETE FROM sup_supplier WHERE code LIKE ?", prefix + "%");
+        }
+    }
+
+    private void assertPendingPages(Fixture fixture, int groups) {
+        PendingStatementQuery query = pendingQuery(fixture);
+        query.setSize(125);
+        List<PendingStatementRow> rows = new ArrayList<>();
+        for (int page = 1; page <= Math.ceilDiv(groups, 125); page++) {
+            query.setPage(page);
+            var result = statementService.pending(query);
+            assertThat(result.getTotal()).isEqualTo(groups);
+            assertThat(result.getList()).hasSize(Math.min(125, groups - rows.size()));
+            rows.addAll(result.getList());
+        }
+        assertThat(rows).hasSize(groups).extracting(PendingStatementRow::getPartnerId, PendingStatementRow::getMonth)
+                .doesNotHaveDuplicates();
+        assertThat(rows.subList(0, Math.min(groups, 500))).extracting(PendingStatementRow::getPartnerCode).isSorted();
+        if (groups == 501) {
+            assertThat(rows.getLast().getMonth()).isEqualTo("2026-10");
+        }
     }
 
     private static List<String> withLine(String line) {

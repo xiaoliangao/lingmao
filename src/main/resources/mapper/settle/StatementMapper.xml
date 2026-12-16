@@ -109,11 +109,7 @@
     </select>
 
     <!-- 待对账：三种单据各自算到"主体 × 往来 × 月份"，一张单据算一张；金额是实付（货款 − 扣款） -->
-    <select id="selectPending" resultType="com.lingmao.scm.module.settle.dto.PendingStatementRow">
-        SELECT x.company_id, COALESCE(c.short_name, c.name) AS company_name, x.partner_id, p.code AS partner_code,
-               COALESCE(p.short_name, p.name) AS partner_name, to_char(x.month, 'YYYY-MM') AS month,
-               x.month::date AS period_start, (x.month + interval '1 month' - interval '1 day')::date AS period_end,
-               COUNT(DISTINCT x.doc_key) AS doc_count, SUM(x.amount) AS amount
+    <sql id="pendingSources">
         FROM (
             SELECT d.company_id, d.partner_id, date_trunc('month', d.doc_date) AS month, 'I' || d.id AS doc_key,
                    CASE WHEN d.doc_type = 'PURCHASE_RETURN' THEN -COALESCE(i.amount, 0) ELSE COALESCE(i.amount, 0) END AS amount
@@ -145,8 +141,23 @@
         <if test="lines.limited">AND p.product_lines &lt;@ #{lines.values, typeHandler=com.lingmao.scm.common.mybatis.StringArrayTypeHandler}::varchar[]</if>
         <if test="q.companyId != null">AND x.company_id = #{q.companyId}</if>
         <if test="q.partnerId != null">AND x.partner_id = #{q.partnerId}</if>
+    </sql>
+
+    <select id="selectPending" resultType="com.lingmao.scm.module.settle.dto.PendingStatementRow">
+        SELECT x.company_id, COALESCE(c.short_name, c.name) AS company_name, x.partner_id, p.code AS partner_code,
+               COALESCE(p.short_name, p.name) AS partner_name, to_char(x.month, 'YYYY-MM') AS month,
+               x.month::date AS period_start, (x.month + interval '1 month' - interval '1 day')::date AS period_end,
+               COUNT(DISTINCT x.doc_key) AS doc_count, SUM(x.amount) AS amount
+        <include refid="pendingSources"/>
+        <if test="q.month != null">AND x.month = (#{q.month} || '-01')::date</if>
         GROUP BY x.company_id, c.short_name, c.name, x.partner_id, p.code, p.short_name, p.name, x.month
-        ORDER BY x.month DESC, p.code, x.company_id
-        LIMIT 500
+        ORDER BY x.month DESC, p.code, x.company_id, x.partner_id
+    </select>
+
+    <select id="selectPendingMonths" resultType="com.lingmao.scm.module.settle.dto.PendingMonth">
+        SELECT to_char(x.month, 'YYYY-MM') AS month, COUNT(DISTINCT (x.company_id, x.partner_id))::int AS groups
+        <include refid="pendingSources"/>
+        GROUP BY x.month
+        ORDER BY x.month DESC
     </select>
 </mapper>

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, h, onActivated, reactive, ref } from 'vue'
+import { computed, h, onActivated, reactive, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, type FormInstance, type FormRules, type TableColumnCtx, type TableInstance } from 'element-plus'
 import { statementApi } from '@/api/settle'
@@ -18,9 +18,10 @@ import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
-import { STATEMENT_STATUS, type PendingStatementRow, type StatementRow, type StatementStatus } from '@/types/settle'
+import { STATEMENT_STATUS, type PendingMonth, type PendingStatementRow, type StatementRow, type StatementStatus } from '@/types/settle'
 import { businessToday } from '@/utils/businessDate'
 import { formatDate, formatDateRange, formatDateTime, formatMoney } from '@/utils/format'
+import { isExpectedError } from '@/utils/request'
 import { canStatementRowAction } from '../settleHelpers'
 
 /**
@@ -143,24 +144,45 @@ const compareText = (row: StatementRow) => {
 }
 
 // ---------- 待对账 ----------
-const pending = ref<PendingStatementRow[]>([])
-const pendingLoading = ref(false)
-const pendingFilter = reactive({
-  companyId: undefined as string | null | undefined,
-  partnerId: undefined as string | null | undefined,
-  month: '',
-})
+const pendingCompanyName = ref<string | null>(null)
 const pendingPartnerName = ref<string | null>(null)
 const pendingTableRef = ref<TableInstance>()
 const selectedPending = ref<PendingStatementRow[]>([])
-const pendingReader = useLatestRequest()
-const pendingCompanyText = computed(() =>
-  pendingFilter.companyId ? (pending.value.find((r) => r.companyId === pendingFilter.companyId)?.companyName ?? '已选') : '',
-)
-const pendingMonths = computed(() => [...new Set(pending.value.map((r) => r.month))].sort((a, b) => b.localeCompare(a)))
-const filteredPending = computed(() =>
-  pendingFilter.month ? pending.value.filter((r) => r.month === pendingFilter.month) : pending.value,
-)
+const pendingMonths = ref<PendingMonth[]>([])
+const pendingMonthsReader = useLatestRequest()
+
+const {
+  query: pendingFilter,
+  page: pendingPage,
+  size: pendingSize,
+  pageSizes: pendingPageSizes,
+  list: pending,
+  total: pendingTotal,
+  loading: pendingLoading,
+  load: loadPendingPage,
+  search: searchPendingPage,
+} = useTable({
+  immediate: false,
+  normalize: ({ companyId, ...rest }) => ({
+    ...rest,
+    companyId: companyId || undefined,
+  }),
+  fetch: statementApi.pending,
+  query: {
+    companyId: undefined as string | null | undefined,
+    partnerId: undefined as string | null | undefined,
+    month: '',
+  },
+})
+
+function clearPendingSelection() {
+  pendingTableRef.value?.clearSelection()
+  selectedPending.value = []
+}
+
+// 勾选只管当前页；保留勾选列 reserve-selection 以便批量部分失败刷新本页时留住勾，翻页或改条数时清勾
+watch([pendingPage, pendingSize], clearPendingSelection, { flush: 'sync' })
+
 const pendingFiltered = computed(() => !!(pendingFilter.partnerId || pendingFilter.companyId || pendingFilter.month))
 const pendingEmptyText = computed(() =>
   pendingFiltered.value ? '没有符合条件的待对账记录' : '入库、退货、回货、扣款都已经进了对账单',
@@ -201,27 +223,55 @@ function onPendingBatchDone(result: BatchResult<PendingStatementRow>) {
       duration: 6000,
     })
   }
-  void loadPending()
+  refreshPending()
 }
 
 async function loadPending() {
-  const read = pendingReader.begin()
-  pendingLoading.value = true
+  await loadPendingPage()
+  const maxPage = Math.max(1, Math.ceil(pendingTotal.value / pendingSize.value))
+  if (pendingPage.value > maxPage) pendingPage.value = maxPage
+}
+
+async function loadPendingMonths() {
+  const read = pendingMonthsReader.begin()
   try {
-    const rows = await read.run(() => statementApi.pending({ companyId: pendingFilter.companyId ?? undefined, partnerId: pendingFilter.partnerId }))
-    if (read.current()) pending.value = rows
-  } finally {
-    if (read.current()) pendingLoading.value = false
+    const rows = await read.run(() =>
+      statementApi.pendingMonths({
+        companyId: pendingFilter.companyId || undefined,
+        partnerId: pendingFilter.partnerId || undefined,
+      }),
+    )
+    if (read.current()) pendingMonths.value = rows
+  } catch (e) {
+    if (!read.current() || isExpectedError(e)) return
+    throw e
   }
 }
+
+function refreshPending() {
+  void loadPending()
+  void loadPendingMonths()
+}
+
+function searchPending() {
+  clearPendingSelection()
+  searchPendingPage()
+}
+
+// 主体或供应商变化时同步月份下拉（月份本身不缩小下拉选项）
+watch(
+  () => [pendingFilter.companyId || '', pendingFilter.partnerId || ''],
+  () => {
+    if (view.value === 'pending') void loadPendingMonths()
+  },
+)
 
 function switchView(v: 'list' | 'pending') {
   listTableRef.value?.clearSelection()
   selectedList.value = []
-  pendingTableRef.value?.clearSelection()
-  selectedPending.value = []
+  clearPendingSelection()
   view.value = v
-  if (v === 'pending') void loadPending()
+  if (v === 'pending') refreshPending()
   else void load()
 }
 
@@ -232,12 +282,13 @@ onActivated(() => {
     void loadPending()
     return
   }
-  void (view.value === 'pending' ? loadPending() : load())
+  if (view.value === 'pending') refreshPending()
+  else void load()
 })
 
 const VIEW_OPTIONS = computed(() => [
   { label: '对账单', value: 'list' },
-  { label: pending.value.length ? `待对账 ${pending.value.length}` : '待对账', value: 'pending' },
+  { label: pendingTotal.value ? `待对账 ${pendingTotal.value}` : '待对账', value: 'pending' },
 ])
 
 // ---------- 生成 ----------
@@ -403,6 +454,7 @@ async function createFrom(row: PendingStatementRow) {
 
       <BatchReasonDialog
         v-model="voidDialogVisible"
+        :draft-identity="selectedList.filter((r) => canStatementRowAction(r, 'void')).map((r) => r.id).sort().join(',')"
         :title="`作废 ${voidableCount} 张对账单`"
         :description="voidDesc"
         label="作废原因"
@@ -413,19 +465,19 @@ async function createFrom(row: PendingStatementRow) {
     </template>
 
     <template v-else>
-      <FilterBar @search="loadPending">
+      <FilterBar @search="searchPending">
         <template #left>
           <el-segmented :model-value="view" :options="VIEW_OPTIONS" @change="switchView($event as 'list' | 'pending')" />
         </template>
         <FilterItem label="供应商" :text="pendingFilter.partnerId ? (pendingPartnerName ?? '已选') : ''" @clear="pendingFilter.partnerId = undefined">
           <SupplierSelect v-model="pendingFilter.partnerId" v-model:label="pendingPartnerName" clearable placeholder="全部供应商、加工厂" />
         </FilterItem>
-        <FilterItem label="主体" :text="pendingCompanyText" @clear="pendingFilter.companyId = undefined">
-          <CompanySelect v-model="pendingFilter.companyId" placeholder="全部主体" />
+        <FilterItem label="主体" :text="pendingFilter.companyId ? (pendingCompanyName ?? '已选') : ''" @clear="pendingFilter.companyId = undefined">
+          <CompanySelect v-model="pendingFilter.companyId" v-model:label="pendingCompanyName" clearable placeholder="全部主体" />
         </FilterItem>
         <FilterItem label="月份" :text="pendingFilter.month" @clear="pendingFilter.month = ''">
           <el-select v-model="pendingFilter.month" filterable clearable placeholder="全部月份" value-on-clear="">
-            <el-option v-for="m in pendingMonths" :key="m" :label="m" :value="m" />
+            <el-option v-for="m in pendingMonths" :key="m.month" :label="`${m.month}（${m.groups} 组）`" :value="m.month" />
           </el-select>
         </FilterItem>
       </FilterBar>
@@ -433,7 +485,7 @@ async function createFrom(row: PendingStatementRow) {
       <el-table
         ref="pendingTableRef"
         v-loading="pendingLoading"
-        :data="filteredPending"
+        :data="pending"
         :row-key="(r: PendingStatementRow) => `${r.companyId}-${r.partnerId}-${r.month}`"
         scrollbar-always-on
         :empty-text="pendingEmptyText"
@@ -464,6 +516,9 @@ async function createFrom(row: PendingStatementRow) {
           </template>
         </el-table-column>
       </el-table>
+
+      <el-pagination v-model:current-page="pendingPage" v-model:page-size="pendingSize" class="pagination" layout="total, sizes, prev, pager, next"
+        :page-sizes="pendingPageSizes" :total="pendingTotal" />
 
       <BatchBar
         v-if="canEdit"
