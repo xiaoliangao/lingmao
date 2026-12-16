@@ -120,14 +120,22 @@ class A1PurchasePrecisionIT {
         long middle = post(f, InvDocType.PURCHASE_IN, "1");
         long last = post(f, InvDocType.PURCHASE_IN, "1");
         long original = jdbc.queryForObject("SELECT id FROM inv_stock_log WHERE inv_doc_id=?", Long.class, middle);
+        assertThat(stock(f).subtract(jdbc.queryForObject("SELECT change_qty FROM inv_stock_log WHERE id=?", BigDecimal.class, original)))
+                .as("直接冲销中间单会留下尾差").isEqualByComparingTo("0.666");
+        assertThatThrownBy(() -> inventory.act(middle, "unaudit", new DocActionReq(inventory.detail(middle).getVersion(), "乱序反审")))
+                .isInstanceOf(BizException.class).hasMessageContaining("尾差").hasMessageContaining(inventory.detail(last).getNo());
+        assertThat(stock(f)).isEqualByComparingTo("1.000");
+        inventory.act(last, "unaudit", new DocActionReq(inventory.detail(last).getVersion(), "分批反审"));
+        assertThat(stock(f)).isEqualByComparingTo("0.667");
         inventory.act(middle, "unaudit", new DocActionReq(inventory.detail(middle).getVersion(), "分批反审"));
-        assertThat(stock(f)).isEqualByComparingTo("0.666");
+        assertThat(stock(f)).isEqualByComparingTo("0.333");
         assertThat(jdbc.queryForObject("""
                 SELECT count(*) FROM inv_stock_log r JOIN inv_stock_log o ON o.id=r.reversal_of_log_id
                 WHERE o.id=? AND r.change_qty=-o.change_qty AND r.amount=-o.amount
                   AND r.purchase_rounding_version=o.purchase_rounding_version
                 """, Integer.class, original)).isEqualTo(1);
         audit(middle, new DocActionReq(inventory.detail(middle).getVersion(), null));
+        audit(last, new DocActionReq(inventory.detail(last).getVersion(), null));
         assertThat(stock(f)).isEqualByComparingTo("1.000");
         assertThat(netAmount(f)).isEqualByComparingTo("0.02");
         assertThat(jdbc.queryForObject("SELECT change_qty FROM inv_stock_log WHERE id=?", BigDecimal.class, original)).isEqualByComparingTo("0.334");

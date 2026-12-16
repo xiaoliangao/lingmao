@@ -7,6 +7,7 @@ import com.lingmao.scm.module.basic.dto.MaterialCategorySaveReq;
 import com.lingmao.scm.module.basic.service.MaterialCategoryService;
 import com.lingmao.scm.module.basic.service.MaterialService;
 import com.lingmao.scm.module.style.service.StyleService;
+import com.lingmao.scm.module.system.cache.DictCache;
 import com.lingmao.scm.module.system.dto.CodeContext;
 import com.lingmao.scm.module.system.dto.CodeRuleSaveReq;
 import com.lingmao.scm.module.system.dto.CodeSegment;
@@ -15,6 +16,7 @@ import com.lingmao.scm.module.system.dto.CodeTemplate;
 import com.lingmao.scm.module.system.dto.DictDataSaveReq;
 import com.lingmao.scm.module.system.service.CodeRuleService;
 import com.lingmao.scm.module.system.service.DictDataService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.dao.DataIntegrityViolationException;
@@ -53,6 +55,9 @@ class CodeRuleIT {
     @Autowired
     private DictDataService dictDataService;
     @Autowired
+    private DictCache dictCache;
+    private final List<Long> dictIds = new ArrayList<>();
+    @Autowired
     private SerialNoGenerator serialNoGenerator;
     @Autowired
     private TransactionTemplate tx;
@@ -64,6 +69,18 @@ class CodeRuleIT {
     private MaterialService materialService;
     @Autowired
     private MaterialCategoryService materialCategoryService;
+
+    private void addOption(DictDataSaveReq option) {
+        dictIds.add(dictDataService.create(option));
+    }
+
+    @AfterEach
+    void removeOptions() {
+        for (long id : dictIds) {
+            String type = jdbc.queryForObject("DELETE FROM sys_dict_data WHERE id=? RETURNING type_code", String.class, id);
+            dictCache.evictAfterCommit(type);
+        }
+    }
 
     /** 规则（RFC 018 §4.5）：预置的三条和改之前一样：FS+yyMMdd+07+01、ML+4 位、GYS+4 位；推过的流水接着往下取 */
     @Test
@@ -93,7 +110,7 @@ class CodeRuleIT {
     @Test
     void scopedRule_previewFollows_categoryCodeRequired() {
         String cls = freeStyleClass();
-        Long dictId = dictDataService.create(dict(cls));
+        addOption(dict(cls));
         Long ruleId = null;
         Long categoryId = null;
         try {
@@ -115,7 +132,6 @@ class CodeRuleIT {
             if (categoryId != null) {
                 jdbc.update("DELETE FROM bas_category WHERE id = ?", categoryId);
             }
-            dictDataService.delete(dictId);
         }
     }
 
@@ -123,7 +139,7 @@ class CodeRuleIT {
     @Test
     void concurrentSaves_onlyOneWins() throws Exception {
         String cls = freeStyleClass();
-        Long dictId = dictDataService.create(dict(cls));
+        addOption(dict(cls));
         ExecutorService pool = Executors.newFixedThreadPool(2);
         List<Long> created = new ArrayList<>();
         try {
@@ -148,7 +164,6 @@ class CodeRuleIT {
         } finally {
             pool.shutdownNow();
             created.forEach(codeRuleService::delete);
-            dictDataService.delete(dictId);
         }
     }
 
@@ -161,18 +176,18 @@ class CodeRuleIT {
     void clientRules1125_brandCodeAndMaterialCategoryCodes() {
         String cls = freeStyleClass();
         String suffix = cls;
-        Long classId = dictDataService.create(dict(cls));
+        addOption(dict(cls));
         DictDataSaveReq brand = new DictDataSaveReq();
         brand.setTypeCode("brand");
         brand.setLabel("编码测试品牌" + suffix);
         brand.setValue("编码测试品牌" + suffix);
         brand.setTextValue("S");
-        Long brandId = dictDataService.create(brand);
+        addOption(brand);
         DictDataSaveReq type = new DictDataSaveReq();
         type.setTypeCode("material_type");
         type.setLabel("编码测试类型" + suffix);
         type.setValue("ITM" + suffix);
-        Long typeId = dictDataService.create(type);
+        addOption(type);
         List<Long> rulesMade = new ArrayList<>();
         List<Long> tops = new ArrayList<>();
         List<Long> leaves = new ArrayList<>();
@@ -225,9 +240,6 @@ class CodeRuleIT {
                 jdbc.update("DELETE FROM bas_category WHERE parent_id = ?", styleCategory);
                 jdbc.update("DELETE FROM bas_category WHERE id = ?", styleCategory);
             }
-            dictDataService.delete(typeId);
-            dictDataService.delete(brandId);
-            dictDataService.delete(classId);
         }
     }
 

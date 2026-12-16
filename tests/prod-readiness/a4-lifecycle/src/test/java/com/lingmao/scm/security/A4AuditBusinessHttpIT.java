@@ -1,5 +1,6 @@
 package com.lingmao.scm.security;
 
+import com.lingmao.scm.config.A4AuditAccess;
 import org.junit.jupiter.api.Test;
 import tools.jackson.databind.JsonNode;
 
@@ -11,6 +12,7 @@ import java.util.Map;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /** Real writes and reads: no audit event is fabricated, and field permissions are deliberately independent. */
+@A4AuditAccess
 class A4AuditBusinessHttpIT extends A2BusinessFixture {
     @Test void eachPriceDomainIsIndependentAndPublicTagPriceRemainsVisible() throws Exception {
         Fixture f = fixture(); Account admin = role("admin", f.company());
@@ -25,14 +27,15 @@ class A4AuditBusinessHttpIT extends A2BusinessFixture {
                 "dueDate", today().plusDays(30), "merchId", admin.id(), "items", List.of(Map.of("orderItemId", line, "qty", 2)));
         long scheduled = id(ok(admin, "POST", "/api/production-orders/schedule", map("orderId", approved, "blocks", List.of(block)), f.company()).get(0).path("id"));
         var style = map("name", "A4 public retail price", "styleClass", "FS", "brand", "A2", "categoryId", f.category(),
-                "year", 2026, "season", "AUTUMN", "sizeGroupId", f.sizeGroup(), "tagPrice", "329", "refCost", "456.78");
+                "year", 2026, "season", "AUTUMN", "sizeGroupId", f.sizeGroup());
         ok(admin, "PUT", "/api/styles/" + f.style(), style, null);
+        ok(admin, "PUT", "/api/styles/" + f.style() + "/skus/" + f.styleSku(), map("tagPrice", "329", "costPrice", "456.78"), null);
         for (Account reader : List.of(cost, sales, production)) {
             assertPrice(reader, "prc_price", materialPrice, "price", "13.37", reader == cost);
             assertPrice(reader, "prc_price", processPrice, "price", "38.31", reader == production);
             assertPrice(reader, "ord_order_item", orderLine, "price", "89.23", reader == sales);
             assertPrice(reader, "prd_order", scheduled, "unit_price", "38.31", reader == production);
-            assertThat(history(reader, "sty_style", f.style()).get(0).path("diff").path("tag_price").path("new").decimalValue()).isEqualByComparingTo("329");
+            assertThat(history(reader, "sty_style_sku", f.styleSku()).get(0).path("diff").path("tag_price").path("new").decimalValue()).isEqualByComparingTo("329");
         }
     }
 

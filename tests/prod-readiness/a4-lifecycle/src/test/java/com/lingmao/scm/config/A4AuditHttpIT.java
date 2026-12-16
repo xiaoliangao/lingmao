@@ -38,6 +38,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 
 @SpringBootTest(webEnvironment=SpringBootTest.WebEnvironment.RANDOM_PORT,properties={"lingmao.proxy.trusted-cidrs=","lingmao.observability.slow-sql-ms=20"})
 @ActiveProfiles("it") @Import(IntegrationTestConfig.class) @ExtendWith(OutputCaptureExtension.class)
+@A4AuditAccess
 class A4AuditHttpIT {
     @LocalServerPort int port;
     @Autowired JdbcTemplate jdbc; @Autowired JsonMapper json; @Autowired PasswordEncoder passwords;

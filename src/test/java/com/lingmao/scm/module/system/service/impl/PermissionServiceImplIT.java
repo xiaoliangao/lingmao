@@ -13,10 +13,13 @@ import com.lingmao.scm.module.system.mapper.SysUserMapper;
 import com.lingmao.scm.module.system.mapper.SysUserRoleMapper;
 import com.lingmao.scm.module.system.service.PermissionService;
 import com.lingmao.scm.module.system.service.RoleService;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.jdbc.core.JdbcTemplate;
 
+import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
 import java.util.UUID;
@@ -45,6 +48,12 @@ class PermissionServiceImplIT {
     @Autowired
     private SysUserRoleMapper sysUserRoleMapper;
 
+    @Autowired
+    private JdbcTemplate jdbc;
+
+    private final List<Long> roleIds = new ArrayList<>();
+    private final List<Long> menuIds = new ArrayList<>();
+
     private String tag;
     private SysMenu dir;
     private SysMenu page;
@@ -58,6 +67,19 @@ class PermissionServiceImplIT {
         page = menu(dir.getId(), SysMenu.TYPE_MENU, "it" + tag + ":order:list");
         button = menu(page.getId(), SysMenu.TYPE_BUTTON, "it" + tag + ":order:add");
         userId = user();
+    }
+
+    @AfterEach
+    void removeFixtures() {
+        for (long id : roleIds) {
+            jdbc.update("DELETE FROM sys_role_menu WHERE role_id=?", id);
+            jdbc.update("DELETE FROM sys_user_role WHERE role_id=?", id);
+            jdbc.update("DELETE FROM sys_role WHERE id=?", id);
+        }
+        for (long id : menuIds.reversed()) {
+            jdbc.update("DELETE FROM sys_menu WHERE id=?", id);
+        }
+        jdbc.update("DELETE FROM sys_user WHERE id=?", userId);
     }
 
     /** 能用的时候：页面和按钮的权限都有，侧边栏有目录和页面 */
@@ -123,6 +145,7 @@ class PermissionServiceImplIT {
         RoleSaveReq req = roleReq("it_" + UUID.randomUUID().toString().substring(0, 8), RoleDataScope.SELF);
         req.setAuditAnyScope(true);
         Long id = roleService.create(req);
+        roleIds.add(id);
         grant(id);
         assertThat(permissionService.loadPermissions(userId))
                 .contains(RoleDataScope.AUDIT_ANY_AUTHORITY).doesNotContain(RoleDataScope.ALL_AUTHORITY);
@@ -142,6 +165,7 @@ class PermissionServiceImplIT {
         menu.setComponent(type == SysMenu.TYPE_MENU ? "it/" + tag + "/index" : null);
         menu.setPerms(perms);
         sysMenuMapper.insert(menu);
+        menuIds.add(menu.getId());
         return menu;
     }
 
@@ -154,6 +178,7 @@ class PermissionServiceImplIT {
     /** 建一个角色，分配这些菜单 */
     private Long role(RoleDataScope scope, SysMenu... menus) {
         Long id = roleService.create(roleReq("it_" + UUID.randomUUID().toString().substring(0, 8), scope));
+        roleIds.add(id);
         roleService.assignMenus(id, Arrays.stream(menus).map(SysMenu::getId).toList());
         return id;
     }

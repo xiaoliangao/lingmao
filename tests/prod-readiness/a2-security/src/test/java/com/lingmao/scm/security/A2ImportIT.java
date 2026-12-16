@@ -2,6 +2,7 @@ package com.lingmao.scm.security;
 
 import com.lingmao.scm.common.excel.Excel;
 import com.lingmao.scm.common.excel.ImportResult;
+import com.lingmao.scm.common.excel.ImportSource;
 import com.lingmao.scm.module.basic.service.MaterialService;
 import com.lingmao.scm.module.inventory.dto.CountCreateReq;
 import com.lingmao.scm.module.inventory.entity.CountPurpose;
@@ -54,24 +55,24 @@ class A2ImportIT extends A2BusinessFixture {
     @Test void allFiveRealImportsReadAndCloseFilesOutsideTransactionsAndCommitSuccessfulReceipts() throws Exception {
         Fixture f = fixture(); Account admin = role("admin", f.company()); authenticate(admin);
         TrackingFile material = materialFile(f, f.materialCategoryCode() + "0002", "new import material");
-        assertThat(materials.importExcel(material).total()).isEqualTo(1); material.assertOutside();
+        assertThat(materials.importExcel(ImportSource.file(material)).total()).isEqualTo(1); material.assertOutside();
         String brand = "A2 import brand " + suffix(); brands.add(brand);
         TrackingFile style = file("款式", new Object[][] {
                 {"款号", "款式名称", "大类", "品牌", "品类", "年份", "季节", "尺码组", "颜色"},
                 {"A2IM" + suffix(), "new import style", "非通勤裤", brand, f.categoryName(), 2026, "秋", f.sizeGroupName(), f.colorCode()}});
-        assertThat(styles.importExcel(style).total()).isEqualTo(1); style.assertOutside();
+        assertThat(styles.importExcel(ImportSource.file(style)).total()).isEqualTo(1); style.assertOutside();
         TrackingFile supplier = file("供应商管理", new Object[][] {
                 {"编码", "全称", "简称", "分类"}, {"A2IS" + suffix(), "new supplier " + suffix(), "new supplier", "面料商"}});
-        assertThat(suppliers.importExcel(supplier, SupplierStatus.PENDING_ADMIT).total()).isEqualTo(1); supplier.assertOutside();
-        OrderImportHead head = new OrderImportHead(); head.setCompanyId(f.company()); head.setOrderType("STOCK"); head.setRequiredDate(today().plusDays(30));
+        assertThat(suppliers.importExcel(ImportSource.file(supplier), SupplierStatus.PENDING_ADMIT).total()).isEqualTo(1); supplier.assertOutside();
+        OrderImportHead head = new OrderImportHead(); head.setCompanyId(f.company()); head.setOrderType("FIRST"); head.setRequiredDate(today().plusDays(30));
         TrackingFile order = file("需求订单", new Object[][] {
                 {"款号", "颜色", "尺码", "数量", "单价"}, {f.styleCode(), f.colorCode(), "M", 3, 89.12}});
-        assertThat(orders.importExcel(head, order).total()).isEqualTo(1); order.assertOutside();
+        assertThat(orders.importExcel(head, ImportSource.file(order)).total()).isEqualTo(1); order.assertOutside();
         long count = opening(f, admin);
         TrackingFile sheet = file("盘点表", new Object[][] {{"SKU 码", "实盘数", "备注"}, {f.materialSkuCode(), 5, "counted"}});
-        assertThat(counts.importSheet(count, sheet).total()).isEqualTo(1); sheet.assertOutside();
+        assertThat(counts.importSheet(count, ImportSource.file(sheet)).total()).isEqualTo(1); sheet.assertOutside();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_import_receipt WHERE user_id=?", Long.class, admin.id())).isEqualTo(5);
-        assertThat(materials.importExcel(material).total()).isEqualTo(1);
+        assertThat(materials.importExcel(ImportSource.file(material)).total()).isEqualTo(1);
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bas_material WHERE legacy_code=?", Long.class, f.materialCategoryCode() + "0002")).isEqualTo(1);
     }
 
@@ -117,13 +118,13 @@ class A2ImportIT extends A2BusinessFixture {
         TrackingFile priced = file("物料信息", new Object[][] {
                 {"物料类型", "物料分类", "物料编码", "物料来源", "物料名称", "单位", "成本价"},
                 {"面料", f.materialPath(), f.materialCategoryCode() + "0009", "自购", "priced import", "米", 42.42}});
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> materials.importExcel(priced)).isInstanceOf(FieldPermissionDenied.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> materials.importExcel(ImportSource.file(priced))).isInstanceOf(FieldPermissionDenied.class);
         assertThat(FieldPermissions.has(FieldPermissions.COST)).isTrue(); // Temporary current-rights context restored on failure.
         assertThat(jdbc.queryForObject("SELECT count(*) FROM bas_material WHERE legacy_code=?", Long.class, f.materialCategoryCode() + "0009")).isZero();
         assertThat(jdbc.queryForObject("SELECT count(*) FROM sys_import_receipt WHERE user_id=?", Long.class, importer.id())).isZero();
         org.springframework.security.core.context.SecurityContextHolder.clearContext();
         TrackingFile anonymous = materialFile(f, f.materialCategoryCode() + "0010", "anonymous import");
-        org.assertj.core.api.Assertions.assertThatThrownBy(() -> materials.importExcel(anonymous)).isInstanceOf(FieldPermissionDenied.class);
+        org.assertj.core.api.Assertions.assertThatThrownBy(() -> materials.importExcel(ImportSource.file(anonymous))).isInstanceOf(FieldPermissionDenied.class);
         assertThat(anonymous.opens).hasValue(0);
     }
 
@@ -135,7 +136,7 @@ class A2ImportIT extends A2BusinessFixture {
         try (var pool = java.util.concurrent.Executors.newSingleThreadExecutor()) {
             var pending = pool.submit(() -> {
                 authenticate(importer);
-                try { counts.importSheet(count, file); return 0; }
+                try { counts.importSheet(count, ImportSource.file(file)); return 0; }
                 catch (com.lingmao.scm.common.exception.BizException rejected) {
                     assertThat(LoginUser.hasAuthority("data:all")).isTrue(); // Fresh temporary context was restored.
                     return rejected.getCode();
@@ -165,7 +166,7 @@ class A2ImportIT extends A2BusinessFixture {
                     {"物料类型", "物料分类", "物料编码", "物料来源", "物料名称", "单位"},
                     {"面料", f.materialPath(), f.materialCategoryCode() + "0006", "自购", "first valid insert", "米"},
                     {"面料", f.materialPath(), f.materialCategoryCode() + "0007", "自购", marker, "米"}});
-            org.assertj.core.api.Assertions.assertThatThrownBy(() -> materials.importExcel(file)).isInstanceOf(org.springframework.dao.DataAccessException.class);
+            org.assertj.core.api.Assertions.assertThatThrownBy(() -> materials.importExcel(ImportSource.file(file))).isInstanceOf(org.springframework.dao.DataAccessException.class);
             file.assertOutside();
             assertThat(jdbc.queryForObject("SELECT count(*) FROM bas_material WHERE legacy_code IN (?,?)", Long.class,
                     f.materialCategoryCode() + "0006", f.materialCategoryCode() + "0007")).isZero();

@@ -3,6 +3,7 @@ package com.lingmao.scm.module.inventory.service.impl;
 import com.lingmao.scm.IntegrationTest;
 import com.lingmao.scm.TestColors;
 import com.lingmao.scm.TestIdentity;
+import com.lingmao.scm.TestStyleColors;
 import com.lingmao.scm.common.file.FileUrlSigner;
 import com.lingmao.scm.module.basic.dto.MaterialCreateReq;
 import com.lingmao.scm.module.style.dto.StyleCreateReq;
@@ -232,7 +233,7 @@ class A1HttpCreationIT {
         req.setSeason("SPRING");
         req.setSizeGroupId(group);
         req.setDesignerId(user);
-        req.setColorIds(List.of(color));
+        req.setColors(TestStyleColors.colors(color));
         JsonNode response = replayTwice("/api/styles", req);
         assertThat(response.get("data").get("skuCount").isIntegralNumber()).isTrue();
         return Long.parseLong(response.get("data").get("id").stringValue());

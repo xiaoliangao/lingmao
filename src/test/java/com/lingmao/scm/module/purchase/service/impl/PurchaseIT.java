@@ -44,9 +44,13 @@ import com.lingmao.scm.module.purchase.entity.PurchaseType;
 import com.lingmao.scm.module.purchase.service.MrpService;
 import com.lingmao.scm.module.purchase.service.PurchaseOrderService;
 import com.lingmao.scm.module.purchase.service.SupplyService;
+import com.lingmao.scm.module.settle.dto.PendingStatementQuery;
+import com.lingmao.scm.module.settle.service.StatementService;
 import com.lingmao.scm.security.LoginUser;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.ValueSource;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.security.authentication.UsernamePasswordAuthenticationToken;
@@ -94,6 +98,8 @@ class PurchaseIT {
     private OrderService orderService;
     @Autowired
     private InvDocService invDocService;
+    @Autowired
+    private StatementService statementService;
     @Autowired
     private ReferenceService referenceService;
     @Autowired
@@ -386,6 +392,92 @@ class PurchaseIT {
                 SELECT DISTINCT i.calc_id FROM mrp_calc_transit t JOIN mrp_calc_item i ON i.id=t.calc_item_id
                 JOIN mrp_calc c ON c.id=i.calc_id WHERE t.purchase_item_id=? AND c.status='CONFIRMED'""",
                 Long.class, purchase.getId())).containsExactlyInAnyOrder(firstCalc, secondCalc);
+    }
+
+    @ParameterizedTest
+    @ValueSource(strings = {"0", "7.123"})
+    void splitYardReceiptAndMergedReturnPreserveOpeningStock(String opening) {
+        Fixture fixture = yardFixture();
+        if (!opening.equals("0")) {
+            jdbcTemplate.update("INSERT INTO inv_stock (warehouse_id, material_sku_id, qty) VALUES (?, ?, ?)",
+                    fixture.warehouse, fixture.sku, new BigDecimal(opening));
+        }
+        long purchase = approvedStockPo(fixture, "2", LocalDate.now().plusDays(3));
+        var receipt = invDocService.fromSource(BizType.PURCHASE_ORDER, purchase,
+                splitStockReq(fixture, purchase, InvDocType.PURCHASE_IN, "1", "1"));
+        assertThat(invDocService.detail(receipt.id()).getItems()).allSatisfy(item -> {
+            assertThat(item.getQty()).isEqualByComparingTo("0.914");
+            assertThat(item.getAmount()).isEqualByComparingTo("1.01");
+        });
+        post(receipt);
+        var lines = invDocService.detail(receipt.id()).getItems();
+        assertThat(lines).hasSize(2);
+        assertThat(lines.getFirst().getQty()).isEqualByComparingTo("0.914");
+        assertThat(lines.getFirst().getAmount()).isEqualByComparingTo("1.01");
+        assertThat(lines.getLast().getQty()).isEqualByComparingTo("0.915");
+        assertThat(lines.getLast().getAmount()).isEqualByComparingTo("1.00");
+        long returned = postFromPo(purchase, stockReq(fixture, purchase, InvDocType.PURCHASE_RETURN, "2"));
+        assertThat(invDocService.detail(returned).getItems()).singleElement().satisfies(item -> {
+            assertThat(item.getQty()).isEqualByComparingTo("1.829");
+            assertThat(item.getAmount()).isEqualByComparingTo("2.01");
+        });
+        assertYardBalance(fixture, purchase, opening, 2);
+    }
+
+    @Test
+    void mergedYardReceiptAndSplitReturnBalance() {
+        Fixture fixture = yardFixture();
+        long purchase = approvedStockPo(fixture, "2", LocalDate.now().plusDays(3));
+        receive(fixture, purchase, "2");
+        postFromPo(purchase, splitStockReq(fixture, purchase, InvDocType.PURCHASE_RETURN, "1", "1"));
+        assertYardBalance(fixture, purchase, "0", 2);
+    }
+
+    @Test
+    void separateYardReturnsReverseInPostingOrderWithoutResidue() {
+        Fixture fixture = yardFixture();
+        long purchase = approvedStockPo(fixture, "2", LocalDate.now().plusDays(3));
+        long receipt = postFromPo(purchase, stockReq(fixture, purchase, InvDocType.PURCHASE_IN, "2"));
+        long first = postFromPo(purchase, stockReq(fixture, purchase, InvDocType.PURCHASE_RETURN, "1"));
+        long last = postFromPo(purchase, stockReq(fixture, purchase, InvDocType.PURCHASE_RETURN, "1"));
+        assertYardBalance(fixture, purchase, "0", 3);
+        String lastNo = invDocService.detail(last).getNo();
+        assertThatThrownBy(() -> invDocService.act(first, "unaudit", new DocActionReq(invDocService.detail(first).getVersion(), null)))
+                .isInstanceOf(BizException.class).hasMessageContaining("尾差").hasMessageContaining(lastNo);
+        assertYardBalance(fixture, purchase, "0", 3);
+        for (long id : List.of(last, first, receipt)) {
+            invDocService.act(id, "unaudit", new DocActionReq(invDocService.detail(id).getVersion(), null));
+            assertThat(stockLogCount(id)).isEqualTo(2);
+        }
+        assertYardBalance(fixture, purchase, "0", 0);
+    }
+
+    private Fixture yardFixture() {
+        Fixture fixture = fixture(null);
+        jdbcTemplate.update("UPDATE bas_material SET purchase_unit='YARD', conversion_factor=0.9144, ref_price=1.0050 WHERE id=?",
+                fixture.material);
+        return fixture;
+    }
+
+    private void assertYardBalance(Fixture fixture, long purchase, String opening, int docs) {
+        String gross = docs == 0 ? "0" : "2";
+        assertReceiptTotals(fixture, purchase, gross, gross, opening);
+        assertThat(jdbcTemplate.queryForObject("SELECT sum(change_qty) FROM inv_stock_log WHERE material_sku_id=?",
+                BigDecimal.class, fixture.sku)).isZero();
+        assertThat(jdbcTemplate.queryForObject("SELECT sum(amount) FROM inv_stock_log WHERE material_sku_id=?",
+                BigDecimal.class, fixture.sku)).isZero();
+        PendingStatementQuery query = new PendingStatementQuery();
+        query.setCompanyId(fixture.company);
+        query.setPartnerId(fixture.supplier);
+        var pending = statementService.pending(query).getList();
+        if (docs == 0) {
+            assertThat(pending).isEmpty();
+        } else {
+            assertThat(pending).singleElement().satisfies(row -> {
+                assertThat(row.getDocCount()).isEqualTo(docs);
+                assertThat(row.getAmount()).isZero();
+            });
+        }
     }
 
     @Test

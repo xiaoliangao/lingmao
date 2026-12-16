@@ -517,7 +517,12 @@ class A1KeywordQueryIT {
         List<String> small = captureSelects(() -> assertThat(styleService.orderInfos(styleIds.subList(0, 1))).hasSize(1));
         List<String> large = captureSelects(() -> assertThat(styleService.orderInfos(styleIds)).hasSize(50)
                 .allSatisfy((id, info) -> assertThat(info.sizes()).containsExactly("M")));
-        assertThat(large).hasSize(small.size()).hasSize(7);
+        assertThat(large).hasSize(small.size());
+        for (List<String> queries : List.of(small, large)) {
+            var imageColors = queries.stream().filter(sql -> sql.contains("FROM sty_style_color") && sql.contains("AND status = ?")).toList();
+            assertThat(imageColors).as("按款式批量查启用颜色，取主图").hasSize(1);
+            assertThat(queries).filteredOn(sql -> !imageColors.contains(sql)).hasSize(7);
+        }
         assertThatThrownBy(() -> sizeGroupService.getByIds(List.of(sizeGroup, Long.MAX_VALUE)))
                 .isInstanceOfSatisfying(BizException.class, error -> assertThat(error.getCode()).isEqualTo(404));
         Files.writeString(ARTIFACTS.resolve("style-size-query-count.json"), json.writeValueAsString(Map.of("one", small, "fifty", large)));

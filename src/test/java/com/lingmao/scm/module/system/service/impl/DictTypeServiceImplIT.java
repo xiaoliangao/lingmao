@@ -15,6 +15,7 @@ import org.springframework.security.authentication.UsernamePasswordAuthenticatio
 import org.springframework.security.core.context.SecurityContextHolder;
 
 import java.time.OffsetDateTime;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 
@@ -39,10 +40,14 @@ class DictTypeServiceImplIT {
 
     @Autowired
     private JdbcTemplate jdbcTemplate;
+    private final List<String> codes = new ArrayList<>();
 
     @AfterEach
     void logout() {
         SecurityContextHolder.clearContext();
+        for (String code : codes) {
+            jdbcTemplate.update("DELETE FROM sys_dict_type WHERE code=?", code);
+        }
     }
 
     /** bug 001：删了的类型（逻辑删除，行还在）同名能建回来，V8 把编码改成了只在没删除的行里唯一 */
@@ -108,7 +113,9 @@ class DictTypeServiceImplIT {
         return req;
     }
 
-    private static String randomCode() {
-        return "it_" + UUID.randomUUID().toString().substring(0, 8);
+    private String randomCode() {
+        String code = "it_" + UUID.randomUUID().toString().substring(0, 8);
+        codes.add(code);
+        return code;
     }
 }

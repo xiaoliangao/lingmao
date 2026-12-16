@@ -101,7 +101,7 @@ abstract class A2BusinessFixture {
         return result;
     }
     Map<String, Object> orderBody(Fixture f, Account sales, Account merch, Object price) {
-        return map("companyId", f.company(), "orderType", "STOCK", "orderDate", today(), "requiredDate", today().plusDays(30),
+        return map("companyId", f.company(), "orderType", "FIRST", "orderDate", today(), "requiredDate", today().plusDays(30),
                 "salesId", sales.id(), "merchId", merch.id(), "currency", "CNY",
                 "items", List.of(map("styleSkuId", f.styleSku(), "qty", 10, "price", price)));
     }
@@ -143,7 +143,7 @@ abstract class A2BusinessFixture {
                 VALUES(?,'A2 style','A2','FS',?,2026,'AUTUMN','OWN',?,299,456.78,'ENABLED',?,'{"财务成本价":"987.65"}') RETURNING id
                 """, Long.class, styleCode, category, sizes, supplier);
         jdbc.update("INSERT INTO sty_style_color(style_id,color_id,seq) VALUES(?,?,1)", style, color);
-        long styleSku = jdbc.queryForObject("INSERT INTO sty_style_sku(style_id,code,color_id,size_code) VALUES(?,?,?,'M') RETURNING id", Long.class, style, styleCode + "-" + colorCode + "-M", color);
+        long styleSku = jdbc.queryForObject("INSERT INTO sty_style_sku(style_id,code,color_id,size_code,tag_price,cost_price) VALUES(?,?,?,'M',299,456.78) RETURNING id", Long.class, style, styleCode + "-" + colorCode + "-M", color);
         long pack = jdbc.queryForObject("INSERT INTO tp_tech_pack(style_id,stage,version,status) VALUES(?,'PROD',1,'EFFECTIVE') RETURNING id", Long.class, style);
         long bom = jdbc.queryForObject("""
                 INSERT INTO tp_bom_item(tech_pack_id,seq,part,material_id,sku_mode,usage_qty,unit,supplier_id,ref_price)
@@ -156,7 +156,7 @@ abstract class A2BusinessFixture {
     long sourceOrder(Fixture f, Account owner, String state, long company) {
         long order = jdbc.queryForObject("""
                 INSERT INTO ord_order(no,company_id,order_type,order_date,required_date,commit_date,sales_id,merch_id,status,total_qty,total_amount,create_by)
-                VALUES(?,?,'STOCK',CURRENT_DATE,CURRENT_DATE+30,CURRENT_DATE+30,?,?,?,10,890,?) RETURNING id
+                VALUES(?,?,'FIRST',CURRENT_DATE,CURRENT_DATE+30,CURRENT_DATE+30,?,?,?,10,890,?) RETURNING id
                 """, Long.class, "A2O" + suffix(), company, owner.id(), owner.id(), state, owner.id());
         jdbc.update("INSERT INTO ord_order_item(order_id,seq,style_id,style_sku_id,qty,price,amount,tech_pack_id) VALUES(?,1,?,?,10,89,890,?)", order, f.style(), f.styleSku(), f.pack());
         return order;

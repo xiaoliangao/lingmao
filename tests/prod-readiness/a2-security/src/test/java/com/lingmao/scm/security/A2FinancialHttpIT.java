@@ -93,12 +93,21 @@ class A2FinancialHttpIT extends A2BusinessFixture {
         JsonNode hidden = ok(editor, "GET", "/api/materials/" + f.material(), null, null);
         assertThat(hidden.has("refPrice")).isFalse(); assertThat(hidden.path("legacyAttrs").has("其他价格")).isFalse();
         var style = map("name", "ordinary style edit", "styleClass", "FS", "brand", "A2", "categoryId", f.category(),
-                "year", 2026, "season", "AUTUMN", "sizeGroupId", f.sizeGroup(), "tagPrice", "329", "refCost", null);
+                "year", 2026, "season", "AUTUMN", "sizeGroupId", f.sizeGroup());
         ok(editor, "PUT", "/api/styles/" + f.style(), style, null);
+        String skuPath = "/api/styles/" + f.style() + "/skus/" + f.styleSku();
+        var prices = map("tagPrice", "329", "costPrice", null);
+        ok(editor, "PUT", skuPath, prices, null);
+        assertThat(jdbc.queryForObject("SELECT cost_price FROM sty_style_sku WHERE id=?", BigDecimal.class, f.styleSku())).isEqualByComparingTo("456.78");
         assertThat(jdbc.queryForObject("SELECT ref_cost FROM sty_style WHERE id=?", BigDecimal.class, f.style())).isEqualByComparingTo("456.78");
         assertThat(jdbc.queryForObject("SELECT tag_price FROM sty_style WHERE id=?", BigDecimal.class, f.style())).isEqualByComparingTo("329");
-        style.put("refCost", 0);
-        assertThat(call(editor, "PUT", "/api/styles/" + f.style(), style, null).path("code").intValue()).isEqualTo(403);
+        prices.put("costPrice", 0);
+        ok(editor, "PUT", skuPath, prices, null);
+        assertThat(jdbc.queryForObject("SELECT cost_price FROM sty_style_sku WHERE id=?", BigDecimal.class, f.styleSku()))
+                .as("没有看成本权限，传了零也保留原值").isEqualByComparingTo("456.78");
+        assertThat(ok(editor, "GET", "/api/styles/" + f.style() + "/skus", null, null).get(0).path("costPrice").isNull()).isTrue();
+        Account reader = custom(f.company(), "ALL", "style:style:list");
+        assertThat(call(reader, "PUT", skuPath, prices, null).path("code").intValue()).isEqualTo(403);
     }
 
     @Test void binaryExportsDropEntireProtectedColumnsAccordingToTheirOwnPriceDomain() throws Exception {
@@ -113,7 +122,8 @@ class A2FinancialHttpIT extends A2BusinessFixture {
         long inventory = id(received.path("data").path("id"));
         assertColumns(reader, admin, "/api/materials/export?ids=" + f.material(), 0, List.of("成本价", "其他价格", "倍率"));
         assertColumns(reader, admin, "/api/materials/export?ids=" + f.material(), 1, List.of("SKU成本价"));
-        assertColumns(reader, admin, "/api/styles/export?ids=" + f.style(), 0, List.of("参考成本价", "财务成本价"));
+        assertColumns(reader, admin, "/api/styles/export?ids=" + f.style(), 0, List.of("财务成本价"));
+        assertColumns(reader, admin, "/api/styles/sku-prices/export?ids=" + f.style(), 0, List.of("成本价"));
         assertColumns(reader, admin, "/api/orders/export?ids=" + order, 0, List.of("金额"));
         assertColumns(reader, admin, "/api/purchase-orders/export?ids=" + purchase, 0, List.of("单价", "金额", "改价原因"));
         assertColumns(reader, admin, "/api/production-orders/export?kind=OUTSOURCE&ids=" + production, 0, List.of("加工费", "金额"));

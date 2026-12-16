@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict'
 import { createServer } from 'node:http'
 import type { AddressInfo } from 'node:net'
-import { describe, test } from 'node:test'
+import { describe, test, type TestContext } from 'node:test'
 import type { LlmConfig } from '../src/config.ts'
 import { isDashScope, LlmError, OpenAiCompatible, readStream } from '../src/llm.ts'
 
@@ -210,58 +210,76 @@ describe('调模型', () => {
     assert.ok(pulled < 5, `读了 ${pulled} 块`)
   })
 
-  test('流读到一半卡住超时、连接断开：都是 LlmError（真的 HTTP 服务）', async () => {
-    const server = createServer((req, res) => {
-      res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      res.write(sse({ choices: [{ delta: { content: '先说一半' } }] }))
-      if (req.url?.includes('drop')) setTimeout(() => res.socket?.destroy(), 30)
-      // 否则一直不说完
-    })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    const port = (server.address() as AddressInfo).port
-    try {
-      const slow = new OpenAiCompatible({ ...config, baseUrl: `http://127.0.0.1:${port}/slow`, timeoutMs: 150 })
-      const deltas: string[] = []
-      await assert.rejects(slow.chat([], [], (d) => deltas.push(d), new AbortController().signal), (e) => e instanceof LlmError && /太久没回应/.test(e.message))
-      assert.deepEqual(deltas, ['先说一半'])
-      const dropped = new OpenAiCompatible({ ...config, baseUrl: `http://127.0.0.1:${port}/drop` })
-      await assert.rejects(dropped.chat([], [], () => undefined, new AbortController().signal), (e) => e instanceof LlmError && /连接断了/.test(e.message))
-    } finally {
-      server.closeAllConnections()
-      server.close()
-    }
-  })
+  const idleMs = 900
 
-  test('超时按"没有动静"算：一直在吐字的长回答不掐；一个字一个字慢慢滴，到总上限（3 倍）也掐（审查 R-04）', async () => {
-    const server = createServer((req, res) => {
+  async function streamClient(context: TestContext, mode: 'slow' | 'drop' | 'steady' | 'drip') {
+    const server = createServer((_request, res) => {
       res.writeHead(200, { 'Content-Type': 'text/event-stream' })
-      let n = 0
+      const send = (content: string) => res.write(sse({ choices: [{ delta: { content } }] }))
+      if (mode === 'slow' || mode === 'drop') {
+        send('先说一半')
+        return
+      }
+      let count = 1
+      send(String(count))
       const timer = setInterval(() => {
-        n++
-        if (req.url?.includes('steady') && n > 6) {
+        if (mode === 'steady' && count === 6) {
           clearInterval(timer)
           res.end('data: [DONE]\n\n')
           return
         }
-        res.write(sse({ choices: [{ delta: { content: String(n) } }] }))
-      }, 60)
+        send(String(++count))
+      }, mode === 'steady' ? 200 : 90)
       res.on('close', () => clearInterval(timer))
     })
-    await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
-    const port = (server.address() as AddressInfo).port
-    try {
-      // 每 60ms 一段、一共 420ms：超过 150ms，但从没停过 150ms
-      const steady = new OpenAiCompatible({ ...config, baseUrl: `http://127.0.0.1:${port}/steady`, timeoutMs: 150 })
-      assert.equal((await steady.chat([], [], () => undefined, new AbortController().signal)).content, '123456')
-      const drip = new OpenAiCompatible({ ...config, baseUrl: `http://127.0.0.1:${port}/drip`, timeoutMs: 150 })
-      const started = Date.now()
-      await assert.rejects(drip.chat([], [], () => undefined, new AbortController().signal), (e) => e instanceof LlmError && /太久没回应/.test(e.message))
-      const took = Date.now() - started
-      assert.ok(took >= 400 && took < 1500, `用了 ${took}ms`)
-    } finally {
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve))
+    context.after(() => {
       server.closeAllConnections()
       server.close()
-    }
+    })
+    const port = (server.address() as AddressInfo).port
+    const client = new OpenAiCompatible({ ...config, baseUrl: `http://127.0.0.1:${port}/${mode}`, timeoutMs: idleMs })
+    return { client, server }
+  }
+
+  const timedOut = (error: unknown) => error instanceof LlmError && /太久没回应/.test(error.message)
+
+  test('流读到一半卡住：从最后一段算空闲超时', async context => {
+    const { client } = await streamClient(context, 'slow')
+    const deltas: string[] = []
+    let received = 0
+    await assert.rejects(client.chat([], [], text => {
+      received = performance.now()
+      deltas.push(text)
+    }, context.signal), timedOut)
+    assert.deepEqual(deltas, ['先说一半'])
+    const silence = performance.now() - received
+    assert.ok(silence >= idleMs * 0.9 && silence < idleMs * 2, `停了 ${silence}ms`)
+  })
+
+  test('流读到一半连接断开：报连接错误，不是超时', async context => {
+    const { client, server } = await streamClient(context, 'drop')
+    await assert.rejects(client.chat([], [], () => server.closeAllConnections(), context.signal),
+      error => error instanceof LlmError && /连接断了/.test(error.message))
+  })
+
+  test('持续吐字：整段回答比空闲时限长也能读完', async context => {
+    const { client } = await streamClient(context, 'steady')
+    const started = performance.now()
+    const answer = await client.chat([], [], () => undefined, context.signal)
+    assert.equal(answer.content, '123456')
+    assert.ok(performance.now() - started > idleMs)
+  })
+
+  test('持续滴字：没停过也会在三倍总时限处中止（审查 R-04）', async context => {
+    const { client } = await streamClient(context, 'drip')
+    const started = performance.now()
+    let last = started
+    await assert.rejects(client.chat([], [], () => { last = performance.now() }, context.signal), timedOut)
+    const ended = performance.now()
+    const took = ended - started
+    assert.ok(took >= idleMs * 2.9 && took < idleMs * 4, `用了 ${took}ms`)
+    assert.ok(ended - last < idleMs, `最后一段距超时 ${ended - last}ms`)
   })
 
   test('连不上：LlmError（用户停止的不算，原样抛出）', async () => {

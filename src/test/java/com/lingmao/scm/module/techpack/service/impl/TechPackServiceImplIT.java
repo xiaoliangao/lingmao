@@ -676,10 +676,15 @@ class TechPackServiceImplIT {
     void newBomPartReusesLabelAndSortsLast() {
         String label = "测试部位" + suffix();
         var custom = dicts.findOrCreateOption("bom_part", label);
-        assertThat(custom.value()).isNotBlank();
-        assertThat(dicts.findOrCreateOption("bom_part", " " + label + " ")).isEqualTo(custom);
-        assertThat(jdbcTemplate.queryForObject("SELECT value FROM sys_dict_data WHERE type_code = 'bom_part' AND NOT deleted ORDER BY sort DESC LIMIT 1", String.class))
-                .isEqualTo(custom.value());
+        try {
+            assertThat(custom.value()).isNotBlank();
+            assertThat(dicts.findOrCreateOption("bom_part", " " + label + " ")).isEqualTo(custom);
+            assertThat(jdbcTemplate.queryForObject("SELECT value FROM sys_dict_data WHERE type_code = 'bom_part' AND NOT deleted ORDER BY sort DESC LIMIT 1", String.class))
+                    .isEqualTo(custom.value());
+        } finally {
+            jdbcTemplate.update("DELETE FROM sys_dict_data WHERE type_code='bom_part' AND value=? AND label=?", custom.value(), label);
+            dictCache.evictAfterCommit("bom_part");
+        }
     }
 
     /**

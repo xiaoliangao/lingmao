@@ -90,11 +90,11 @@ class A2ExcelInputTest {
         try (XSSFWorkbook book = new XSSFWorkbook()) {
             var sheet = book.createSheet("数据"); sheet.createRow(0).createCell(0).setCellValue("名称");
             sheet.createRow(1_000_000).createCell(0).setCellValue("sparse");
-            assertThatThrownBy(() -> Excel.open(file(bytes(book)))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
+            assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(bytes(book)))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
         }
         try (XSSFWorkbook book = new XSSFWorkbook()) {
             book.createSheet("数据").createRow(0).createCell(128).setCellValue("wide");
-            assertThatThrownBy(() -> Excel.open(file(bytes(book)))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
+            assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(bytes(book)))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
         }
     }
 
@@ -102,29 +102,29 @@ class A2ExcelInputTest {
         Map<String, byte[]> parts = parts(Excel.template(schema()));
         parts.put("unused/large.bin", new byte[(int) ExcelArchiveGuard.MAX_ENTRY_BYTES + 1]);
         byte[] largeEntry = zip(parts);
-        assertThatThrownBy(() -> Excel.open(file(largeEntry))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
+        assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(largeEntry))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
         parts = parts(Excel.template(schema()));
         byte[] halfMegabyte = new byte[512 * 1024];
         for (int i = 0; i < 65; i++) parts.put("unused/" + i + ".bin", halfMegabyte);
         byte[] aggregate = zip(parts);
         assertThat(aggregate.length).isLessThan((int) Excel.MAX_IMPORT_BYTES);
-        assertThatThrownBy(() -> Excel.open(file(aggregate))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
+        assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(aggregate))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
         parts = parts(Excel.template(schema()));
         for (int i = 0; i < 129; i++) parts.put("unused/" + i + ".bin", new byte[0]);
         byte[] tooMany = zip(parts);
-        assertThatThrownBy(() -> Excel.open(file(tooMany))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
+        assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(tooMany))).isInstanceOf(BizException.class).hasMessageContaining("文件结构过大");
     }
 
     @Test void traversalExternalWorkbookAndXmlEntitiesAreRejected() throws IOException {
         for (String name : List.of("../outside.bin", "xl/externalLinks/externalLink1.xml", "xl/vbaProject.bin")) {
             Map<String, byte[]> parts = parts(Excel.template(schema())); parts.put(name, new byte[0]);
             byte[] hostile = zip(parts);
-            assertThatThrownBy(() -> Excel.open(file(hostile))).isInstanceOf(BizException.class);
+            assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(hostile))).isInstanceOf(BizException.class);
         }
         Map<String, byte[]> parts = parts(Excel.template(schema()));
         parts.put("unused/entity.xml", "<!DOCTYPE a [<!ENTITY x SYSTEM 'file:///not-opened'>]><a>&x;</a>".getBytes(StandardCharsets.UTF_8));
         byte[] hostile = zip(parts);
-        assertThatThrownBy(() -> Excel.open(file(hostile))).isInstanceOf(BizException.class).hasMessageContaining("DTD");
+        assertThatThrownBy(() -> Excel.openAny(new ByteArrayInputStream(hostile))).isInstanceOf(BizException.class).hasMessageContaining("DTD");
     }
 
     @Test void actualBytesAreLimitedEvenWhenCallerMetadataUnderstatesLength() {
