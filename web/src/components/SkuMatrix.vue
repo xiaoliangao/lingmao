@@ -441,6 +441,7 @@ function onMouseUp(event: MouseEvent) {
   background: var(--lm-subtle);
 }
 
+/* 放得下 5 位数；6、7 位时 SkuMatrixCell 按位数加宽 */
 :deep(.qty-input) {
   width: 100%;
   min-width: calc(5ch + 12px);

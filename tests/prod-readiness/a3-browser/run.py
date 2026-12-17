@@ -13,6 +13,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import async_playwright
 from security_checks import run_security
 from export_checks import run_exports
+from entry import open_entry
 
 ROOT = Path(__file__).resolve().parents[3]
 ARTIFACTS = ROOT / 'target/test-artifacts/a3'
@@ -154,8 +155,7 @@ async def run():
             page = await context.new_page()
             page.on('requestfailed', lambda request: aborted.append({'path': request.url.split(base, 1)[-1], 'reason': request.failure}))
             page.on('dialog', lambda dialog: asyncio.create_task(dialog.accept()))
-            await page.goto(url)
-            await page.wait_for_function('Boolean(window.__a3)', timeout=60000)
+            await open_entry(page, url, 'Boolean(window.__a3)', ARTIFACTS)
             await page.locator('.el-table-v2__row').first.wait_for()
             assert await page.locator('.el-table-v2__row').count() < 100, 'row virtualization failed'
             metrics['virtual_rows'] = await page.locator('.el-table-v2__row').count()
@@ -201,12 +201,19 @@ async def run():
             assert metrics['matrix_component_updates'].get('SkuMatrixRow') == 1, metrics['matrix_component_updates']
             assert await page.locator('.qty-input').nth(1).input_value() == ''
             async def quantity_visibility():
+                # Measure with the input's own font, digit features included: canvas ignores font-variant-numeric,
+                # and the computed `font` shorthand is empty once it is set, which silently measured 10px sans-serif.
                 return await page.locator('.qty-input').first.evaluate("""input => {
                     const style = getComputedStyle(input);
-                    const canvas = document.createElement('canvas');
-                    const context = canvas.getContext('2d');
-                    context.font = style.font;
-                    return { text: input.value, textWidth: context.measureText(input.value).width,
+                    const probe = document.createElement('span');
+                    for (const name of ['font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'font-variant-numeric',
+                                        'font-feature-settings', 'font-kerning', 'letter-spacing']) probe.style.setProperty(name, style.getPropertyValue(name));
+                    Object.assign(probe.style, { position: 'absolute', visibility: 'hidden', whiteSpace: 'pre', padding: '0', border: '0' });
+                    probe.textContent = input.value;
+                    document.body.appendChild(probe);
+                    const textWidth = probe.getBoundingClientRect().width;
+                    probe.remove();
+                    return { text: input.value, textWidth, fontSize: parseFloat(style.fontSize),
                       available: input.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight),
                       scrollWidth: input.scrollWidth, clientWidth: input.clientWidth, scrollLeft: input.scrollLeft };
                 }""")
@@ -214,6 +221,7 @@ async def run():
             await page.locator('.qty-input').first.blur()
             metrics['matrix_quantity_blurred'] = await quantity_visibility()
             for measured in [metrics['matrix_quantity_focused'], metrics['matrix_quantity_blurred']]:
+                assert 0.4 <= measured['textWidth'] / 7 / measured['fontSize'] <= 0.8, ('digit width is not from the input font', measured)
                 assert measured['text'] == '1234567' and measured['available'] >= measured['textWidth'] + 1, measured
                 assert measured['scrollWidth'] <= measured['clientWidth'] and measured['scrollLeft'] == 0, measured
             await page.locator('.matrix-scroll').screenshot(path=str(ARTIFACTS / 'matrix-input.png'))
@@ -602,7 +610,8 @@ async def run():
             await browser.close()
         (ARTIFACTS / 'results.json').write_text(json.dumps(metrics, ensure_ascii=False, indent=2))
         print(json.dumps(metrics, ensure_ascii=False, indent=2))
-    except Exception:
+    except Exception as failure:
+        metrics['failure'] = f'{type(failure).__name__}: {failure}'[:2000]
         metrics['page_errors'] = locals().get('errors', [])
         metrics['console_errors'] = locals().get('console_errors', [])
         (ARTIFACTS / 'failure-results.json').write_text(json.dumps(metrics, ensure_ascii=False, indent=2))

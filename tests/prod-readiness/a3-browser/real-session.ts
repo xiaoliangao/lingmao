@@ -37,9 +37,9 @@ async function rawCheck(path: string, init: RequestInit): Promise<Outcome & { st
 const probe = {
   ready: true,
   webLocks: typeof navigator.locks?.request === 'function',
-  async login(credentials: { username: string; password: string }): Promise<Outcome> {
+  async login(credentials: { username: string; password: string; rememberMe: boolean }): Promise<Outcome> {
     try {
-      await user.login(credentials.username, credentials.password)
+      await user.login(credentials.username, credentials.password, credentials.rememberMe)
       await user.fetchMe()
       return { ok: !!getToken() && sessionIdentity().startsWith('user:'), code: 0 }
     } catch (cause) { return failed(cause) }

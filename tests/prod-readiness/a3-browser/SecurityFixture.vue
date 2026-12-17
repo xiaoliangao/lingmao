@@ -7,8 +7,9 @@ import type { ProductionDetail } from '@/types/production'
 import OrderForm from '@/views/order/order/form.vue'
 import OrderChangeDialog from '@/views/order/order/OrderChangeDialog.vue'
 import ProdEditDialog from '@/views/production/order/ProdEditDialog.vue'
-import SupplierFormDialog from '@/views/supplier/supplier/SupplierFormDialog.vue'
-import MaterialForm from '@/views/basic/material/MaterialForm.vue'
+// 新建供应商、物料 12-04 起是整页（RFC 023）：不经路由直接挂，没有 id 就是新建
+import SupplierForm from '@/views/supplier/supplier/form.vue'
+import MaterialForm from '@/views/basic/material/form.vue'
 import PurchaseForm from '@/views/purchase/order/form.vue'
 import SourceInvDocDialog from '@/components/doc/SourceInvDocDialog.vue'
 import PriceHistory from '@/components/price/PriceHistory.vue'
@@ -21,14 +22,15 @@ import TechPackTab from '@/views/style/style/TechPackTab.vue'
 import type { TechPackOverview } from '@/types/techpack'
 import { scheduleApi } from '@/api/order'
 import type { OrderChangeDetail, OrderDetail } from '@/types/order'
+import type { UserInfo } from '@/types/system'
 
 const mode = new URLSearchParams(location.search).get('mode')
 const user = useUserStore()
-user.info = { id: '9007199254740993', username: 'synthetic', nickname: '权限回归', roles: [], perms: mode === 'purchase-retry' ? ['purchase:order:submit'] : mode === 'pack-edit' ? ['techpack:bom:dev'] : [], menus: [], defaultCompany: { id: '1', name: '测试主体' } }
-setSessionSubject(user.info.id)
+const info: UserInfo = { id: '9007199254740993', username: 'synthetic', nickname: '权限回归', roles: [], perms: mode === 'purchase-retry' ? ['purchase:order:submit'] : mode === 'pack-edit' ? ['techpack:bom:dev'] : [], menus: [], defaultCompany: { id: '1', name: '测试主体' }, features: { ai: false }, canSeeAll: false, mustChangePassword: false }
+user.info = info
+setSessionSubject(info.id)
 const router = useRouter()
-const supplier = ref<InstanceType<typeof SupplierFormDialog>>()
-const material = ref<InstanceType<typeof MaterialForm>>()
+const pageForm = ref<'supplier' | 'material' | null>(null)
 const productionOpen = ref(false)
 const sourceOpen = ref(false)
 const sourceKind = ref<'PURCHASE' | 'PRODUCTION'>('PURCHASE')
@@ -60,8 +62,9 @@ const controls = {
     productionOpen.value = true
     await nextTick()
   },
-  supplier: () => supplier.value!.open(),
-  material: () => material.value!.openCreate(),
+  supplier: async () => { pageForm.value = 'supplier'; await nextTick() },
+  material: async () => { pageForm.value = 'material'; await nextTick() },
+  closePage: async () => { pageForm.value = null; await nextTick() },
   source: async (kind: 'PURCHASE' | 'PRODUCTION') => { sourceKind.value = kind; sourceOpen.value = true; await nextTick() },
   prices: async (on: boolean) => { pricesOpen.value = on; await nextTick() },
   sourceWithoutScope: async (kind: 'PURCHASE' | 'PRODUCTION') => {
@@ -85,8 +88,8 @@ const controls = {
     <PriceHistory v-if="pricesOpen" :subject="{ kind: 'supplier', id: '13', code: 'GY-SYNTHETIC', name: '合成供应商' }" />
     <ProdEditDialog v-model="productionOpen" :doc="production" />
     <OrderChangeDialog v-model="changeOpen" :order="changeOrder" :editing="changeDoc" />
-    <SupplierFormDialog ref="supplier" />
-    <MaterialForm ref="material" />
+    <section v-if="pageForm === 'supplier'" aria-label="新建供应商"><SupplierForm /></section>
+    <section v-if="pageForm === 'material'" aria-label="新建物料"><MaterialForm /></section>
     <SourceInvDocDialog v-model="sourceOpen" :source-kind="sourceKind" :source-id="sourceKind === 'PURCHASE' ? '702' : '703'" :doc-type="sourceKind === 'PURCHASE' ? 'PURCHASE_IN' : 'ISSUE_OUT'" />
   </main>
 </template>

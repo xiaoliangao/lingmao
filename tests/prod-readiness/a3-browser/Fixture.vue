@@ -22,10 +22,12 @@ import { clientActionUuid } from '@/utils/clientAction'
 import { routeId } from '@/utils/entityId'
 import { claimChunkReload } from '@/utils/chunkRecovery'
 import { businessToday, pickerDay, pickerDate } from '@/utils/businessDate'
+import type { UserInfo } from '@/types/system'
 
 const user = useUserStore()
-user.info = { id: '9007199254740993', username: 'synthetic', nickname: '回归测试', roles: [], perms: ['techpack:cost:query', 'order:price:query', 'production:price:query', 'supplier:supplier:contact', 'supplier:supplier:bank'], menus: [], defaultCompany: { id: '1', name: '测试主体' } }
-setSessionSubject(user.info.id)
+const info: UserInfo = { id: '9007199254740993', username: 'synthetic', nickname: '回归测试', roles: [], perms: ['techpack:cost:query', 'order:price:query', 'production:price:query', 'supplier:supplier:contact', 'supplier:supplier:bank'], menus: [], defaultCompany: { id: '1', name: '测试主体' }, features: { ai: false }, canSeeAll: false, mustChangePassword: false }
+user.info = info
+setSessionSubject(info.id)
 restorePendingWrites()
 const columns: VirtualColumn[] = Array.from({ length: 55 }, (_, i) => ({ key: `c${i}`, label: `字段 ${i}`, width: i === 0 ? 160 : 120, fixed: i === 0 ? 'left' : i === 54 ? 'right' : undefined }))
 const rows = Array.from({ length: 1000 }, (_, index) => ({ id: (9007199254740993n + BigInt(index)).toString(), ...Object.fromEntries(columns.map((column, i) => [column.key, `${index}-${i}`])) }))

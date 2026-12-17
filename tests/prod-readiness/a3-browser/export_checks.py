@@ -3,6 +3,7 @@ import asyncio
 import re
 from urllib.parse import parse_qs, quote, urlsplit
 from playwright.async_api import expect
+from entry import open_entry
 
 
 async def run_exports(browser, url, artifacts, observe_context, metrics):
@@ -100,7 +101,7 @@ async def run_exports(browser, url, artifacts, observe_context, metrics):
     async def new_page():
         page = await context.new_page()
         page.on('requestfailed', lambda req: failed.append({'path': urlsplit(req.url).path, 'failure': req.failure}))
-        await page.goto(url + '?exports=1')
+        await open_entry(page, url + '?exports=1', "document.querySelector('main.export-fixture') !== null", artifacts, timeout=15000)
         await expect(page.locator('main.export-fixture .el-table-v2__main .el-table-v2__row')).to_have_count(1)
         return page
 

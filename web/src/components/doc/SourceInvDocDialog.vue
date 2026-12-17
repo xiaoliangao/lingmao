@@ -42,6 +42,7 @@ const invDocApi = bindCompanyApi(invDocApiBase, () => sourceCompanyId.value)
  * - 领料超过还差：琥珀色，超领原因必填。领料换了出仓重新带出（还差、出仓库存跟着出仓变）
  * - 耗料核销（RFC 015 §3）：出仓是工厂仓，"本次"默认应耗，超过应耗要写超耗原因；一种料都不扣时在原因里写为什么
  * - 有出仓的显示出仓库存（库存单位）。采购退货的"本次"是采购单位，乘换算系数再和库存比；不够标红但不拦（审核时会失败）
+ * - 还在带出明细、取出仓库存（换出仓重新带出）时按钮灰掉：那时点了不建单
  * - 本次是 0 的行不建，全是 0 时按钮灰掉；只能存草稿：自己建的单不能自己审核过账，要别人审（甲方 11-21 答 Q10，后端 SelfAudit 也拦）
  * - 建好发 created（{ id, no }），页面刷新自己
  */
@@ -690,7 +691,7 @@ watch(
     <template #footer>
       <span v-if="blockedTip" class="foot-tip">{{ blockedTip }}</span>
       <el-button @click="visible = false">取消</el-button>
-      <el-button type="primary" :loading="submitting" :disabled="!!blockedTip" @click="submit()">存草稿</el-button>
+      <el-button type="primary" :loading="submitting" :disabled="loading || !!blockedTip" @click="submit()">存草稿</el-button>
     </template>
   </el-dialog>
 </template>

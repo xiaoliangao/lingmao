@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Exercise real cookie sessions with production frontend modules; no API routes are mocked.
 
+The whole flow runs twice: signed in without "remember me" (session cookies, gone with the browser) and with it
+(both cookies carry the fixed 30-day family deadline). Each mode's cookies must match it after login and every refresh.
+
 Start the backend in the same process/network namespace, then provide SCM_UI_API_BASE,
 SCM_UI_USERNAME and SCM_UI_PASSWORD. Only controlled assertions/counts are persisted:
 never credentials, response bodies, request headers, cookie values or storage snapshots.
@@ -25,6 +28,8 @@ ARTIFACTS = ROOT / 'target/test-artifacts/a3'
 PROTECTED = '/api/companies/options'
 AUTH_COOKIES = {'scm_refresh', 'scm_browser'}
 TIMEOUT = 60_000
+# Mode name -> rememberMe sent at login (RFC 024 §1).
+MODES = {'session': False, 'remembered': True}
 
 
 class CheckFailure(Exception):
@@ -48,11 +53,18 @@ def configuration():
     return origin.rstrip('/'), credentials
 
 
-async def auth_cookies(context):
+async def auth_cookies(context, remembered):
     values = [cookie for cookie in await context.cookies() if cookie['name'] in AUTH_COOKIES]
     require(len(values) == 2 and {cookie['name'] for cookie in values} == AUTH_COOKIES, 'both_server_cookies_required')
-    require(all(cookie['httpOnly'] and cookie['sameSite'] == 'Strict' and cookie['path'] == '/api/auth'
-                and cookie['expires'] > time.time() and cookie['value'] for cookie in values), 'cookie_attributes_invalid')
+    require(all(cookie['httpOnly'] and cookie['sameSite'] == 'Strict' and cookie['path'] == '/api/auth' and cookie['value']
+                for cookie in values), 'cookie_attributes_invalid')
+    if remembered:
+        # Both cookies share the family deadline, far beyond a 12-hour browser session.
+        require(all(cookie['expires'] > time.time() + 12 * 3600 for cookie in values), 'remembered_cookie_lacks_persistent_deadline')
+        require(abs(values[0]['expires'] - values[1]['expires']) <= 3, 'remembered_cookies_disagree_on_deadline')
+    else:
+        # Playwright reports session cookies (no Max-Age / Expires) as expires == -1.
+        require(all(cookie['expires'] == -1 for cookie in values), 'session_cookie_has_deadline')
     return {cookie['name']: cookie for cookie in values}
 
 
@@ -64,12 +76,18 @@ def rotated(before, after):
             'refresh_changed_the_fixed_family_deadline')
 
 
-async def cookie_response(response):
+async def cookie_response(response, remembered):
     require(response.status == 200, 'authentication_response_http_status')
     body = await response.json()
     require(body.get('code') == 0 and isinstance(body.get('data'), str) and body['data'], 'authentication_response_shape')
     headers = await response.header_values('set-cookie')
     require(all(any(header.startswith(name + '=') for header in headers) for name in AUTH_COOKIES), 'response_did_not_set_both_cookies')
+    lifetimes = [bool(re.search(r';\s*(?:max-age|expires)=', header, re.IGNORECASE))
+                 for header in headers if header.split('=', 1)[0] in AUTH_COOKIES]
+    if remembered:
+        require(lifetimes and all(lifetimes), 'remembered_response_cookie_without_lifetime')
+    else:
+        require(not any(lifetimes), 'session_response_cookie_with_lifetime')
     require('no-store' in (await response.header_value('cache-control') or ''), 'authentication_response_must_not_be_cached')
 
 
@@ -82,7 +100,7 @@ async def cookie_request(request):
             'cookie_action_missing_browser_cookies')
 
 
-async def exercise(base, url, credentials, metrics):
+async def exercise(base, url, credentials, metrics, remembered):
     requests = []
     responses = []
     console_errors = []
@@ -144,15 +162,16 @@ async def exercise(base, url, credentials, metrics):
             await first.wait_for_function('window.__realSession?.ready', timeout=TIMEOUT)
             require(await first.evaluate('window.__realSession.webLocks'), 'chromium_web_locks_required')
             metrics['stage'] = 'real_login'
-            login = await first.evaluate('credentials => window.__realSession.login(credentials)', credentials)
+            login = await first.evaluate('credentials => window.__realSession.login(credentials)', {**credentials, 'rememberMe': remembered})
             metrics['login_outcome'] = {'ok': login.get('ok') is True, 'code': login.get('code') if isinstance(login.get('code'), int) else -2}
             require(login == {'ok': True, 'code': 0}, 'real_login_failed')
             login_responses = matching(responses, '/api/auth/login')
             require(len(login_responses) == 1, 'one_real_login_required')
-            await cookie_response(login_responses[0])
-            initial_cookies = await auth_cookies(primary)
+            await cookie_response(login_responses[0], remembered)
+            initial_cookies = await auth_cookies(primary, remembered)
             require(await first.evaluate('window.__realSession.cookiesInvisibleToScript()'), 'http_only_cookies_visible_to_script')
             metrics['checks']['login_issues_real_http_only_cookies'] = True
+            metrics['checks']['cookie_lifetime_matches_remember_me'] = True
 
             second = await primary.new_page()
             await second.goto(url)
@@ -193,8 +212,8 @@ async def exercise(base, url, credentials, metrics):
             refresh_responses = matching(responses, '/api/auth/refresh')
             require(len(refresh_requests) == len(refresh_responses) == 1, 'two_tabs_must_share_one_network_refresh')
             await cookie_request(refresh_requests[0])
-            await cookie_response(refresh_responses[0])
-            renewed_cookies = await auth_cookies(primary)
+            await cookie_response(refresh_responses[0], remembered)
+            renewed_cookies = await auth_cookies(primary, remembered)
             rotated(initial_cookies, renewed_cookies)
             metrics['burst'] = {'tabs': 2, 'logical_reads': 16, 'initial_401': 16, 'successful_replays': 16, 'network_refreshes': 1}
             metrics['checks']['two_tab_sixteen_request_single_flight'] = True
@@ -208,8 +227,8 @@ async def exercise(base, url, credentials, metrics):
             require([response.status for response in follow_up] == [401, 200], 'successor_check_must_replay_one_real_401')
             require(len(matching(requests, '/api/auth/refresh')) == len(matching(responses, '/api/auth/refresh')) == 2, 'successor_cookie_check_requires_one_additional_refresh')
             await cookie_request(matching(requests, '/api/auth/refresh')[-1])
-            await cookie_response(matching(responses, '/api/auth/refresh')[-1])
-            final_cookies = await auth_cookies(primary)
+            await cookie_response(matching(responses, '/api/auth/refresh')[-1], remembered)
+            final_cookies = await auth_cookies(primary, remembered)
             rotated(renewed_cookies, final_cookies)
             metrics['checks']['rotated_cookie_is_accepted_on_next_refresh'] = True
             metrics['successor_check'] = {'logical_reads': 1, 'network_refreshes': 1, 'successful_replays': 1}
@@ -279,7 +298,7 @@ async def exercise(base, url, credentials, metrics):
 
 
 async def run():
-    metrics = {'verification': 'real backend + production frontend session transport', 'passed': False, 'stage': 'configuration', 'checks': {}}
+    metrics = {'verification': 'real backend + production frontend session transport', 'passed': False, 'stage': 'configuration', 'modes': {}}
     process = None
     fixture = None
     started = time.monotonic()
@@ -310,17 +329,21 @@ async def run():
         else:
             raise CheckFailure('vite_startup_timed_out')
         base = f'http://127.0.0.1:{port}'
-        metrics['stage'] = 'browser_startup'
-        await exercise(base, base + f'/node_modules/{fixture.name}/real-session.html', credentials, metrics)
-        require(metrics['page_error_count'] == 0 and metrics['external_request_count'] == 0
-                and metrics['console_error_counts']['unexpected'] == 0, 'final_browser_audit_failed')
+        for mode, remembered in MODES.items():
+            # Each mode gets a fresh browser and its own controlled results; a failure names the mode.
+            metrics['stage'] = mode
+            result = metrics['modes'][mode] = {'stage': 'browser_startup', 'checks': {}}
+            await exercise(base, base + f'/node_modules/{fixture.name}/real-session.html', credentials, result, remembered)
+            require(result['page_error_count'] == 0 and result['external_request_count'] == 0
+                    and result['console_error_counts']['unexpected'] == 0, 'final_browser_audit_failed')
+            result['passed'] = True
         metrics['passed'] = True
         metrics['stage'] = 'complete'
     except CheckFailure as error:
-        metrics['failure'] = str(error)
+        metrics['failure'] = f"{metrics['stage']}:{error}" if metrics['stage'] in MODES else str(error)
     except Exception as error:
         # Playwright call logs and library errors may contain evaluate() arguments. Never print them.
-        metrics['failure'] = type(error).__name__
+        metrics['failure'] = f"{metrics['stage']}:{type(error).__name__}" if metrics['stage'] in MODES else type(error).__name__
     finally:
         if process:
             try:

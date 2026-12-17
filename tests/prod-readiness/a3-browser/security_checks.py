@@ -3,12 +3,13 @@ import asyncio
 import re
 from urllib.parse import parse_qs, urlsplit
 from playwright.async_api import expect
+from entry import open_entry
 
 
 async def run_security(browser, url, artifacts, observe_context, metrics):
     context = await browser.new_context(viewport={'width': 1440, 'height': 1080})
     observe_context(context)
-    state = {'perms': []}
+    state = {'perms': [], 'stock_delay': 0}
     purchase_state = {'version': 3, 'company': '1', 'item': '9007199254740999'}
     requests, writes, unknown = [], [], []
     metrics['security_requests'] = requests
@@ -68,7 +69,14 @@ async def run_security(browser, url, artifacts, observe_context, metrics):
         elif path == '/api/production-orders/schedule-quote':
             data = {'factoryId': '13', 'factoryName': '合成工厂', 'usable': True, 'reason': None, 'settleMethod': 'MONTHLY', 'taxPct': 13, 'defaultProcessMode': 'CUT'}
             if prod_price in state['perms']: data['prices'] = [{'processMode': 'CUT', 'price': 17.25, 'priceSourceId': '14'}]
-        elif path == '/api/stocks/qty': data = [{'materialSkuId': '901', 'qty': 10}]
+        elif path == '/api/stocks/qty':
+            await asyncio.sleep(state['stock_delay'])
+            data = [{'materialSkuId': '901', 'qty': 10}]
+        # 生产单改工厂、交期时看产能（工厂产能），资料包工艺单（RFC 033）的标准文字和尺寸表部位建议
+        elif path == '/api/factory-capacities/preview': data = []
+        elif path == '/api/craft-standard':
+            data = {'texts': [], 'titleFormat': '{yy}{season}工艺单', 'logo': None, 'refMeasure': None, 'refNeedle': None, 'updateByName': None, 'updateTime': None}
+        elif path == '/api/tech-packs/706/size-parts-suggest': data = None
         elif path == '/api/prices': data = {'list': [], 'total': 0}
         else:
             unknown.append({'method': req.method, 'path': path})
@@ -82,9 +90,8 @@ async def run_security(browser, url, artifacts, observe_context, metrics):
         if mode.startswith('purchase-'): purchase_state.update(version=3, company='1', item='9007199254740999')
         page = await context.new_page()
         page.on('dialog', lambda dialog: asyncio.create_task(dialog.accept()))
-        await page.goto(url + '?security=1' + ('&mode=' + mode if mode else ''))
         try:
-            await page.wait_for_function('Boolean(window.__security)', timeout=15000)
+            await open_entry(page, url + '?security=1' + ('&mode=' + mode if mode else ''), 'Boolean(window.__security)', artifacts, timeout=15000)
         except Exception:
             await page.screenshot(path=str(artifacts / 'security-mount-failure.png'), full_page=True)
             raise
@@ -175,8 +182,9 @@ async def run_security(browser, url, artifacts, observe_context, metrics):
 
     await role(page, [])
     await page.evaluate('window.__security.supplier()')
-    supplier = page.get_by_role('dialog', name='新建供应商', exact=True)
-    await expect(supplier).to_be_visible()
+    # 新建供应商 12-04 起是整页（RFC 023），测试页把它挂在名为"新建供应商"的区域里
+    supplier = page.get_by_role('region', name='新建供应商', exact=True)
+    await expect(field(supplier, '简称')).to_be_visible()
     for label in ['联系人', '电话', '微信', '地址', '开户行', '收款户名', '账号']: assert await field(supplier, label).count() == 0, label
     await role(page, ['supplier:supplier:contact'])
     for label in ['联系人', '电话', '微信', '地址']: await expect(field(supplier, label)).to_be_visible()
@@ -185,18 +193,20 @@ async def run_security(browser, url, artifacts, observe_context, metrics):
     await role(page, ['supplier:supplier:bank'])
     for label in ['开户行', '收款户名', '账号']: await expect(field(supplier, label)).to_be_visible()
     for label in ['联系人', '电话', '微信', '地址']: assert await field(supplier, label).count() == 0, label
-    await supplier.get_by_role('button', name='取消', exact=True).click()
+    await page.evaluate('window.__security.closePage()')
+    await expect(supplier).to_have_count(0)
     metrics['checks']['security_supplier_contact_and_bank_separate'] = True
 
     await role(page, [prod_price])
     await page.evaluate('window.__security.material()')
-    material = page.get_by_role('dialog', name='新建物料', exact=True)
-    await expect(material).to_be_visible()
+    material = page.get_by_role('region', name='新建物料', exact=True)
+    await expect(field(material, '名称')).to_be_visible()
     assert await field(material, '参考单价（元 / 采购单位）').count() == 0
     await role(page, [cost])
     await expect(field(material, '参考单价（元 / 采购单位）')).to_be_visible()
     await material.screenshot(path=str(artifacts / 'security-material-cost.png'))
-    await material.get_by_role('button', name='取消', exact=True).click()
+    await page.evaluate('window.__security.closePage()')
+    await expect(material).to_have_count(0)
     metrics['checks']['security_material_cost_permission'] = True
 
     for permission, kind in [(prod_price, 'PROCESS'), (cost, 'MATERIAL')]:
@@ -218,13 +228,18 @@ async def run_security(browser, url, artifacts, observe_context, metrics):
     assert len(writes) == before
     metrics['checks']['security_company_change_exception_is_narrow'] = True
     for kind, suffix in [('PURCHASE', 'from-purchase/702'), ('PRODUCTION', 'from-production/703')]:
+        # 领料出库打开时还要取出仓库存：取的这一会儿「存草稿」必须灰着（以前不灰，点了什么都不发生）
+        state['stock_delay'] = 1 if kind == 'PRODUCTION' else 0
         await page.evaluate('kind => window.__security.source(kind)', kind)
         source = page.get_by_role('dialog', name=re.compile('采购入库|领料出库'))
+        save = source.get_by_role('button', name='存草稿', exact=True)
         await expect(source.locator('.el-table__row')).to_have_count(1)
+        if kind == 'PRODUCTION': await expect(save).to_be_disabled()
+        state['stock_delay'] = 0
         assert await source.get_by_role('columnheader', name='单价', exact=True).count() == 0
         try:
             async with page.expect_response(lambda r: r.url.endswith(suffix) and r.request.method == 'POST', timeout=8000):
-                await source.get_by_role('button', name='存草稿', exact=True).click()
+                await save.click()
         except Exception:
             await page.screenshot(path=str(artifacts / 'security-source-failure.png'), full_page=True)
             metrics['security_source_failure'] = await page.locator('body').inner_text()
@@ -275,7 +290,11 @@ async def run_security(browser, url, artifacts, observe_context, metrics):
     assert await page.get_by_role('tab', name='核价', exact=True).count() == 0
     await page.get_by_placeholder('本版说明（选填）').fill('保留重复行身份')
     # Move duplicate business-key rows: identity must follow each row, never its previous array index.
-    await page.get_by_role('button', name='上移', exact=True).nth(1).click()
+    # 物料清单每行的上移、下移在行尾「更多操作」菜单里；菜单按钮悬停在行上才出来
+    second_row = page.locator('tr').filter(has=page.get_by_test_id('bom-row')).nth(1)
+    await second_row.hover()
+    await second_row.get_by_role('button', name='更多操作', exact=True).click()
+    await page.get_by_role('menuitem', name='上移', exact=True).click()
     # 工艺单文件调序：保存的是文件本身（url），不带行 id
     await page.get_by_role('tab', name=re.compile('工艺单')).click()
     await page.locator('.pack-files').get_by_role('button', name='上移', exact=True).nth(1).click()

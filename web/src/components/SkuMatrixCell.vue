@@ -34,6 +34,11 @@ const title = computed(() => {
   return problem.value ?? undefined
 })
 const subText = computed(() => (props.cell ? props.sub?.(props.cell.id) ?? null : null))
+/** 格子按 5 位数收窄（SkuMatrix 的 .qty-input）；6、7 位（最多 9,999,999）框按位数加宽，整串数看得见 */
+const inputStyle = computed(() => {
+  const digits = String(props.qty || '').length
+  return digits > 5 ? { minWidth: `calc(${digits}ch + 16px)` } : undefined
+})
 
 function input(event: Event) {
   const target = event.target as HTMLInputElement
@@ -46,7 +51,7 @@ function input(event: Event) {
 <template>
   <td class="num cell" :class="{ bad: !!problem, stopped: cell?.status === 0, off }" :title="title">
     <template v-if="cell">
-      <input v-if="editable" class="qty-input num" inputmode="numeric" :data-r="r" :data-c="c" :aria-label="`${color.name} ${size} 件数`" :value="qty || ''" placeholder="0" @input="input" />
+      <input v-if="editable" class="qty-input num" inputmode="numeric" :data-r="r" :data-c="c" :aria-label="`${color.name} ${size} 件数`" :value="qty || ''" :style="inputStyle" placeholder="0" @input="input" />
       <span v-else class="qty-text">{{ qty ? formatQty(qty) : '' }}</span>
       <span v-if="subText" class="sub">{{ subText }}</span>
     </template>
