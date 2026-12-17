@@ -40,7 +40,12 @@ export function useSeekTable<Row, Q extends object>(options: {
       shown = structuredClone(filters)
       error.value = null
     } catch (cause) {
-      if (read.current()) error.value = cause instanceof Error ? cause.message : '查询失败，请重试'
+      if (read.current()) {
+        list.value = []
+        hasMore.value = false
+        nextCursor = null
+        error.value = cause instanceof Error && cause.message ? cause.message : '查询失败，请重试'
+      }
     } finally { if (read.current()) loading.value = false }
   }
   function search() { filters = cleanQuery(toRaw(query)); cursors = [undefined]; page.value = 1; void load() }

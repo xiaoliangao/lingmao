@@ -8,6 +8,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SkuMatrix from '@/components/SkuMatrix.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useLatestRequest } from '@/composables/useLatestRequest'
@@ -196,7 +197,6 @@ watch(cellLogVisible, (on) => {
         row-key="id"
         row-class-name="clickable"
         scrollbar-always-on
-        :empty-text="detailTable.query.keyword || detailTable.query.warehouseId ? '没有符合条件的库存：换个仓库，或者清空筛选' : '成品仓还没有货：回货入库、录期初（其他入库）后就有了'"
         @row-click="openCellLogs"
       >
         <el-table-column label="仓库" width="150" prop="warehouseName" fixed="left" />
@@ -218,9 +218,11 @@ watch(cellLogVisible, (on) => {
         <el-table-column v-if="detailCols.show.updated" label="最近变动" width="184" class-name="num">
           <template #default="{ row }">{{ formatDateTime(row.updateTime) }}</template>
         </el-table-column>
+        <template #empty><TableEmpty :error="detailTable.error.value" :text="detailTable.query.keyword || detailTable.query.warehouseId ? '没有符合条件的库存：换个仓库，或者清空筛选' : '成品仓还没有货：回货入库、录期初（其他入库）后就有了'" @retry="detailTable.load" /></template>
       </el-table>
 
       <el-pagination
+        v-if="!detailTable.error.value"
         v-model:current-page="detailTable.page.value"
         v-model:page-size="detailTable.size.value"
         class="pagination"
@@ -246,7 +248,6 @@ watch(cellLogVisible, (on) => {
         row-key="styleId"
         row-class-name="clickable"
         scrollbar-always-on
-        :empty-text="styleTable.query.keyword || styleTable.query.warehouseId ? '没有符合条件的款' : '成品仓还没有货'"
         @row-click="openStyle"
       >
         <el-table-column label="款号" width="190">
@@ -261,9 +262,11 @@ watch(cellLogVisible, (on) => {
         <el-table-column label="合计" width="110" class-name="num" align="right">
           <template #default="{ row }"><strong>{{ formatQty(row.totalQty) }}</strong></template>
         </el-table-column>
+        <template #empty><TableEmpty :error="styleTable.error.value" :text="styleTable.query.keyword || styleTable.query.warehouseId ? '没有符合条件的款' : '成品仓还没有货'" @retry="styleTable.load" /></template>
       </el-table>
 
       <el-pagination
+        v-if="!styleTable.error.value"
         v-model:current-page="styleTable.page.value"
         v-model:page-size="styleTable.size.value"
         class="pagination"
@@ -291,7 +294,7 @@ watch(cellLogVisible, (on) => {
         </FilterItem>
       </FilterBar>
 
-      <el-table v-loading="logTable.loading.value" :data="logTable.list.value" row-key="id" scrollbar-always-on empty-text="没有符合条件的库存变动">
+      <el-table v-loading="logTable.loading.value" :data="logTable.list.value" row-key="id" scrollbar-always-on>
         <el-table-column label="日期" width="128" class-name="num" fixed="left">
           <template #default="{ row }">{{ formatDate(row.bizDate) }}</template>
         </el-table-column>
@@ -320,9 +323,11 @@ watch(cellLogVisible, (on) => {
         <el-table-column v-if="logCols.show.operator" label="操作人" width="204" fixed="right">
           <template #default="{ row }">{{ row.createByName ?? '' }} <span class="dim small">{{ formatDateTime(row.createTime) }}</span></template>
         </el-table-column>
+        <template #empty><TableEmpty :error="logTable.error.value" text="没有符合条件的库存变动" @retry="logTable.load" /></template>
       </el-table>
 
       <el-pagination
+        v-if="!logTable.error.value"
         v-model:current-page="logTable.page.value"
         v-model:page-size="logTable.size.value"
         class="pagination"

@@ -17,6 +17,7 @@ import UserSelect from '@/components/UserSelect.vue'
 import BatchBar from '@/components/BatchBar.vue'
 import BatchReasonDialog from '@/components/BatchReasonDialog.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import type { BatchAction } from '@/components/batchBar'
 import { nextNewPath } from '@/utils/newTab'
 import { useFieldAccess } from '@/composables/useFieldAccess'
@@ -31,7 +32,7 @@ const settleDict = useDict('settle_method')
 const payDict = useDict('pay_method')
 
 // ---------- 列表 ----------
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected: exportSelectedRows } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected: exportSelectedRows } = useTable({
   fetch: supplierApi.page,
   query: {
     keyword: '',
@@ -272,7 +273,6 @@ async function exportSelected() {
       row-key="id"
       :data="list"
       class="clickable"
-      :empty-text="filtered ? '没有符合条件的供应商' : '还没有供应商：点「新建供应商」，或者从领猫导出来再导入'"
       @selection-change="selected = $event"
       @row-click="onRowClick"
     >
@@ -313,9 +313,11 @@ async function exportSelected() {
           <span :class="['cert', certInfo(row as SupplierRow).tone]">{{ certInfo(row as SupplierRow).text }}</span>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="filtered ? '没有符合条件的供应商' : '还没有供应商：点「新建供应商」，或者从领猫导出来再导入'" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

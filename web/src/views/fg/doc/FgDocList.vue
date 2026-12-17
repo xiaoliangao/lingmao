@@ -12,6 +12,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -87,7 +88,7 @@ const factoryName = ref<string | null>(null)
 const tableRef = ref<TableInstance>()
 const selected = ref<FgDocRow[]>([])
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: ({ docTypeTab, statusTab, ...rest }) => ({ ...rest, kind: props.kind, docType: docTypeTab || undefined, status: statusTab ? [statusTab] : undefined }),
   fetch: fgDocApi.page,
   exportUrl: '/api/fg-docs/export',
@@ -214,7 +215,6 @@ defineExpose({ reload: load, exportAll, exporting })
       row-key="id"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
       @row-click="onRowClick"
     >
@@ -278,9 +278,11 @@ defineExpose({ reload: load, exportAll, exporting })
           <StatusTag :tone="FG_DOC_STATUS[(row as FgDocRow).status].tone">{{ FG_DOC_STATUS[(row as FgDocRow).status].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

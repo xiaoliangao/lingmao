@@ -6,6 +6,7 @@ import { WAREHOUSE_TYPE_LABEL, type Warehouse, type WarehouseType } from '@/type
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -22,7 +23,7 @@ const TYPE_OPTIONS = [
   { label: '工厂仓', value: 'FACTORY' },
 ]
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: ({ status, type, ...rest }) => warehouseApi.page({ ...rest, type: type || undefined, status: statusParam(status) }),
   query: { keyword: '', type: '' as '' | WarehouseType, status: '' as StatusFilter },
 })
@@ -104,7 +105,7 @@ async function remove(row: Warehouse) {
     </template>
   </FilterBar>
 
-  <el-table v-loading="loading" :data="list" :empty-text="filtered() ? '没有符合条件的仓库' : '还没有仓库。物料仓、成品仓在这里建，工厂仓建加工厂时自动建'">
+  <el-table v-loading="loading" :data="list">
     <el-table-column prop="code" label="编码" width="110" class-name="code" />
     <el-table-column prop="name" label="名称" min-width="140" />
     <el-table-column label="类型" width="90">
@@ -141,9 +142,11 @@ async function remove(row: Warehouse) {
         >删除</el-button>
       </template>
     </el-table-column>
+    <template #empty><TableEmpty :error="error" :text="filtered() ? '没有符合条件的仓库' : '还没有仓库。物料仓、成品仓在这里建，工厂仓建加工厂时自动建'" @retry="load" /></template>
   </el-table>
 
   <el-pagination
+    v-if="!error"
     v-model:current-page="page"
     v-model:page-size="size"
     class="pagination"

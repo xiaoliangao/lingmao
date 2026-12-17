@@ -7,6 +7,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
@@ -59,7 +60,7 @@ const cols = useColumns('qc-records', [
   { key: 'prdOrder', label: '生产单', hidden: true },
 ])
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: qcApi.page,
   query: {
     keyword: '',
@@ -122,7 +123,7 @@ defineExpose({ reload: load })
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" row-key="id" scrollbar-always-on :empty-text="emptyText">
+    <el-table v-loading="loading" :data="list" row-key="id" scrollbar-always-on>
       <el-table-column label="单号" width="150" fixed="left">
         <template #default="{ row }"><span class="code">{{ row.no }}</span></template>
       </el-table-column>
@@ -199,9 +200,10 @@ defineExpose({ reload: load })
           <span v-else class="dim">—</span>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
-    <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
+    <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
   </div>
 </template>

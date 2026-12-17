@@ -11,6 +11,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import LineSelect from '@/components/LineSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -64,7 +65,7 @@ const dateRange = ref<[string, string] | null>(null)
 const factoryName = ref<string | null>(null)
 const merchName = ref<string | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: ({ kindTab, keyword, page, size, ...rest }) => {
     const filter: BoardQuery = { ...rest, kind: kindTab || undefined, keyword: keyword?.trim() || undefined }
     void loadCards(filter)
@@ -250,8 +251,11 @@ const emptyText = computed(() => {
     </div>
 
     <template v-if="viewMode === 'orders'">
-      <ProductionTable mode="board" :rows="list" :loading="loading" :columns="cols" :empty-text="emptyText" />
+      <ProductionTable mode="board" :rows="list" :loading="loading" :columns="cols">
+        <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
+      </ProductionTable>
       <el-pagination
+        v-if="!error"
         v-model:current-page="page"
         v-model:page-size="size"
         class="pagination"

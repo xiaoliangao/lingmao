@@ -14,6 +14,7 @@ import SupplierSelect from '@/components/SupplierSelect.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import BatchBar from '@/components/BatchBar.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import type { BatchAction } from '@/components/batchBar'
 import { useTable } from '@/composables/useTable'
 import { useDict } from '@/composables/useDict'
@@ -32,7 +33,7 @@ const units = useDict('unit')
 
 const defaultSupplierName = ref<string | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: ({ status, defaultSupplierId, ...rest }) => ({
     ...rest,
     defaultSupplierId: defaultSupplierId || undefined,
@@ -189,7 +190,6 @@ const importVisible = ref(false)
           :data="list"
           row-key="id"
           row-class-name="clickable"
-          :empty-text="emptyText()"
           @selection-change="selected = $event"
           @row-click="onRowClick"
         >
@@ -238,9 +238,11 @@ const importVisible = ref(false)
               <StatusTag :tone="row.status === 1 ? 'active' : 'off'">{{ row.status === 1 ? '启用' : '停用' }}</StatusTag>
             </template>
           </el-table-column>
+          <template #empty><TableEmpty :error="error" :text="emptyText()" @retry="load" /></template>
         </el-table>
 
         <el-pagination
+          v-if="!error"
           v-model:current-page="page"
           v-model:page-size="size"
           class="pagination"

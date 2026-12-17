@@ -14,6 +14,7 @@ import SupplierSelect from '@/components/SupplierSelect.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import DaysLeftTag from '@/components/doc/DaysLeftTag.vue'
 import { buildBatchFollowPayload, sourceActionBucketKey } from '@/components/doc/invFill'
+import TableEmpty from '@/components/TableEmpty.vue'
 import SourceInvDocDialog from '@/components/doc/SourceInvDocDialog.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -91,7 +92,7 @@ async function loadCounts(params: Parameters<typeof pendingArrivalApi.counts>[0]
   }
 }
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: ({ riskTab, ...rest }) => {
     void loadCounts(rest)
     return pendingArrivalApi.page({ ...rest, tab: riskTab || undefined })
@@ -416,7 +417,6 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
       row-key="purchaseItemId"
       scrollbar-always-on
       :cell-class-name="followCellClass"
-      :empty-text="emptyText"
       @selection-change="picked = $event"
       @cell-click="onCellClick"
     >
@@ -496,6 +496,7 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
           <el-button v-if="canReceive(row as PendingArrivalRow)" link type="primary" @click="receiveOne(row as PendingArrivalRow)">入库</el-button>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <!-- 改预计到货、跟进的小框：一个，挂在点的那一格上 -->
@@ -528,6 +529,7 @@ const sourceText = (row: PendingArrivalRow) => [...row.orderNos, ...row.styleCod
     </el-popover>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

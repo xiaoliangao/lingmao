@@ -30,6 +30,7 @@ import { formatDate, formatDateRange, formatDateTime, formatMoney, formatQty } f
 import { useFieldAccess } from '@/composables/useFieldAccess'
 import { useProductLines } from '@/composables/useProductLines'
 import LineSelect from '@/components/LineSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 /** 本人范围的人不出"我的 / 全部"（走查 T-8a56c5） */
 const userScope = useUserStore()
 const { canSeeCost } = useFieldAccess()
@@ -70,7 +71,7 @@ const buyerName = ref<string | null>(null)
 
 const dateRange = ref<[string, string] | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: (query) => statusQuery(query),
   fetch: purchaseApi.page,
   query: {
@@ -247,7 +248,6 @@ async function exportPicked() {
       row-key="id"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
       @row-click="onRowClick"
     >
@@ -303,9 +303,11 @@ async function exportPicked() {
           <StatusTag :tone="PURCHASE_STATUS[(row as PurchaseRow).status].tone">{{ PURCHASE_STATUS[(row as PurchaseRow).status].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

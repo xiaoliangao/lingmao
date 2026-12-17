@@ -16,7 +16,10 @@ const props = withDefaults(defineProps<{
   height?: number
   emptyText?: string
 }>(), { rowKey: 'id', height: 480, emptyText: '没有符合条件的数据' })
-const slots = defineSlots<{ [name: string]: (props: { row: Row }) => VNode[] }>()
+const slots = defineSlots<{
+  empty?: () => VNode[]
+  [name: string]: ((props: { row: Row }) => VNode[]) | undefined
+}>()
 const columns = computed<Column<unknown>[]>(() => props.columns.map((column) => ({
   key: column.key,
   dataKey: column.key,
@@ -38,7 +41,7 @@ const columns = computed<Column<unknown>[]>(() => props.columns.map((column) => 
     <ElAutoResizer>
       <template #default="{ width, height: availableHeight }">
         <ElTableV2 :columns="columns" :data="rows" :width="width" :height="availableHeight" :row-key="rowKey" :row-height="44" :header-height="40" :cache="3" fixed>
-          <template #empty><span class="virtual-empty">{{ emptyText }}</span></template>
+          <template #empty><slot name="empty"><span class="virtual-empty">{{ emptyText }}</span></slot></template>
         </ElTableV2>
       </template>
     </ElAutoResizer>
@@ -51,5 +54,6 @@ const columns = computed<Column<unknown>[]>(() => props.columns.map((column) => 
 :deep(.el-table-v2__row-cell) { background: var(--lm-paper); color: var(--lm-ink); }
 :deep(.el-table-v2__row:hover .el-table-v2__row-cell) { background: var(--lm-subtle); }
 :deep(.el-table-v2__left), :deep(.el-table-v2__right) { background: var(--lm-paper); }
+:deep(.el-table-v2__empty) { display: flex; align-items: center; justify-content: center; padding: 0 16px; font-size: 13px; color: var(--lm-faint); text-align: center; }
 .virtual-empty { color: var(--lm-muted); }
 </style>

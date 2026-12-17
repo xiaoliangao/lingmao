@@ -12,6 +12,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useTable } from '@/composables/useTable'
 import { statusQuery } from '@/utils/query'
@@ -56,7 +57,7 @@ const dateRange = ref<[string, string] | null>(null)
 const createVisible = ref(false)
 const createPurpose = ref<CountPurpose>('DAILY')
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: (query) => statusQuery(query),
   fetch: countApi.page,
   query: {
@@ -252,7 +253,6 @@ function openCreate(purpose: CountPurpose) {
       row-key="id"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
       @row-click="openRow"
     >
@@ -286,9 +286,11 @@ function openCreate(purpose: CountPurpose) {
           <StatusTag :tone="COUNT_STATUS[(row as CountRow).status].tone">{{ COUNT_STATUS[(row as CountRow).status].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

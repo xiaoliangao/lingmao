@@ -3,6 +3,7 @@ import { computed, ref, watch } from 'vue'
 import { useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox } from 'element-plus'
 import { priceApi } from '@/api/price'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { PRICE_TYPE_LABEL, type PriceRow } from '@/types/price'
 import { useTable } from '@/composables/useTable'
 import { useDict } from '@/composables/useDict'
@@ -50,8 +51,8 @@ const historyTable = useTable({
   fetch: (params) => priceApi.page({ ...params, ...filter.value, includeVoided: true }),
   query: {},
 })
-const { list: loadedCurrent, total: currentTotal, page: currentPage, size: currentSize, loading: currentLoading } = currentTable
-const { list: loadedHistory, total: historyTotal, page: historyPage, size: historySize, loading: historyLoading } = historyTable
+const { list: loadedCurrent, total: currentTotal, page: currentPage, size: currentSize, loading: currentLoading, error: currentError, load: loadCurrent } = currentTable
+const { list: loadedHistory, total: historyTotal, page: historyPage, size: historySize, loading: historyLoading, error: historyError, load: loadHistory } = historyTable
 const currentList = computed(() => loadedCurrent.value.filter((row) => user.hasPerm(priceReadPermission(row.type))))
 const historyList = computed(() => loadedHistory.value.filter((row) => user.hasPerm(priceReadPermission(row.type))))
 
@@ -130,7 +131,7 @@ async function voidRow(row: PriceRow) {
     </div>
 
     <!-- 单号（CG + 12 位）、税率说明放得下；作废说明换行显示全（走查 T-120e64） -->
-    <el-table v-loading="currentLoading" :data="currentList" row-key="id" scrollbar-always-on :empty-text="canRecord ? '还没有价格记录，点「录价格」录供应商的报价' : '还没有价格记录'">
+    <el-table v-loading="currentLoading" :data="currentList" row-key="id" scrollbar-always-on>
       <el-table-column v-if="mixed" label="类型" width="72">
         <template #default="{ row }"><span class="dim">{{ PRICE_TYPE_LABEL[(row as PriceRow).type] }}</span></template>
       </el-table-column>
@@ -182,10 +183,11 @@ async function voidRow(row: PriceRow) {
           <el-button v-if="canEdit(row as PriceRow)" link @click="formDialog?.open(subject, row as PriceRow)">调价</el-button>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="currentError" :text="canRecord ? '还没有价格记录，点「录价格」录供应商的报价' : '还没有价格记录'" @retry="loadCurrent" /></template>
     </el-table>
-    <el-pagination v-if="currentTotal > currentSize" v-model:current-page="currentPage" :page-size="currentSize" :total="currentTotal" layout="total, prev, pager, next" size="small" class="pagination" />
+    <el-pagination v-if="!currentError && currentTotal > currentSize" v-model:current-page="currentPage" :page-size="currentSize" :total="currentTotal" layout="total, prev, pager, next" size="small" class="pagination" />
 
-    <template v-if="historyTotal > 0">
+    <template v-if="historyTotal > 0 || historyError">
       <h3 class="sec">调价历史</h3>
       <el-table v-loading="historyLoading" :data="historyList" row-key="id" :row-class-name="voidClass" scrollbar-always-on>
         <el-table-column label="生效日期" width="116" class-name="num nowrap">
@@ -227,8 +229,9 @@ async function voidRow(row: PriceRow) {
             <el-button v-if="!row.voided && canEdit(row as PriceRow)" link type="danger" @click="voidRow(row as PriceRow)">作废</el-button>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="historyError" text="暂无调价历史" @retry="loadHistory" /></template>
       </el-table>
-      <el-pagination v-if="historyTotal > historySize" v-model:current-page="historyPage" :page-size="historySize" :total="historyTotal" layout="total, prev, pager, next" size="small" class="pagination" />
+      <el-pagination v-if="!historyError && historyTotal > historySize" v-model:current-page="historyPage" :page-size="historySize" :total="historyTotal" layout="total, prev, pager, next" size="small" class="pagination" />
     </template>
 
     <PriceForm ref="formDialog" @saved="reload" />

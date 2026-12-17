@@ -9,6 +9,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import UserSelect from '@/components/UserSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import CompanySelect from '@/components/doc/CompanySelect.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -40,7 +41,7 @@ const dateRange = ref<[string, string] | null>(null)
 const supplierName = ref<string | null>(null)
 const buyerName = ref<string | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, search, load, exporting, exportFile } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, search, load, exporting, exportFile } = useTable({
   fetch: async (params: PageParams & ArrivalQuery) => {
     const r = await reportApi.purchaseArrival(params)
     sums.value = r.sums
@@ -113,7 +114,7 @@ const rowKey = (r: ArrivalRow) => `${r.purchaseOrderId}-${r.materialCode}-${r.co
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" :row-key="rowKey" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText"
+    <el-table v-loading="loading" :data="list" :row-key="rowKey" row-class-name="clickable" scrollbar-always-on
       @row-click="(r: ArrivalRow) => router.push(`/purchases/${r.purchaseOrderId}`)">
       <el-table-column label="采购单号" width="150" class-name="code" prop="purchaseNo" fixed="left" />
       <el-table-column v-if="cols.show.orderDate" label="下单日" width="100">
@@ -161,15 +162,16 @@ const rowKey = (r: ArrivalRow) => `${r.purchaseOrderId}-${r.materialCode}-${r.co
           <StatusTag :tone="ARRIVAL_STATE[(row as ArrivalRow).state].tone">{{ ARRIVAL_STATE[(row as ArrivalRow).state].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
-    <div v-if="sums.length" class="summary">
+    <div v-if="!error && sums.length" class="summary">
       <span class="dim">合计（筛出来的全部）</span>
       <span v-for="s in sums" :key="s.unit">
         {{ units.labelOf(s.unit) }}：订单 <b class="num">{{ formatQty(s.qty) }}</b> · 已入库 <b class="num">{{ formatQty(s.inQty) }}</b>
         · 待送货 <b class="num">{{ formatQty(s.pendingQty) }}</b>
       </span>
     </div>
-    <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination"
+    <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination"
       layout="total, sizes, prev, pager, next" :page-sizes="pageSizes" :total="total" />
   </div>
 </template>

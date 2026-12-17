@@ -6,6 +6,7 @@ import { aiModelApi } from '@/api/ocr'
 import { aiSwitchApi } from '@/api/system'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -186,7 +187,7 @@ async function toggle(): Promise<boolean> {
   return false
 }
 
-const { page, size, pageSizes, list, total, loading: tasksLoading, search } = useTable({ fetch: aiModelApi.ocrTasks, query: {} })
+const { page, size, pageSizes, list, total, loading: tasksLoading, error: tasksError, load: loadTasks, search } = useTable({ fetch: aiModelApi.ocrTasks, query: {} })
 const seconds = (ms: number | null) => (ms == null ? '' : `${(ms / 1000).toFixed(1)} 秒`)
 const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens} + ${r.outputTokens ?? 0}`)
 </script>
@@ -270,7 +271,7 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
         <h3>最近的识别</h3>
         <el-button icon="Refresh" :loading="tasksLoading" @click="search">刷新</el-button>
       </div>
-      <el-table v-loading="tasksLoading" :data="list" scrollbar-always-on empty-text="还没识别过：对账单详情里点「识别照片、PDF」、物料清单导入里点「传照片、PDF」才有">
+      <el-table v-loading="tasksLoading" :data="list" scrollbar-always-on>
         <el-table-column label="时间" width="150">
           <template #default="{ row }">{{ formatDateTime(row.createTime) }}</template>
         </el-table-column>
@@ -306,8 +307,9 @@ const tokens = (r: OcrTaskRow) => (r.inputTokens == null ? '' : `${r.inputTokens
             <StatusTag :tone="OCR_TASK_STATUS[(row as OcrTaskRow).status]?.tone ?? 'off'">{{ ocrStatusLabel(row as OcrTaskRow) }}</StatusTag>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="tasksError" text="还没识别过：对账单详情里点「识别照片、PDF」、物料清单导入里点「传照片、PDF」才有" @retry="loadTasks" /></template>
       </el-table>
-      <el-pagination v-model:current-page="page" v-model:page-size="size" :page-sizes="pageSizes" :total="total"
+      <el-pagination v-if="!tasksError" v-model:current-page="page" v-model:page-size="size" :page-sizes="pageSizes" :total="total"
         class="pagination" layout="total, sizes, prev, pager, next" />
     </div>
   </div>

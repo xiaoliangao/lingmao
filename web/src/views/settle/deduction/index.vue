@@ -11,6 +11,7 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
 import CompanySelect from '@/components/doc/CompanySelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { reloadOnConflict, todayStr } from '@/components/doc/docUtils'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -39,7 +40,7 @@ const SETTLED_OPTIONS = [
   { label: '已进对账单', value: 'yes' },
 ]
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   // 空值在这之前已经去掉了：「全部」到这里是 undefined，不能当成 false（只看没对账的）
   normalize: ({ settledTab, companyId, ...rest }) => ({
     ...rest,
@@ -206,7 +207,6 @@ async function remove(row: DeductionRow) {
       :data="list"
       row-key="id"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="(rows: DeductionRow[]) => (selected = rows)"
     >
       <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canDeleteDeduction" />
@@ -250,9 +250,10 @@ async function remove(row: DeductionRow) {
           <span v-else class="dim">—</span>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
-    <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
+    <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
 
     <BatchBar

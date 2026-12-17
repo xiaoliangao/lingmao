@@ -6,6 +6,7 @@ import { reportApi } from '@/api/report'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
@@ -27,7 +28,7 @@ const cols = useColumns('staleMaterials', [
 const defaultDays = ref<number | null>(null)
 const warehouses = ref<WarehouseOption[]>([])
 
-const { query, page, size, pageSizes, list, total, loading, search, load, exporting, exportFile } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, search, load, exporting, exportFile } = useTable({
   fetch: (params) => reportApi.staleMaterials(params),
   query: { keyword: '', days: undefined as number | undefined, warehouseId: undefined as string | undefined },
   exportUrl: '/api/reports/stale-materials/export',
@@ -87,8 +88,7 @@ async function saveDefault() {
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" :row-key="(r: StaleMaterialRow) => `${r.warehouseId}-${r.materialSkuId}`" scrollbar-always-on
-      :empty-text="query.keyword || query.warehouseId ? '没有符合条件的：清空筛选再看' : `物料仓里没有超过 ${query.days ?? defaultDays ?? ''} 天没动的料`">
+    <el-table v-loading="loading" :data="list" :row-key="(r: StaleMaterialRow) => `${r.warehouseId}-${r.materialSkuId}`" scrollbar-always-on>
       <el-table-column label="仓库" prop="warehouseName" width="156" fixed="left" />
       <el-table-column label="物料" min-width="220">
         <template #default="{ row }">
@@ -112,8 +112,9 @@ async function saveDefault() {
       <el-table-column label="没动" width="100" class-name="num" align="right" fixed="right">
         <template #default="{ row }">{{ (row as StaleMaterialRow).idleDays == null ? '—' : `${(row as StaleMaterialRow).idleDays} 天` }}</template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="query.keyword || query.warehouseId ? '没有符合条件的：清空筛选再看' : `物料仓里没有超过 ${query.days ?? defaultDays ?? ''} 天没动的料`" @retry="load" /></template>
     </el-table>
-    <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination"
+    <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination"
       layout="total, sizes, prev, pager, next" :page-sizes="pageSizes" :total="total" />
   </div>
 </template>

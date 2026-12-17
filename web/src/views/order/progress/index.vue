@@ -14,6 +14,7 @@ import StatusTag from '@/components/StatusTag.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import DaysLeftTag from '@/components/doc/DaysLeftTag.vue'
 import NodeDots from '@/components/doc/NodeDots.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import QtyProgress from '@/components/doc/QtyProgress.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -69,7 +70,7 @@ async function loadCounts(params: Omit<OrderProgressQuery, 'segment'>) {
 // 几条品类线的人能按线筛（PRD §3.2；走查 T-120e64：这页原来漏了）
 const lines = useProductLines()
 const multiLine = lines.multi
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: (params) => {
     const { segment: _segment, page: _page, size: _size, ...countsQuery } = params
     void loadCounts(countsQuery)
@@ -207,7 +208,6 @@ function riskTags(row: OrderProgressRow): { label: string; tone: 'danger' | 'pen
       :row-key="(r: OrderProgressRow) => `${r.orderId}-${r.styleId}`"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="emptyText"
       @row-click="openOrder"
     >
       <el-table-column label="订单号" prop="orderNo" width="140" fixed="left" class-name="code" />
@@ -288,8 +288,10 @@ function riskTags(row: OrderProgressRow): { label: string; tone: 'danger' | 'pen
           </span>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

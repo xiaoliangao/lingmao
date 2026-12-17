@@ -24,6 +24,7 @@ import { addDaysStr, todayStr } from '@/components/doc/docUtils'
 import { useColumns } from '@/composables/useColumns'
 import { useProductLines } from '@/composables/useProductLines'
 import LineSelect from '@/components/LineSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
 import { statusQuery } from '@/utils/query'
@@ -95,7 +96,7 @@ async function loadCounts(params: Omit<OrderQuery, 'status' | 'ids'>) {
   }
 }
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: (query) => statusQuery(query),
   fetch: (params) => {
     const { status: _status, page: _page, size: _size, ...countsQuery } = params
@@ -406,7 +407,6 @@ function onImported(count: number) {
       row-key="id"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
       @row-click="onRowClick"
     >
@@ -494,9 +494,11 @@ function onImported(count: number) {
           <StatusTag :tone="ORDER_STATUS[(row as OrderRow).status].tone">{{ ORDER_STATUS[(row as OrderRow).status].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

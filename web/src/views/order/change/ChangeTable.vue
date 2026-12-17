@@ -45,12 +45,12 @@ const props = withDefaults(
   defineProps<{
     rows: OrderChangeRow[]
     loading?: boolean
-    emptyText: string
+    emptyText?: string
     showOrder?: boolean
     columns?: ColumnsState<ChangeColumn>
     selectable?: boolean
   }>(),
-  { loading: false, showOrder: true, columns: undefined, selectable: false },
+  { loading: false, emptyText: '', showOrder: true, columns: undefined, selectable: false },
 )
 const emit = defineEmits<{
   act: [row: OrderChangeRow, action: 'audit' | 'reject']
@@ -83,7 +83,6 @@ defineExpose({
     row-key="id"
     row-class-name="clickable"
     scrollbar-always-on
-    :empty-text="emptyText"
     @selection-change="emit('selection-change', $event)"
     @row-click="openRow"
   >
@@ -138,6 +137,7 @@ defineExpose({
         </template>
       </template>
     </el-table-column>
+    <template #empty><slot name="empty">{{ emptyText }}</slot></template>
   </el-table>
 </template>
 

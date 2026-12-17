@@ -54,6 +54,7 @@ PRD 还是草稿，§2 分期和 §12 待决问题等甲方确认，但不等全
 - 没保存的修改：对话框表单写 `useUnsavedChanges(form, dialogVisible)`，对话框加 `:before-close="guard.beforeClose"`；整页表单写 `useUnsavedChanges(form)`，加载完、保存完调 `markSaved()`。切页签不问，关页签、去管理后台、退出、刷新时问。
 - 公共件，用法写在各文件开头的注释里：
   - 列表页用 `composables/useTable.ts`；导入用 `components/ImportDialog.vue`；多图用 `ImageUpload`。
+  - 列表请求失败（用户 12-17 要的）：`useTable` / `useSeekTable` 清掉行和总数，页码不动。表格的 `#empty` 放 `TableEmpty`，写"没取到数据"和「重试」；分页加 `v-if="!error"`，不然总数变 0，分页会把页码拉回 1、再查一次、再弹一次错。漏写了 `tests/use-table-static.test.mjs` 会报。
   - 字典下拉用 `DictSelect`，表格里显示字典文字用 `useDict(type).labelOf`；选人用 `UserSelect`。
   - 数量、金额、单价、日期用 `utils/format.ts`；判断错误码用 `utils/errorCodes.ts` 里的名字，不写数字。
   - 下载、上传用 `utils/request.ts` 的 `download`、`upload`。

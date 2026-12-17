@@ -87,13 +87,16 @@ const { canSeeProductionPrice } = useFieldAccess()
  * - 状态后面：有没关闭的异常一个琥珀色感叹号，上游变更了一个"变更"小图标
  * - 点一行去详情（按行上的 kind 定地址）；点勾选列不跳
  */
-const props = defineProps<{
-  mode: 'list' | 'board'
-  rows: ProductionRow[]
-  loading: boolean
-  emptyText: string
-  columns: ColumnsState<ProductionColumn>
-}>()
+const props = withDefaults(
+  defineProps<{
+    mode: 'list' | 'board'
+    rows: ProductionRow[]
+    loading: boolean
+    emptyText?: string
+    columns: ColumnsState<ProductionColumn>
+  }>(),
+  { emptyText: '' },
+)
 
 const emit = defineEmits<{
   'selection-change': [rows: ProductionRow[]]
@@ -149,7 +152,6 @@ defineExpose({
     row-key="id"
     row-class-name="clickable"
     scrollbar-always-on
-    :empty-text="emptyText"
     @selection-change="emit('selection-change', $event)"
     @row-click="onRowClick"
   >
@@ -243,6 +245,7 @@ defineExpose({
         </span>
       </template>
     </el-table-column>
+    <template #empty><slot name="empty">{{ emptyText }}</slot></template>
   </el-table>
 </template>
 

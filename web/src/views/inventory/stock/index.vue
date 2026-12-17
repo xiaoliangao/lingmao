@@ -14,6 +14,7 @@ import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
@@ -525,7 +526,6 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         :row-key="stockRowKey"
         :row-class-name="detailRowClass"
         scrollbar-always-on
-        :empty-text="detailTable.query.keyword || detailTable.query.warehouseId ? '没有符合条件的库存：换个仓库，或者清空筛选' : '这类仓库里还没有库存、也没有在途：采购入库、录期初库存后就有了'"
         @selection-change="(rows: StockRow[]) => (selectedStocks = rows)"
         @row-click="onDetailRowClick"
       >
@@ -562,9 +562,11 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         <el-table-column v-if="detailCols.show.updated" label="最近变动" width="160" class-name="num">
           <template #default="{ row }">{{ formatDateTime(row.updateTime) || '—' }}</template>
         </el-table-column>
+        <template #empty><TableEmpty :error="detailTable.error.value" :text="detailTable.query.keyword || detailTable.query.warehouseId ? '没有符合条件的库存：换个仓库，或者清空筛选' : '这类仓库里还没有库存、也没有在途：采购入库、录期初库存后就有了'" @retry="detailTable.load" /></template>
       </el-table>
 
       <el-pagination
+        v-if="!detailTable.error.value"
         v-model:current-page="detailTable.page.value"
         v-model:page-size="detailTable.size.value"
         class="pagination"
@@ -596,7 +598,6 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         row-key="materialSkuId"
         row-class-name="clickable"
         scrollbar-always-on
-        :empty-text="summaryTable.query.keyword ? '没有符合条件的物料' : '还没有库存，也没有在途的料'"
         @row-click="onSummaryRowClick"
       >
         <el-table-column label="物料" min-width="240" fixed="left">
@@ -629,9 +630,11 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
             <el-button link type="primary" @click.stop="drillFromSummary(row as StockSummaryRow, 'logs')">日志</el-button>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="summaryTable.error.value" :text="summaryTable.query.keyword ? '没有符合条件的物料' : '还没有库存，也没有在途的料'" @retry="summaryTable.load" /></template>
       </el-table>
 
       <el-pagination
+        v-if="!summaryTable.error.value"
         v-model:current-page="summaryTable.page.value"
         v-model:page-size="summaryTable.size.value"
         class="pagination"
@@ -663,7 +666,6 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         row-key="materialSkuId"
         row-class-name="clickable"
         scrollbar-always-on
-        :empty-text="movementTable.query.keyword || movementTable.query.warehouseId ? '没有符合条件的物料：换个仓库、期间，或者清空筛选' : '这段时间里没有进出，期初也都是 0'"
         @row-click="onMovementRowClick"
       >
         <el-table-column label="物料" min-width="240" fixed="left">
@@ -706,9 +708,11 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
             <el-button link type="primary" @click.stop="drillFromMovement(row as StockMovementRow, 'logs')">日志</el-button>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="movementTable.error.value" :text="movementTable.query.keyword || movementTable.query.warehouseId ? '没有符合条件的物料：换个仓库、期间，或者清空筛选' : '这段时间里没有进出，期初也都是 0'" @retry="movementTable.load" /></template>
       </el-table>
 
       <el-pagination
+        v-if="!movementTable.error.value"
         v-model:current-page="movementTable.page.value"
         v-model:page-size="movementTable.size.value"
         class="pagination"
@@ -736,8 +740,7 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         </FilterItem>
       </FilterBar>
 
-      <p v-if="logTable.error.value" class="page" role="alert">{{ logTable.error.value }} <el-button @click="logTable.load">重试</el-button></p>
-      <VirtualDataTable v-loading="logTable.loading.value" :rows="logTable.list.value" :columns="logVirtualColumns" empty-text="没有符合条件的库存变动">
+      <VirtualDataTable v-loading="logTable.loading.value" :rows="logTable.list.value" :columns="logVirtualColumns">
         <template #bizDate="{ row }">{{ formatDate(row.bizDate) }}</template>
         <template #docNo="{ row }"><button type="button" class="link-btn code" @click="goLogDoc(row)">{{ row.docNo }}</button></template>
         <!-- 反审核冲销的标在类型上：没有看价权限的（仓管）也看得到，原来只在单价 / 金额列里（走查 T-33e438） -->
@@ -747,8 +750,9 @@ watch(cellLogVisible, (on) => { if (!on) cellRequest.cancel() })
         <template #balanceQty="{ row }">{{ formatQty(row.balanceQty) }}</template>
         <template #valuation="{ row }"><span v-if="row.valuationStatus === 'UNKNOWN'" class="dim">估值未知</span><span v-else>{{ row.unitPrice == null ? '—' : formatPrice(row.unitPrice) }} / {{ row.amount == null ? '—' : formatMoney(row.amount) }} {{ row.currency || '' }}</span></template>
         <template #createTime="{ row }">{{ formatDateTime(row.createTime) }}</template>
+        <template #empty><TableEmpty :error="logTable.error.value" text="没有符合条件的库存变动" @retry="logTable.load" /></template>
       </VirtualDataTable>
-      <div class="pagination seek-pagination">
+      <div v-if="!logTable.error.value" class="pagination seek-pagination">
         <el-button :disabled="!logTable.canPrevious.value || logTable.loading.value" @click="logTable.previous">上一页</el-button>
         <span>第 {{ logTable.page.value }} 页</span>
         <el-button :disabled="!logTable.hasMore.value || logTable.loading.value" @click="logTable.next">下一页</el-button>

@@ -2,6 +2,7 @@
 import { useRouter } from 'vue-router'
 import { orderApi } from '@/api/order'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
 import { ORDER_STATUS, type OrderStatus, type StyleOrderRow } from '@/types/order'
@@ -15,7 +16,7 @@ const router = useRouter()
 const orderTypes = useDict('order_type')
 const brands = useDict('brand')
 
-const { page, size, pageSizes, list, total, loading } = useTable({
+const { page, size, pageSizes, list, total, loading, error, load } = useTable({
   fetch: (params) => orderApi.byStyle(props.styleId, params),
   query: {},
 })
@@ -32,7 +33,6 @@ function openOrder(row: StyleOrderRow) {
       :data="list"
       row-key="orderId"
       row-class-name="clickable"
-      empty-text="这款还没有下过需求订单"
       @row-click="openOrder"
     >
       <el-table-column label="订单号" prop="no" width="150" class-name="code" />
@@ -62,10 +62,11 @@ function openOrder(row: StyleOrderRow) {
           <StatusTag :tone="ORDER_STATUS[row.status as OrderStatus].tone">{{ ORDER_STATUS[row.status as OrderStatus].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" text="这款还没有下过需求订单" @retry="load" /></template>
     </el-table>
 
     <el-pagination
-      v-if="total > 0"
+      v-if="!error && total > 0"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

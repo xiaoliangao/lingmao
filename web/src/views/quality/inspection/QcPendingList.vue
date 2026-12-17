@@ -8,6 +8,7 @@ import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
@@ -89,7 +90,7 @@ const KIND_OPTIONS = [
 const partnerName = ref<string | null>(null)
 const dates = ref<[string, string] | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   normalize: ({ kind, partnerId, ...rest }) => ({
     ...rest,
     kind: kind || undefined,
@@ -147,7 +148,6 @@ defineExpose({ reload: load })
       :data="list"
       :row-key="(r: QcPendingRow) => `${r.kind}-${r.sourceId}`"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
     >
       <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canBatchPass" />
@@ -187,9 +187,10 @@ defineExpose({ reload: load })
           <span v-else class="dim">—</span>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
-    <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
+    <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
 
     <BatchBar

@@ -4,6 +4,7 @@ import { qcApi } from '@/api/quality'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
 import type { QcKind, QcSupplierStat } from '@/types/quality'
@@ -24,7 +25,7 @@ const KIND_OPTIONS = [
   { label: '产前样', value: 'PRE_PRODUCTION' },
 ]
 
-const { query, page, size, pageSizes, list, total, loading, load, search, cancel } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, cancel } = useTable({
   fetch: qcApi.supplierStats,
   query: {
     kind: '' as '' | QcKind,
@@ -69,8 +70,7 @@ defineExpose({ reload: load })
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" row-key="partnerId" scrollbar-always-on
-      empty-text="这段时间没有检验记录：换个日期看看">
+    <el-table v-loading="loading" :data="list" row-key="partnerId" scrollbar-always-on>
       <el-table-column label="供应商" width="160" fixed="left">
         <template #default="{ row }"><span class="code dim">{{ row.partnerCode }}</span> {{ row.partnerName }}</template>
       </el-table-column>
@@ -97,9 +97,11 @@ defineExpose({ reload: load })
       <el-table-column label="质量扣款" width="120" class-name="num" align="right">
         <template #default="{ row }">{{ row.deductAmount != null ? formatMoney(row.deductAmount) : '—' }}</template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" text="这段时间没有检验记录：换个日期看看" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

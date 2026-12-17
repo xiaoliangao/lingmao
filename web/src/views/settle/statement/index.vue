@@ -12,6 +12,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import CompanySelect from '@/components/doc/CompanySelect.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useLatestRequest } from '@/composables/useLatestRequest'
@@ -57,7 +58,7 @@ const listBatchRef = ref<{ run: (action: BatchAction<StatementRow>) => Promise<v
 const selectedList = ref<StatementRow[]>([])
 const voidDialogVisible = ref(false)
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   normalize: ({ statusTab, companyId, ...rest }) => ({
     ...rest,
     companyId: companyId || undefined,
@@ -159,6 +160,7 @@ const {
   list: pending,
   total: pendingTotal,
   loading: pendingLoading,
+  error: pendingError,
   load: loadPendingPage,
   search: searchPendingPage,
 } = useTable({
@@ -228,8 +230,6 @@ function onPendingBatchDone(result: BatchResult<PendingStatementRow>) {
 
 async function loadPending() {
   await loadPendingPage()
-  const maxPage = Math.max(1, Math.ceil(pendingTotal.value / pendingSize.value))
-  if (pendingPage.value > maxPage) pendingPage.value = maxPage
 }
 
 async function loadPendingMonths() {
@@ -393,7 +393,7 @@ async function createFrom(row: PendingStatementRow) {
         </template>
       </FilterBar>
 
-      <el-table ref="listTableRef" v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText"
+      <el-table ref="listTableRef" v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on
         @selection-change="(rows: StatementRow[]) => (selectedList = rows)"
         @row-click="onListRowClick">
         <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection />
@@ -432,9 +432,10 @@ async function createFrom(row: PendingStatementRow) {
             <StatusTag :tone="STATEMENT_STATUS[(row as StatementRow).status].tone">{{ STATEMENT_STATUS[(row as StatementRow).status].label }}</StatusTag>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
       </el-table>
 
-      <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
+      <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
         :page-sizes="pageSizes" :total="total" />
 
       <BatchBar
@@ -488,7 +489,6 @@ async function createFrom(row: PendingStatementRow) {
         :data="pending"
         :row-key="(r: PendingStatementRow) => `${r.companyId}-${r.partnerId}-${r.month}`"
         scrollbar-always-on
-        :empty-text="pendingEmptyText"
         @selection-change="selectedPending = $event"
       >
         <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection />
@@ -515,9 +515,10 @@ async function createFrom(row: PendingStatementRow) {
             <span v-else class="dim">—</span>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="pendingError" :text="pendingEmptyText" @retry="loadPendingPage" /></template>
       </el-table>
 
-      <el-pagination v-model:current-page="pendingPage" v-model:page-size="pendingSize" class="pagination" layout="total, sizes, prev, pager, next"
+      <el-pagination v-if="!pendingError" v-model:current-page="pendingPage" v-model:page-size="pendingSize" class="pagination" layout="total, sizes, prev, pager, next"
         :page-sizes="pendingPageSizes" :total="pendingTotal" />
 
       <BatchBar

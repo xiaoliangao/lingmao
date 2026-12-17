@@ -13,6 +13,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -45,7 +46,7 @@ const cols = useColumns('samples', [
 const STATUSES: SampleStatus[] = ['DEVELOPING', 'CONVERTED', 'ELIMINATED']
 const STATUS_OPTIONS = [{ label: '全部', value: '' }, ...STATUSES.map((s) => ({ label: SAMPLE_STATUS[s].label, value: s }))]
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   normalize: ({ statusTab, ...rest }) => ({ ...rest, status: statusTab ? [statusTab] : undefined }),
   fetch: sampleApi.page,
   query: {
@@ -194,7 +195,6 @@ function confirmEliminate(reason: string) {
       row-key="id"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
       @row-click="onRowClick"
     >
@@ -233,9 +233,10 @@ function confirmEliminate(reason: string) {
           <StatusTag :tone="SAMPLE_STATUS[(row as SampleRow).status].tone">{{ SAMPLE_STATUS[(row as SampleRow).status].label }}</StatusTag>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
-    <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
+    <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination" layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes" :total="total" />
 
     <BatchBar

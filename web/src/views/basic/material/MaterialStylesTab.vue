@@ -2,6 +2,7 @@
 import { computed } from 'vue'
 import { materialApi } from '@/api/basic'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import ThumbImage from '@/components/ThumbImage.vue'
 import { useTable } from '@/composables/useTable'
 import type { MaterialStyleRow } from '@/types/basic'
@@ -10,7 +11,7 @@ const props = defineProps<{
   materialId: string
 }>()
 
-const { query, page, size, pageSizes, list, total, loading, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: ({ keyword, page, size }) =>
     materialApi.styles(props.materialId, {
       page,
@@ -47,7 +48,6 @@ const emptyText = computed(() =>
       :data="list"
       :row-key="(row: MaterialStyleRow) => `${row.styleId}-${row.packId}`"
       scrollbar-always-on
-      :empty-text="emptyText"
     >
       <el-table-column label="主图" width="68" :show-overflow-tooltip="false">
         <template #default="{ row }">
@@ -76,10 +76,11 @@ const emptyText = computed(() =>
       <el-table-column label="用在几行" width="100" class-name="num" align="right">
         <template #default="{ row }">{{ (row as MaterialStyleRow).usedRows }} 行</template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
-      v-if="total > 0"
+      v-if="!error && total > 0"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

@@ -9,6 +9,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import LineSelect from '@/components/LineSelect.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useDict } from '@/composables/useDict'
 import { useProductLines } from '@/composables/useProductLines'
 import { useTable } from '@/composables/useTable'
@@ -31,7 +32,7 @@ const lines = useProductLines()
 const allowed = computed(() => user.hasPerm('order:price:query') && user.hasPerm('techpack:cost:query'))
 const totals = ref<Omit<OrderMarginPage, 'list' | 'total'> | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, search, load } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, search, load } = useTable({
   fetch: async (params: PageParams & OrderMarginQuery) => {
     const r = await reportApi.orderMargins(params)
     totals.value = r
@@ -90,7 +91,7 @@ const marginClass = (v: number | null) => (v != null && v < 0 ? 'neg' : '')
         </FilterItem>
       </FilterBar>
 
-      <div v-if="totals" class="summary">
+      <div v-if="!error && totals" class="summary">
         <span>{{ rangeText }} 下的 <b class="num">{{ total }}</b> 张单：</span>
         <span>销售额 <b class="num">{{ formatMoney(totals.salesAmount) }}</b></span>
         <span>成本 <b class="num">{{ formatMoney(totals.costAmount) }}</b></span>
@@ -101,7 +102,6 @@ const marginClass = (v: number | null) => (v != null && v < 0 ? 'neg' : '')
       </div>
 
       <el-table v-loading="loading" :data="list" row-key="id" scrollbar-always-on
-        :empty-text="query.keyword || query.productLine ? '没有符合条件的订单' : '这段时间没有审核过的需求订单'"
         @row-click="(row: OrderMarginRow) => router.push(`/orders/${row.id}`)">
         <el-table-column label="订单号" width="150" fixed="left">
           <template #default="{ row }"><span class="code">{{ (row as OrderMarginRow).no }}</span></template>
@@ -145,8 +145,9 @@ const marginClass = (v: number | null) => (v != null && v < 0 ? 'neg' : '')
             </StatusTag>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="error" :text="query.keyword || query.productLine ? '没有符合条件的订单' : '这段时间没有审核过的需求订单'" @retry="load" /></template>
       </el-table>
-      <el-pagination v-model:current-page="page" v-model:page-size="size" class="pagination"
+      <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" class="pagination"
         layout="total, sizes, prev, pager, next" :page-sizes="pageSizes" :total="total" />
     </template>
   </div>

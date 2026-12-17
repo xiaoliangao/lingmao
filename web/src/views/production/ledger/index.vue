@@ -7,6 +7,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useLatestRequest } from '@/composables/useLatestRequest'
@@ -189,7 +190,7 @@ watch(() => route.query.status, (s) => {
         </FilterItem>
       </FilterBar>
       <el-table v-loading="orders.loading" :data="orders.list" row-key="id" row-class-name="clickable" scrollbar-always-on
-        :empty-text="orderEmpty" @row-click="openOrder">
+        @row-click="openOrder">
         <el-table-column label="生产单号" prop="no" width="150" fixed="left" class-name="code" />
         <el-table-column v-if="orderCols.show.kind" label="种类" width="110">
           <template #default="{ row }">{{ PRODUCTION_KIND[(row as LedgerOrderRow).kind].label }}</template>
@@ -230,8 +231,9 @@ watch(() => route.query.status, (s) => {
             <StatusTag :tone="LEDGER_STATUS[(row as LedgerOrderRow).ledgerStatus].tone">{{ LEDGER_STATUS[(row as LedgerOrderRow).ledgerStatus].label }}</StatusTag>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="orders.error" :text="orderEmpty" @retry="orders.load" /></template>
       </el-table>
-      <el-pagination v-model:current-page="orders.page" v-model:page-size="orders.size" class="pagination"
+      <el-pagination v-if="!orders.error" v-model:current-page="orders.page" v-model:page-size="orders.size" class="pagination"
         layout="total, sizes, prev, pager, next" :page-sizes="orders.pageSizes" :total="orders.total" />
     </template>
 
@@ -242,8 +244,7 @@ watch(() => route.query.status, (s) => {
         </FilterItem>
       </FilterBar>
       <el-table v-loading="materials.loading" :data="materials.list" :row-key="(r: LedgerMaterialRow) => `${r.factoryId}-${r.materialSkuId}`"
-        scrollbar-always-on :empty-text="materials.query.keyword || materials.query.factoryId ? '没有符合条件的：清空筛选再看'
-          : '工厂仓里没有料，也没有没核销的单：领料出库到工厂仓以后就有了'">
+        scrollbar-always-on>
         <el-table-column label="加工厂" prop="factoryShortName" width="120" fixed="left" />
         <el-table-column label="物料" min-width="200">
           <template #default="{ row }">
@@ -270,8 +271,10 @@ watch(() => route.query.status, (s) => {
         <el-table-column v-if="matCols.show.orders" label="涉及几张单" width="110" align="right">
           <template #default="{ row }">{{ row.orderCount ? `${row.orderCount} 张` : '—' }}</template>
         </el-table-column>
+        <template #empty><TableEmpty :error="materials.error" :text="materials.query.keyword || materials.query.factoryId ? '没有符合条件的：清空筛选再看'
+          : '工厂仓里没有料，也没有没核销的单：领料出库到工厂仓以后就有了'" @retry="materials.load" /></template>
       </el-table>
-      <el-pagination v-model:current-page="materials.page" v-model:page-size="materials.size" class="pagination"
+      <el-pagination v-if="!materials.error" v-model:current-page="materials.page" v-model:page-size="materials.size" class="pagination"
         layout="total, sizes, prev, pager, next" :page-sizes="materials.pageSizes" :total="materials.total" />
     </template>
   </div>

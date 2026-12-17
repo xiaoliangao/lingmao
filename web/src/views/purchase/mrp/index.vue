@@ -9,6 +9,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import QtyProgress from '@/components/doc/QtyProgress.vue'
 import { useColumns } from '@/composables/useColumns'
@@ -49,7 +50,7 @@ const cols = useColumns('mrp', [
 const dateRange = ref<[string, string] | null>(null)
 const creatorName = ref<string | null>(null)
 
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   normalize: (query) => statusQuery(query),
   fetch: mrpApi.page,
   query: {
@@ -203,7 +204,7 @@ async function createCalc() {
       </template>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on :empty-text="emptyText" @row-click="openRow">
+    <el-table v-loading="loading" :data="list" row-key="id" row-class-name="clickable" scrollbar-always-on @row-click="openRow">
       <el-table-column label="单号" prop="no" width="140" fixed="left" class-name="code" />
       <el-table-column v-if="cols.show.productLine" label="品类线" width="80">
         <template #default="{ row }">{{ lines.labelOf(row.productLine) }}</template>
@@ -238,9 +239,11 @@ async function createCalc() {
           <div v-if="row.nextCalcId"><router-link :to="`/mrp/${row.nextCalcId}`" class="next code" @click.stop>→ {{ row.nextCalcNo }}</router-link></div>
         </template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

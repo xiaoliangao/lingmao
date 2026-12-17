@@ -7,6 +7,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useTable } from '@/composables/useTable'
 import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -15,7 +16,7 @@ import { STATUS_OPTIONS, confirmRemove, orNull, statusParam, toggleStatus, type 
 
 /** 基础 › 颜色（RFC 003 §5.2）：编码 2-3 位，进 SKU 码，建好不改；名称、色系、色块能改 */
 const families = useDict('color_family')
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: ({ status, ...rest }) => colorApi.page({ ...rest, status: statusParam(status) }),
   query: { keyword: '', status: '' as StatusFilter, family: '' },
 })
@@ -100,7 +101,7 @@ async function remove(row: Color) {
     </template>
   </FilterBar>
 
-  <el-table v-loading="loading" :data="list" :empty-text="filtered() ? '没有符合条件的颜色' : '还没有颜色，新增一个，或者导入物料时自动建'">
+  <el-table v-loading="loading" :data="list">
     <el-table-column label="" width="72">
       <template #default="{ row }">
         <span class="swatch" :style="{ background: row.hex ?? undefined }" :class="{ blank: !row.hex }" />
@@ -135,9 +136,11 @@ async function remove(row: Color) {
         <el-button v-perm="'basic:basics:remove'" link type="danger" @click="remove(row as Color)">删除</el-button>
       </template>
     </el-table-column>
+    <template #empty><TableEmpty :error="error" :text="filtered() ? '没有符合条件的颜色' : '还没有颜色，新增一个，或者导入物料时自动建'" @retry="load" /></template>
   </el-table>
 
   <el-pagination
+    v-if="!error"
     v-model:current-page="page"
     v-model:page-size="size"
     class="pagination"

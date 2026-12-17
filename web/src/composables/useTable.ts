@@ -28,17 +28,22 @@ export interface UseTableOptions<Row, Q extends object, P extends object = Parti
 /**
  * 列表页的查询、分页、加载状态、导出。页面里这样用：
  *
- *   const { query, page, size, pageSizes, list, total, loading, search, reset, exporting, exportFile } = useTable({
+ *   const { query, page, size, pageSizes, list, total, loading, error, load, search, reset, exporting, exportFile } = useTable({
  *     fetch: supplierApi.page,
  *     query: { keyword: '', status: undefined as string | undefined },
  *     exportUrl: '/api/suppliers/export',
  *   })
  *
  *   <FilterBar @search="search" @reset="reset">…v-model="query.keyword"…</FilterBar>
- *   <el-table v-loading="loading" :data="list">…</el-table>
- *   <el-pagination v-model:current-page="page" v-model:page-size="size" :page-sizes="pageSizes" :total="total"
+ *   <el-table v-loading="loading" :data="list">
+ *     …
+ *     <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
+ *   </el-table>
+ *   <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" :page-sizes="pageSizes" :total="total"
  *                  class="pagination" layout="total, sizes, prev, pager, next" />
  *
+ * 失败时会清空 list、total 和导出快照，但保留页码与每页条数；el-pagination 要加 v-if="!error"，
+ * 避免 total 变 0 时 Element Plus 自动把页码拉回 1 并多发一次请求（error 只在成功时清除）。
  * el-pagination 上不要再写 @change：翻页、改条数由这里的 watch 去查，再写一个就查两次
  */
 export function useTable<Row, Q extends object, P extends object = Partial<Q>>(options: UseTableOptions<Row, Q, P>) {
@@ -71,9 +76,19 @@ export function useTable<Row, Q extends object, P extends object = Partial<Q>>(o
       total.value = result.total
       shownParams = structuredClone(params)
       error.value = null
+      const maxPage = Math.max(1, Math.ceil(result.total / size.value))
+      if (page.value > maxPage) {
+        page.value = maxPage
+        return
+      }
     } catch (e) {
       if (axios.isCancel(e) || !read.current()) return
-      if (current === seq) error.value = e instanceof Error ? e.message : '查询失败，请重试'
+      if (current === seq) {
+        list.value = []
+        total.value = 0
+        shownParams = null
+        error.value = e instanceof Error && e.message ? e.message : '查询失败，请重试'
+      }
       if (!(e instanceof ApiError)) throw e
     } finally {
       if (current === seq) loading.value = false

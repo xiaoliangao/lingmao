@@ -15,6 +15,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import DictSelect from '@/components/DictSelect.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import BatchBar from '@/components/BatchBar.vue'
 import ImportDialog from '@/components/ImportDialog.vue'
 import type { BatchAction } from '@/components/batchBar'
@@ -45,7 +46,7 @@ const STATUS_OPTIONS = [
 
 const pickPackDraft = (value: unknown): boolean | undefined => (value === 'true' || value === '1' ? true : undefined)
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: ({ status, techPackStatus, designerId, packDraft, ...rest }) =>
     ({ ...rest, status: status || undefined, techPackStatus: techPackStatus || undefined, designerId: designerId ?? undefined, packDraft: packDraft ? true : undefined }),
   fetch: styleApi.page,
@@ -290,7 +291,7 @@ async function exportSkuPrices() {
           </span>
         </span>
       </button>
-      <p v-if="!loading && !list.length" class="empty">{{ emptyText }}</p>
+      <p v-if="!list.length && (error || !loading)" class="empty"><TableEmpty :error="error" :text="emptyText" @retry="load" /></p>
     </div>
 
     <el-table
@@ -300,7 +301,6 @@ async function exportSkuPrices() {
       :data="list"
       row-key="id"
       row-class-name="clickable"
-      :empty-text="emptyText"
       @selection-change="selected = $event"
       @row-click="onRowClick"
     >
@@ -351,9 +351,11 @@ async function exportSkuPrices() {
       <el-table-column label="更新时间" width="124" class-name="num">
         <template #default="{ row }">{{ formatDate(row.updateTime) }}</template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

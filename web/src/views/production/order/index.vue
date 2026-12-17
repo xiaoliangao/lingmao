@@ -14,6 +14,7 @@ import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import PageHeader from '@/components/PageHeader.vue'
 import SupplierSelect from '@/components/SupplierSelect.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import UserSelect from '@/components/UserSelect.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
@@ -95,7 +96,7 @@ function statusParams(tab: TabKey): Pick<ProductionQuery, 'status' | 'returned'>
   return tab ? { status: [tab] } : {}
 }
 
-const { query, page, size, pageSizes, list, total, loading, load, search, exporting, exportFile, exportSelected } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search, exporting, exportFile, exportSelected } = useTable({
   normalize: ({ tabKey, ...rest }) => ({ ...rest, kind, ...statusParams(tabKey ?? '') }),
   fetch: (params) => {
     const { status: _status, returned: _returned, page: _page, size: _size, ...countsQuery } = params
@@ -286,11 +287,13 @@ const exportPicked = () => exportSelected(selected.value.map((r) => r.id))
       :rows="list"
       :loading="loading"
       :columns="cols"
-      :empty-text="emptyText"
       @selection-change="selected = $event"
-    />
+    >
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
+    </ProductionTable>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

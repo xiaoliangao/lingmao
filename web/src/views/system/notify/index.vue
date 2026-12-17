@@ -4,6 +4,7 @@ import { ElMessage, ElMessageBox } from 'element-plus'
 import { notifyApi } from '@/api/notify'
 import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useLatestRequest } from '@/composables/useLatestRequest'
 import { useTable } from '@/composables/useTable'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
@@ -267,7 +268,7 @@ async function test() {
 }
 
 const failedOnly = ref(false)
-const { query, page, size, pageSizes, list, total, loading, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: notifyApi.messages,
   query: { failed: undefined as boolean | undefined },
 })
@@ -448,8 +449,7 @@ function errorText(row: NotifyMessageRow) {
         />
         <el-button class="refresh" icon="Refresh" :loading="loading" @click="refresh">刷新</el-button>
       </div>
-      <el-table v-loading="loading" :data="list" scrollbar-always-on
-        :empty-text="failedOnly ? '没有发失败的消息' : '还没发过消息：钉钉配好、有单据要审、审过、被驳回，或者每天早上有预警时才发'">
+      <el-table v-loading="loading" :data="list" scrollbar-always-on>
         <el-table-column label="时间" width="150">
           <template #default="{ row }">{{ formatDateTime(row.createdAt) }}</template>
         </el-table-column>
@@ -470,8 +470,9 @@ function errorText(row: NotifyMessageRow) {
               :loading="retrying === row.id" :disabled="retrying !== null && retrying !== row.id" @click="retry(row as NotifyMessageRow)">重发</el-button>
           </template>
         </el-table-column>
+        <template #empty><TableEmpty :error="error" :text="failedOnly ? '没有发失败的消息' : '还没发过消息：钉钉配好、有单据要审、审过、被驳回，或者每天早上有预警时才发'" @retry="load" /></template>
       </el-table>
-      <el-pagination v-model:current-page="page" v-model:page-size="size" :page-sizes="pageSizes" :total="total"
+      <el-pagination v-if="!error" v-model:current-page="page" v-model:page-size="size" :page-sizes="pageSizes" :total="total"
         class="pagination" layout="total, sizes, prev, pager, next" />
     </div>
   </div>

@@ -11,6 +11,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import LineSelect from '@/components/LineSelect.vue'
 import { useProductLines } from '@/composables/useProductLines'
 import PageHeader from '@/components/PageHeader.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { useColumns } from '@/composables/useColumns'
 import { useDict } from '@/composables/useDict'
 import { useTable } from '@/composables/useTable'
@@ -43,7 +44,7 @@ const cols = useColumns('costing', [
 // 几条品类线的人能按线筛（PRD §3.2；走查 T-120e64：这页原来漏了）
 const lines = useProductLines()
 const multiLine = lines.multi
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: styleCostApi.page,
   query: {
     keyword: '',
@@ -133,7 +134,6 @@ function openCostTab(row: StyleCostRow) {
       row-key="styleId"
       row-class-name="clickable"
       scrollbar-always-on
-      :empty-text="query.keyword || query.categoryId || query.productLine || query.brand || query.year || query.season ? '没有符合条件的款式：换个条件，或者清空筛选' : '还没有生效的资料包：资料包生效后，这里按款列出单件成本'"
       @row-click="openCostTab"
     >
       <el-table-column label="款号" width="220" fixed="left">
@@ -176,9 +176,11 @@ function openCostTab(row: StyleCostRow) {
       <el-table-column v-if="cols.show.ratio" label="倍率" width="96" class-name="num" align="right">
         <template #default="{ row }">{{ row.ratio == null ? '—' : `${row.ratio}x` }}</template>
       </el-table-column>
+      <template #empty><TableEmpty :error="error" :text="query.keyword || query.categoryId || query.productLine || query.brand || query.year || query.season ? '没有符合条件的款式：换个条件，或者清空筛选' : '还没有生效的资料包：资料包生效后，这里按款列出单件成本'" @retry="load" /></template>
     </el-table>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"

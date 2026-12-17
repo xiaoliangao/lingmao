@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { isComposing } from '@/utils/ime'
 import ThumbImage from '@/components/ThumbImage.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { computed, ref, shallowRef, watch } from 'vue'
 import { categoryApi, materialApi, materialCategoryApi } from '@/api/basic'
 import { styleApi } from '@/api/style'
@@ -81,7 +82,7 @@ const source = computed(() => SOURCES[props.kind])
 const units = useDict('unit')
 const seasons = useDict('season')
 const groups = shallowRef<TreeNode[]>([])
-const { query, page, size, list, total, loading, search, cancel } = useTable({
+const { query, page, size, list, total, loading, error, load, search, cancel } = useTable({
   fetch: (params): Promise<PageResult<PickRow>> => source.value.fetch({ ...props.params, ...params }),
   query: { keyword: '', categoryId: undefined as string | undefined },
   immediate: false,
@@ -186,7 +187,7 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
       </button>
     </div>
 
-    <el-table v-loading="loading" :data="list" :row-key="rowKey" max-height="480" class="dpk-table" :row-class-name="rowClass" :empty-text="emptyText" @row-click="toggle">
+    <el-table v-loading="loading" :data="list" :row-key="rowKey" max-height="480" class="dpk-table" :row-class-name="rowClass" @row-click="toggle">
       <el-table-column width="44">
         <template v-if="!single" #header>
           <el-checkbox :model-value="allOn" :indeterminate="someOn && !allOn" :disabled="!free.length" aria-label="勾选这一页全部" @change="toggleAll" />
@@ -302,8 +303,9 @@ watch(() => props.kind, () => { if (visible.value) void onOpen() })
           <template #default="{ row }">{{ row.tagPrice == null ? '—' : formatPrice(row.tagPrice) }}</template>
         </el-table-column>
       </template>
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
     </el-table>
-    <el-pagination v-model:current-page="page" :page-size="size" :total="total" layout="total, prev, pager, next" size="small" class="pagination" />
+    <el-pagination v-if="!error" v-model:current-page="page" :page-size="size" :total="total" layout="total, prev, pager, next" size="small" class="pagination" />
 
     <template #footer>
       <div class="dpk-foot">

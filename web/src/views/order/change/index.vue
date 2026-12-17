@@ -14,6 +14,7 @@ import FilterItem from '@/components/FilterItem.vue'
 import LineSelect from '@/components/LineSelect.vue'
 import { useProductLines } from '@/composables/useProductLines'
 import PageHeader from '@/components/PageHeader.vue'
+import TableEmpty from '@/components/TableEmpty.vue'
 import { runDocAction } from '@/components/doc/docUtils'
 import { useColumns } from '@/composables/useColumns'
 import { useTable } from '@/composables/useTable'
@@ -58,7 +59,7 @@ async function loadCounts(params: Omit<OrderChangeQuery, 'status' | 'rejected'>)
 // 几条品类线的人能按线筛（PRD §3.2；走查 T-120e64：这页原来漏了）
 const lines = useProductLines()
 const multiLine = lines.multi
-const { query, page, size, pageSizes, list, total, loading, load, search } = useTable({
+const { query, page, size, pageSizes, list, total, loading, error, load, search } = useTable({
   fetch: ({ tabKey, ...rest }) => {
     void loadCounts(rest)
     const draft = tabKey === 'REJECTED' || tabKey === 'DRAFT'
@@ -229,13 +230,15 @@ function confirmReject(reason: string) {
       :rows="list"
       :loading="loading"
       :columns="cols"
-      :empty-text="emptyText"
       selectable
       @selection-change="selected = $event"
       @act="quickAct"
-    />
+    >
+      <template #empty><TableEmpty :error="error" :text="emptyText" @retry="load" /></template>
+    </ChangeTable>
 
     <el-pagination
+      v-if="!error"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"
