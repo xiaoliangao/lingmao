@@ -363,7 +363,9 @@ def main():
                             'connection pool closed while an actual housekeeping query and stream were still active')
                     require(any(kind == 'Lock' and 'DELETE FROM sys_login_session' in query
                                 for _, kind, _, query in active_queries(db, database)), 'housekeeping was interrupted before its drain window')
-                    pool_pids = [row[0] for row in db.execute('SELECT pid FROM pg_stat_activity WHERE datname=%s AND pid NOT IN (%s,%s)',
+                    # 只算客户端连接：刚灌了 18 万行导出数据，autovacuum 进程也挂在这个库上，它不随应用退出
+                    pool_pids = [row[0] for row in db.execute("SELECT pid FROM pg_stat_activity WHERE datname=%s "
+                                                             "AND backend_type='client backend' AND pid NOT IN (%s,%s)",
                                 (database, db.info.backend_pid, blocker.info.backend_pid)).fetchall()]
                     require(bool(pool_pids), 'no real application JDBC sessions were observed during drain')
                     blocker.execute('SELECT pg_advisory_unlock(%s)', (housekeeping_lock,))
@@ -383,8 +385,9 @@ def main():
                             'SIGTERM truncated or changed the actual XLSX response')
                 process.wait(timeout=35)
                 closed_in_order(logfile)
-                require(db.execute('SELECT count(*) FROM pg_stat_activity WHERE pid=ANY(%s)', (pool_pids,)).fetchone()[0] == 0,
-                        'application JDBC sessions remained after process termination')
+                # 连接池关了、进程退了以后，PostgreSQL 回收对应的后端进程还要一小会儿
+                eventually(lambda: db.execute('SELECT count(*) FROM pg_stat_activity WHERE pid=ANY(%s)', (pool_pids,)).fetchone()[0] == 0,
+                           5, 'application JDBC sessions remained after process termination')
                 record({'name': 'real-SIGTERM-XLSX-and-housekeeping-drain', 'passed': True,
                                           'rows': export_rows, 'bytes': actual_size, 'sha256': expected_hash,
                                           'socketBlockedInJvm': True, 'housekeepingSqlBlocked': True})
