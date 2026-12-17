@@ -23,6 +23,7 @@ import static org.assertj.core.api.Assertions.tuple;
 class StatementComparerTest {
 
     private static final LocalDate END = LocalDate.of(2026, 10, 31);
+    private static final LocalDate ISSUE_DATE = LocalDate.of(2026, 12, 10);
 
     /**
      * 标题行在表头上面、表头带单位、"纽扣"不是扣款、写了"退货"的正数记负数、扣款行、合计行跳过、
@@ -209,8 +210,11 @@ class StatementComparerTest {
         assertThat(columns.theirGoods()).isEqualByComparingTo("100");
         assertThat(columns.theirDeduct()).isEqualByComparingTo("20");
         assertThat(columns.rows()).allSatisfy(r -> assertThat(r.hint()).isNull());
-        // 否定的是前一次：另一句明确写了退货，仍然要认。
-        assertThat(sheetRow(null, "本批无退货；上批退货", 100, null).getFirst().amount()).isEqualByComparingTo("-100");
+        // issue #30：同一类词有否定又有肯定，保留原金额并请人核实。
+        assertThat(sheetRow(null, "本批无退货；上批退货", 100, null)).singleElement().satisfies(r -> {
+            assertThat(r.amount()).isEqualByComparingTo("100");
+            assertThat(r.hint()).contains("退货", "看不出", "请核实");
+        });
     }
 
     @Test
@@ -261,6 +265,295 @@ class StatementComparerTest {
             row(sh, 1, "RK001", END.toString(), 10, amount, type, note, deduction);
             return TheirSheetReader.read(wb, END).rows();
         }
+    }
+
+    @Test
+    void issue30_requiredFourNegations_keepGoods100Deduction0Diff0MatchWithoutHint() throws Exception {
+        for (String note : List.of("未发生退货", "无任何退货", "不涉及扣款", "未产生扣款")) {
+            assertIssue30Negated(note);
+        }
+    }
+
+    @Test
+    void issue30_fillersConjunctionsAssumptionsAndAbsentSuffixes_areNegatedWithoutHint() throws Exception {
+        for (String note : List.of("本批不扣款", "无退货", "没有发生过退货", "本批次未出现任何退货", "暂无退货",
+                "尚未产生扣款", "无需进行退货处理", "不存在扣款", "未见退货", "不予扣款", "无退货、扣款",
+                "不涉及退货及扣款", "如有退货另行结算", "退货：无", "退货0件", "扣款为0", "扣款：0.00元", "退货情况：暂无",
+                "无退货/扣款", "无退货以及扣款", "无退货和扣款", "无退货与扣款", "无退货或扣款",
+                "如果需要退货", "假如发生扣款", "倘若退货", "万一退货", "一旦退货", "若有扣款",
+                "勿办理退货", "莫申请扣款", "毋安排退货", "退货数量是00.00PCS", "扣款费用：是：零元",
+                "退货记录：没有", "退货事项为否", "退货：未发生", "退货〇次", "退货0KG", "退货0千克", "无 退货、扣款", "豁免扣款")) {
+            assertIssue30Negated(note);
+        }
+    }
+
+    private static void assertIssue30Negated(String note) throws Exception {
+        var c = StatementComparer.compare(issue30Sheet("RK001", 100, "面料", note), List.of(issue31Ours(false).getFirst()));
+        assertThat(c.theirGoods()).as("issue #30 否定保留货款：%s", note).isEqualByComparingTo("100");
+        assertThat(c.theirDeduct()).as("issue #30 否定不记扣款：%s", note).isZero();
+        assertThat(c.theirTotal()).as("issue #30 对方合计：%s", note).isEqualByComparingTo("100");
+        assertThat(c.rows()).as("issue #30 否定正常配对：%s", note).singleElement().satisfies(r -> {
+            assertThat(r.outcome()).as(note).isEqualTo(Outcome.MATCH);
+            assertThat(r.diffAmount()).as(note).isZero();
+            assertThat(r.hint()).as(note).isNull();
+        });
+    }
+
+    @Test
+    void issue30_unclearWording_keepsOriginalGoodsAndNamesActualKeywordForVerification() throws Exception {
+        for (String note : List.of("未付款退货", "没有任何形式的扣款", "退货补发", "扣款冲回", "取消扣款", "本批无退货；上批退货",
+                "是否退货：是", "退还扣款", "扣款返还", "扣款冲销", "扣款红冲", "扣款撤销", "扣款撤回", "放弃扣款", "扣款豁免",
+                "退货重发", "退货补货", "退货补送", "退货换货", "退货再发", "未付款退料", "取消罚款", "本批无扣款；上批扣款",
+                "是否（退货）", "无：退货")) {
+            String word = note.contains("退货") ? "退货" : note.contains("退料") ? "退料" : note.contains("罚款") ? "罚款" : "扣款";
+            var c = StatementComparer.compare(issue30Sheet("RK001", 100, "面料", note), List.of(issue31Ours(false).getFirst()));
+            assertThat(c.theirGoods()).as("issue #30 看不出保留原金额：%s", note).isEqualByComparingTo("100");
+            assertThat(c.theirDeduct()).as("issue #30 看不出不记扣款：%s", note).isZero();
+            assertThat(c.rows()).as(note).singleElement().satisfies(r -> {
+                assertThat(r.outcome()).isEqualTo(Outcome.MATCH);
+                assertThat(r.diffAmount()).isZero();
+                assertThat(r.hint()).as("issue #30 看不出提示实际关键词：%s", note).contains("第 2 行", "「" + word + "」", "看不出", "请核实");
+            });
+        }
+    }
+
+    @Test
+    void issue30_realReturnsDeductionsAndMaterialNames_stillChangeAmountsWithInferenceHints() throws Exception {
+        for (String note : List.of("退货", "不良品退货", "不良退货", "无纺布退货", "次品退回", "不织布退货", "不锈钢退货",
+                "不干胶退货", "无缝退货", "无痕退货", "无尘退货", "无菌退货", "无甲醛退货", "无荧光退货", "无袖退货",
+                "无领退货", "无弹退货", "无骨退货", "无钢圈退货", "非标退货", "免烫退货", "免熨退货")) {
+            var parsed = issue30Sheet("RK001", 100, "面料", note);
+            assertThat(parsed).as("issue #30 真实退货及实物词：%s", note).singleElement().satisfies(r -> {
+                assertThat(r.amount()).isEqualByComparingTo("-100");
+                assertThat(r.qty()).isEqualByComparingTo("-10");
+                assertThat(r.deduct()).isFalse();
+                assertThat(r.hint()).contains("记成了退货", "请核实").doesNotContain("看不出");
+            });
+            assertThat(StatementComparer.compare(parsed, List.of()).theirGoods()).as(note).isEqualByComparingTo("-100");
+        }
+        for (String note : List.of("扣款", "质量扣款", "扣款0.5元")) {
+            var c = StatementComparer.compare(issue30Sheet("RK001", 100, "面料", note), List.of());
+            assertThat(c.theirGoods()).as("issue #30 明确扣款：%s", note).isZero();
+            assertThat(c.theirDeduct()).as(note).isEqualByComparingTo("100");
+            assertThat(c.rows()).singleElement().satisfies(r -> assertThat(r.hint()).contains("记成了扣款", "请核实").doesNotContain("看不出"));
+        }
+        var documentNo = StatementComparer.compare(issue30Sheet("退货单001", 100, "面料"), List.of());
+        assertThat(documentNo.theirGoods()).as("issue #30 单号列的退货仍成立").isEqualByComparingTo("-100");
+        assertThat(documentNo.rows().getFirst().hint()).contains("「退货」", "记成了退货");
+    }
+
+    @Test
+    void issue30_fieldAndSentenceBoundaries_preventNegationLeakingIntoAnotherCellOrSentence() throws Exception {
+        for (List<TheirRow> parsed : List.of(issue30Sheet("RK001", 100, "面料", "无", "退货"),
+                issue30Sheet("RK001", 100, "无", "退货"), issue30Sheet("退货单001", 100, "无"),
+                issue30Sheet("RK001", 100, "面料", "无\n退货"), issue30Sheet("RK001", 100, "面料", "无，退货"),
+                issue30Sheet("RK001", 100, "面料", "无,退货"), issue30Sheet("RK001", 100, "面料", "无。退货"),
+                issue30Sheet("RK001", 100, "面料", "无;退货"), issue30Sheet("RK001", 100, "面料", "无！退货"),
+                issue30Sheet("RK001", 100, "面料", "无!退货"), issue30Sheet("RK001", 100, "面料", "无？退货"),
+                issue30Sheet("RK001", 100, "面料", "无?退货"))) {
+            assertThat(parsed).as("issue #30 不跨格、不跨句否定").singleElement().satisfies(r -> {
+                assertThat(r.amount()).isEqualByComparingTo("-100");
+                assertThat(r.hint()).contains("记成了退货").doesNotContain("看不出");
+            });
+            assertThat(StatementComparer.compare(parsed, List.of()).theirGoods()).isEqualByComparingTo("-100");
+        }
+    }
+
+    @Test
+    void issue30_unclearHintsCombine_andAlreadyNegativeOrDeductionRowsDoNotGetReturnWarnings() throws Exception {
+        var both = StatementComparer.compare(issue30Sheet("RK001", 100, "面料", "未付款退货；扣款冲回"), List.of());
+        assertThat(both.theirGoods()).isEqualByComparingTo("100");
+        assertThat(both.theirDeduct()).isZero();
+        assertThat(both.rows().getFirst().hint()).isEqualTo("对方第 2 行摘要、备注里提到「扣款」，看不出是不是扣款，没按扣款算，请核实；"
+                + "对方第 2 行摘要、备注里提到「退货」，看不出是不是退货，按原金额记了，请核实");
+        var negative = StatementComparer.compare(issue30Sheet("RK001", -100, "面料", "未付款退货"), List.of());
+        assertThat(negative.theirGoods()).isEqualByComparingTo("-100");
+        assertThat(negative.rows().getFirst().hint()).isNull();
+        assertThat(negative.rows().getFirst().their().qty()).isEqualByComparingTo("-10");
+        var deducted = StatementComparer.compare(issue30Sheet("RK001", 100, "扣款", "退货补发"), List.of());
+        assertThat(deducted.theirDeduct()).isEqualByComparingTo("100");
+        assertThat(deducted.rows().getFirst().hint()).contains("记成了扣款").doesNotContain("看不出");
+        var explicit = StatementComparer.compare(sheetRow("货款", "取消扣款；退货补发", 100, 20), List.of());
+        assertThat(explicit.theirGoods()).isEqualByComparingTo("100");
+        assertThat(explicit.theirDeduct()).isEqualByComparingTo("20");
+        assertThat(explicit.rows()).allSatisfy(r -> assertThat(r.hint()).isNull());
+    }
+
+    @Test
+    void issue30_review_commonReasonsAreAffirmative_andStillChangeReturnOrDeductionAmounts() throws Exception {
+        for (String note : List.of("质量不合格退货", "规格不符退货", "颜色不对色退货", "不达标退货", "免费退货", "不含税退货",
+                "交货不及时扣款", "未按时交货扣款", "不合格扣款", "不合格品退回", "未达标退货", "不一致退货", "不匹配退货",
+                "不对版退货", "未按期交货扣款", "未及时交货扣款", "未税退货", "免检退货", "免税退货")) {
+            boolean deduct = note.contains("扣款");
+            var c = StatementComparer.compare(issue30Sheet("RK001", 100, "面料", note), List.of());
+            assertThat(c.theirGoods()).as("issue #30 复审：原因词不否定业务，货款：%s", note).isEqualByComparingTo(deduct ? "0" : "-100");
+            assertThat(c.theirDeduct()).as("issue #30 复审：原因词不否定业务，扣款：%s", note).isEqualByComparingTo(deduct ? "100" : "0");
+            assertThat(c.rows()).singleElement().satisfies(r -> {
+                assertThat(r.their().deduct()).as(note).isEqualTo(deduct);
+                assertThat(r.hint()).as(note).contains("记成了" + (deduct ? "扣款" : "退货"), "请核实").doesNotContain("看不出");
+            });
+        }
+    }
+
+    @Test
+    void issue30_review_classificationFillersAreNegated_beforeCheckingReasonExceptions() throws Exception {
+        for (String note : List.of("不是退货", "不属于退货", "不按退货处理", "未按退货处理", "不作为扣款", "不视为退货",
+                "不属退货", "不为退货", "不当作退货", "不按照退货处理")) {
+            assertIssue30Negated(note);
+        }
+    }
+
+    @Test
+    void issue30_review_inabilityAndUnfulfilledRequirementsRemainUnclear() throws Exception {
+        for (String note : List.of("无法退货", "未按约定退货", "未按要求退货")) {
+            var c = StatementComparer.compare(issue30Sheet("RK001", 100, "面料", note), List.of(issue31Ours(false).getFirst()));
+            assertThat(c.theirGoods()).as("issue #30 复审：不能把否定业务的用语加入原因词：%s", note).isEqualByComparingTo("100");
+            assertThat(c.theirDeduct()).as(note).isZero();
+            assertThat(c.rows()).singleElement().satisfies(r -> {
+                assertThat(r.outcome()).as(note).isEqualTo(Outcome.MATCH);
+                assertThat(r.hint()).as(note).contains("「退货」", "看不出", "请核实");
+            });
+        }
+    }
+
+    /** issue #30 的原始复现格式：同单号、同采购单号、同日 10 件 100 元，无类型列、无扣款列。 */
+    private static List<TheirRow> issue30Sheet(String no, int amount, String summary, String... notes) throws Exception {
+        try (var wb = new XSSFWorkbook()) {
+            var sh = wb.createSheet();
+            row(sh, 0, "单号", "采购单号", "日期", "数量", "金额", "摘要");
+            row(sh, 1, no, "CG001", ISSUE_DATE.toString(), 10, amount, summary);
+            for (int i = 0; i < notes.length; i++) {
+                sh.getRow(0).createCell(6 + i).setCellValue("备注" + (i + 1));
+                sh.getRow(1).createCell(6 + i).setCellValue(notes[i]);
+            }
+            return TheirSheetReader.read(wb, ISSUE_DATE).rows();
+        }
+    }
+
+    @Test
+    void issue31_addingOtherOrderDoesNotChangeAmbiguity_forOrderColumnOrDocumentNo() throws Exception {
+        for (boolean orderInNo : List.of(false, true)) {
+            var theirs = issue31Sheet(orderInNo ? "CG001" : "SH900", orderInNo ? null : "CG001", 10, 150);
+            var before = StatementComparer.compare(theirs, issue31Ours(false));
+            var after = StatementComparer.compare(theirs, issue31Ours(true));
+            Row beforeRow = before.rows().stream().filter(r -> r.their() != null).findFirst().orElseThrow();
+            Row afterRow = after.rows().stream().filter(r -> r.their() != null).findFirst().orElseThrow();
+            assertThat(afterRow).as("issue #31 增删 CG002 不影响 CG001 的待核对状态，单号列=%s", orderInNo).isEqualTo(beforeRow);
+            assertThat(afterRow.outcome()).isEqualTo(Outcome.THEIRS_ONLY);
+            assertThat(afterRow.ours()).isNull();
+            assertThat(afterRow.hint()).contains("CG001", "RK001", "RK002", "没自动配").doesNotContain("RK003");
+            assertThat(after.rows()).filteredOn(r -> r.ours() != null && "RK003".equals(r.ours().no())).singleElement().satisfies(r -> {
+                assertThat(r.outcome()).isEqualTo(Outcome.OURS_ONLY);
+                assertThat(r.hint()).isNull();
+            });
+        }
+    }
+
+    @Test
+    void issue31_shuffleBothSidesFiftyTimes_preservesPairsOutcomesDiffsAndAmbiguityHints() throws Exception {
+        for (boolean orderInNo : List.of(false, true)) {
+            var theirs = new java.util.ArrayList<>(issue31Sheet(orderInNo ? "CG001" : "SH900", orderInNo ? null : "CG001", 10, 150));
+            // 第二条对方单据不参与日期窗口，保证打乱对方行序也确实发生了变化。
+            theirs.add(their(3, "UNRELATED", ISSUE_DATE.minusDays(10), "3", "30", false));
+            var ours = new java.util.ArrayList<>(issue31Ours(true));
+            var expected = StatementComparer.compare(theirs, ours);
+            var random = new java.util.Random(31);
+            for (int i = 0; i < 50; i++) {
+                java.util.Collections.shuffle(theirs, random);
+                java.util.Collections.shuffle(ours, random);
+                var actual = StatementComparer.compare(theirs, ours);
+                assertThat(signatures(actual)).as("issue #31 双边打乱第 %s 次，单号列=%s", i, orderInNo).containsExactlyElementsOf(signatures(expected));
+                assertThat(actual.rows()).extracting(Row::hint).containsExactlyElementsOf(expected.rows().stream().map(Row::hint).toList());
+            }
+        }
+    }
+
+    @Test
+    void issue31_exactDocumentAndDeliveryNumbersStillWin_overConflictingOrderColumn() throws Exception {
+        for (String no : List.of("RK003", "DEL003")) {
+            var ours = issue31Ours(true);
+            ours.getLast().setDeliveryNo("DEL003");
+            var c = StatementComparer.compare(issue31Sheet(no, "CG001", 10, 150), ours);
+            assertThat(c.rows()).filteredOn(r -> r.their() != null).singleElement().satisfies(r -> {
+                assertThat(r.outcome()).as("issue #31 精确单号优先：%s", no).isEqualTo(Outcome.MATCH);
+                assertThat(r.ours().no()).isEqualTo("RK003");
+                assertThat(r.hint()).isNull();
+            });
+        }
+    }
+
+    @Test
+    void issue31_missingOrUnknownOrder_keepsDateQuantityAndAmountFallbacks() throws Exception {
+        for (String orderNo : new String[]{null, "SUPPLIER-UNKNOWN"}) {
+            for (int qty : List.of(10, 15)) {
+                var c = StatementComparer.compare(issue31Sheet("SH900", orderNo, qty, 150), issue31Ours(true));
+                assertThat(c.rows()).filteredOn(r -> r.their() != null).singleElement().satisfies(r -> {
+                    assertThat(r.ours().no()).as("issue #31 未填或我方没有的采购单仍可按日期数量/金额配：%s，数量 %s", orderNo, qty).isEqualTo("RK003");
+                    assertThat(r.outcome()).isEqualTo(qty == 10 ? Outcome.MATCH : Outcome.DIFF);
+                    assertThat(r.hint()).isNull();
+                });
+            }
+        }
+    }
+
+    @Test
+    void issue31_allRecognizedOrdersAcrossDocumentLinesParticipate_afterNormalization() throws Exception {
+        try (var wb = new XSSFWorkbook()) {
+            var sh = wb.createSheet();
+            row(sh, 0, "单号", "采购单号", "日期", "数量", "金额");
+            row(sh, 1, "SH900", "SUPPLIER-UNKNOWN", ISSUE_DATE.toString(), 3, 30);
+            row(sh, 2, "SH900", "cg-001", ISSUE_DATE.toString(), 3, 30);
+            row(sh, 3, "SH900", "cg_002", ISSUE_DATE.toString(), 4, 40);
+            var ours = issue31Ours(true);
+            ours.getFirst().setQty(new BigDecimal("20"));
+            ours.get(1).setQty(new BigDecimal("20"));
+            ours.getLast().setAmount(new BigDecimal("100"));
+            ours.getLast().setBizDate(ISSUE_DATE.minusDays(10));
+            var c = StatementComparer.compare(TheirSheetReader.read(wb, ISSUE_DATE).rows(), ours);
+            assertThat(c.rows()).filteredOn(r -> r.their() != null).singleElement().satisfies(r -> {
+                assertThat(r.ours().no()).as("issue #31 所有行的已知采购单都参与第一轮，不能丢失 CG002 后落到日期窗口匹配").isEqualTo("RK003");
+                assertThat(r.outcome()).isEqualTo(Outcome.MATCH);
+            });
+        }
+    }
+
+    @Test
+    void issue31_reverseCandidatesRespectOrderConstraint_inQuantityAndAmountPasses() throws Exception {
+        for (int qty : List.of(10, 15)) {
+            var constrained = issue31Sheet("SH900", "CG001", qty, 150).getFirst();
+            var unconstrained = issue31Sheet("SH901", null, qty, 150).getFirst();
+            var c = StatementComparer.compare(List.of(constrained, unconstrained), issue31Ours(true));
+            assertThat(c.rows()).filteredOn(r -> r.their() != null && "SH901".equals(r.their().no())).singleElement().satisfies(r -> {
+                assertThat(r.ours().no()).as("issue #31 反向候选也排除不允许跨单的 SH900，数量 %s", qty).isEqualTo("RK003");
+                assertThat(r.hint()).isNull();
+            });
+            assertThat(c.rows()).filteredOn(r -> r.their() != null && "SH900".equals(r.their().no())).singleElement().satisfies(r -> {
+                assertThat(r.outcome()).isEqualTo(Outcome.THEIRS_ONLY);
+                assertThat(r.hint()).contains("RK001", "RK002").doesNotContain("RK003");
+            });
+        }
+    }
+
+    private static List<TheirRow> issue31Sheet(String no, String orderNo, int qty, int amount) throws Exception {
+        try (var wb = new XSSFWorkbook()) {
+            var sh = wb.createSheet();
+            row(sh, 0, "单号", "采购单号", "日期", "数量", "金额");
+            row(sh, 1, no, orderNo, ISSUE_DATE.toString(), qty, amount);
+            return TheirSheetReader.read(wb, ISSUE_DATE).rows();
+        }
+    }
+
+    private static List<StatementItem> issue31Ours(boolean includeOtherOrder) {
+        var ours = new java.util.ArrayList<>(List.of(
+                item(StatementSourceType.PURCHASE_IN, 1, "RK001", null, ISSUE_DATE, "10", "100", "0"),
+                item(StatementSourceType.PURCHASE_IN, 2, "RK002", null, ISSUE_DATE, "10", "200", "0")));
+        ours.forEach(i -> i.setOrderNo("CG001"));
+        if (includeOtherOrder) {
+            var other = item(StatementSourceType.PURCHASE_IN, 3, "RK003", null, ISSUE_DATE, "10", "150", "0");
+            other.setOrderNo("CG002");
+            ours.add(other);
+        }
+        return ours;
     }
 
     @Test

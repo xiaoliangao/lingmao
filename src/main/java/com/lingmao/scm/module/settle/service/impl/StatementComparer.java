@@ -97,6 +97,7 @@ final class StatementComparer {
         final List<Integer> rowNos = new ArrayList<>();
         final List<String> hints = new ArrayList<>();
         final String no;
+        final Set<String> orderNos = new HashSet<>();
         String orderNo;
         LocalDate date;
         final List<String> descriptions = new ArrayList<>();
@@ -107,9 +108,11 @@ final class StatementComparer {
             this.no = no;
         }
 
-        void add(TheirRow r) {
+        void add(TheirRow r, Set<String> ourOrderNos) {
             rowNos.add(r.rowNo());
             if (!blank(r.hint())) hints.add(r.hint());
+            if (ourOrderNos.contains(norm(r.orderNo()))) orderNos.add(norm(r.orderNo()));
+            if (ourOrderNos.contains(norm(r.no()))) orderNos.add(norm(r.no()));
             if (!blank(r.orderNo()) && (orderNo == null || r.orderNo().compareTo(orderNo) < 0)) {
                 orderNo = r.orderNo();
             }
@@ -176,7 +179,7 @@ final class StatementComparer {
             theirGoods = theirGoods.add(r.amount());
             if (blank(r.no())) {
                 TheirDoc d = new TheirDoc(null);
-                d.add(r);
+                d.add(r, ourOrderNos);
                 theirs.add(d);
             } else {
                 String key = norm(r.no());
@@ -187,7 +190,7 @@ final class StatementComparer {
                     TheirDoc d = new TheirDoc(r.no());
                     theirs.add(d);
                     return d;
-                }).add(r);
+                }).add(r, ourOrderNos);
             }
         }
 
@@ -208,10 +211,9 @@ final class StatementComparer {
             }
         }
         List<BiPredicate<TheirDoc, OurDoc>> passes = List.of(
-                (t, o) -> !norm(o.orderNo).isEmpty()
-                        && (norm(o.orderNo).equals(norm(t.no)) || norm(o.orderNo).equals(norm(t.orderNo))),
-                (t, o) -> days(t, o) <= DAY_WINDOW && sameQty(t, o),
-                (t, o) -> days(t, o) <= DAY_WINDOW && sameMoney(t, o));
+                (t, o) -> t.orderNos.contains(norm(o.orderNo)),
+                (t, o) -> withinOrder(t, o) && days(t, o) <= DAY_WINDOW && sameQty(t, o),
+                (t, o) -> withinOrder(t, o) && days(t, o) <= DAY_WINDOW && sameMoney(t, o));
         for (BiPredicate<TheirDoc, OurDoc> pass : passes) matchMutual(theirs, ours, hit, pass);
 
         Map<TheirDoc, List<String>> theirHints = new LinkedHashMap<>();
@@ -356,6 +358,11 @@ final class StatementComparer {
 
     private static boolean sameQty(TheirDoc t, OurDoc o) {
         return t.qty != null && o.qty != null && t.qty.subtract(o.qty).abs().compareTo(QTY_TOLERANCE) < 0;
+    }
+
+    /** 对方明确写了我方已有的采购 / 生产单时，后续弱匹配也不能跨单。正反候选和提示共用此约束。 */
+    private static boolean withinOrder(TheirDoc t, OurDoc o) {
+        return t.orderNos.isEmpty() || t.orderNos.contains(norm(o.orderNo));
     }
 
     private static boolean sameMoney(TheirDoc t, OurDoc o) {

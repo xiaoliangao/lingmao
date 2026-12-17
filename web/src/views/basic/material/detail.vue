@@ -17,6 +17,7 @@ import DocLogList from '@/components/DocLogList.vue'
 import ImageUpload from '@/components/ImageUpload.vue'
 import PriceHistory from '@/components/price/PriceHistory.vue'
 import { useDict } from '@/composables/useDict'
+import { useLocalPagination } from '@/composables/useLocalPagination'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useTabsStore } from '@/stores/tabs'
 import { useUserStore } from '@/stores/user'
@@ -231,6 +232,7 @@ async function removeSku(sku: MaterialSku) {
 }
 
 // ---------- SKU 筛选与批量 ----------
+const SKU_PAGE_SIZES = [200, 500] as const
 const SKU_STATUS_OPTIONS = [
   { label: '全部', value: '' },
   { label: '启用', value: 1 },
@@ -287,6 +289,16 @@ const filteredSkus = computed(() => {
   )
 })
 const skuFiltering = computed(() => skuStatusFilter.value !== '' || !!skuKeyword.value.trim())
+const {
+  page: skuPage,
+  size: skuPageSize,
+  pageSizes: skuPageSizes,
+  showPagination: showSkuPagination,
+  items: pagedSkus,
+} = useLocalPagination(filteredSkus, {
+  pageSizes: SKU_PAGE_SIZES,
+  resetOn: [skuKeyword, skuStatusFilter],
+})
 const skuEmptyText = computed(() =>
   detail.value?.skus.length ? '没有符合条件的 SKU，请调整条件或清空筛选' : '还没有 SKU，点「批量加 SKU」',
 )
@@ -369,7 +381,7 @@ const LOG_ACTIONS = {
             </div>
             <el-table
               ref="skuTableRef"
-              :data="filteredSkus"
+              :data="pagedSkus"
               row-key="id"
               scrollbar-always-on
               :row-class-name="({ row }) => (row.status === 1 ? '' : 'off')"
@@ -423,6 +435,16 @@ const LOG_ACTIONS = {
                 </template>
               </el-table-column>
             </el-table>
+
+            <el-pagination
+              v-if="showSkuPagination"
+              v-model:current-page="skuPage"
+              v-model:page-size="skuPageSize"
+              class="pagination"
+              layout="total, sizes, prev, pager, next"
+              :page-sizes="skuPageSizes"
+              :total="filteredSkus.length"
+            />
 
             <BatchBar
               v-if="canManageSkus"

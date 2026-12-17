@@ -17,7 +17,7 @@ import { useUserStore } from '@/stores/user'
 import { formatPrice } from '@/utils/format'
 import { ApiError } from '@/utils/request'
 import { recordableTypes, shortDay, skuLabel, styleLabel, today, type PriceSubject } from './price'
-import { fetchAllMaterialSkus, filterSkuOptions } from './priceSku'
+import { fetchAllMaterialSkus, filterSkuOptions, type MaterialSkuCursor } from './priceSku'
 
 /**
  * 录价格 / 调价的对话框（RFC 006 §9，原型 5e-price.js 的 PriceForm）。
@@ -85,9 +85,8 @@ function open(from: PriceSubject, row?: PriceRow) {
   current.value = null
   skuRequest.cancel()
   ++skuSeq
-  skus.value = []
+  resetSkus()
   skusLoading.value = false
-  skuKeyword.value = ''
   taxFor = null
   if (row) {
     types.value = [row.type]
@@ -99,7 +98,9 @@ function open(from: PriceSubject, row?: PriceRow) {
     taxFor = row.supplierId
     names.supplier = row.supplierName ?? ''
     names.material = row.materialId ? `${row.materialCode} ${row.materialName}` : ''
-    names.sku = row.materialSkuId ? `${skuLabel(row)}（${row.skuCode}）` : '所有颜色同价'
+    // 没有颜色、规格的 SKU，skuLabel 就是编码，不再括号里重复一遍
+    const sku = skuLabel(row)
+    names.sku = !row.materialSkuId ? '所有颜色同价' : row.skuCode && sku !== row.skuCode ? `${sku}（${row.skuCode}）` : sku
     names.style = row.styleId ? styleLabel(row) : ''
   } else {
     types.value = recordableTypes(from.kind, user.hasPerm)
@@ -124,36 +125,107 @@ defineExpose({ open })
 
 // ---------- 物料、SKU ----------
 const picking = ref(false)
-/** 这个物料启用的 SKU（从选物料的接口按 materialId 翻页取全，和 DataPick 一样只列启用的） */
-const skus = shallowRef<MaterialPickRow[]>([])
+interface SkuOption {
+  value: string
+  label: string
+  code: string
+}
+
+const skuCountFormat = new Intl.NumberFormat('zh-CN')
+const formatSkuCount = (n: number) => skuCountFormat.format(n)
+const toSkuOption = (row: MaterialPickRow): SkuOption => ({
+  value: row.skuId,
+  label: [row.colorName, row.spec].filter(Boolean).join(' · ') || row.skuCode,
+  code: row.skuCode,
+})
+
+/** 这个物料启用的 SKU（从选物料的接口按 materialId 分轮并发翻页取，和 DataPick 一样只列启用的） */
+const skus = shallowRef<readonly MaterialPickRow[]>([])
+const skuOptions = shallowRef<SkuOption[]>([])
 const skusLoading = ref(false)
+const skuTotal = ref<number | null>(null)
+const skuHasMore = ref(false)
+const skuLoadFailed = ref(false)
 const skuKeyword = ref('')
+let skuCursor: MaterialSkuCursor<MaterialPickRow> | null = null
 let skuSeq = 0
 
+function resetSkus() {
+  skus.value = []
+  skuOptions.value = []
+  skuTotal.value = null
+  skuHasMore.value = false
+  skuLoadFailed.value = false
+  skuCursor = null
+  skuKeyword.value = ''
+}
+
+function syncSkus(rows: readonly MaterialPickRow[]) {
+  const prev = skuOptions.value
+  if (rows.length === prev.length && skus.value.length === rows.length) return
+  skus.value = rows
+  skuOptions.value = rows.length === 0
+    ? []
+    : rows.length > prev.length
+      ? [...prev, ...rows.slice(prev.length).map(toSkuOption)]
+      : rows.map(toSkuOption)
+}
+
 const skuRequest = useLatestRequest()
-async function loadSkus() {
+async function loadSkus(append = false) {
+  const id = form.materialId
+  if (!append) {
+    resetSkus()
+  } else {
+    skuLoadFailed.value = false
+    skuHasMore.value = false
+  }
   const read = skuRequest.begin()
   const mine = ++skuSeq
-  const id = form.materialId
-  skus.value = []
   if (!id) {
     skusLoading.value = false
     return
   }
   skusLoading.value = true
   try {
-    const loaded = await fetchAllMaterialSkus(
+    const result = await fetchAllMaterialSkus(
       id,
       (params) => read.run(() => materialApi.pick(params)),
       () => read.current() && mine === skuSeq,
+      {
+        cursor: append ? skuCursor : null,
+        onProgress(progress) {
+          if (!read.current() || mine !== skuSeq) return
+          skuCursor = progress
+          skuTotal.value = progress.total
+          syncSkus(progress.items)
+        },
+      },
     )
-    if (loaded && read.current() && mine === skuSeq) skus.value = loaded
+    if (!result || !read.current() || mine !== skuSeq) return
+    skuCursor = result
+    skuTotal.value = result.total
+    skuHasMore.value = result.hasMore
+    syncSkus(result.items)
   } catch (e) {
     if (axios.isCancel(e) || !read.current() || mine !== skuSeq) return
+    // 某一页失败后立即中止本轮其余并发请求，保留已按序取到的进度供重试续拉
+    skuRequest.cancel()
+    skuLoadFailed.value = true
     if (!(e instanceof ApiError)) throw e
   } finally {
     if (mine === skuSeq) skusLoading.value = false
   }
+}
+
+function loadMoreSkus() {
+  if (skusLoading.value || !form.materialId) return
+  void loadSkus(skuCursor != null)
+}
+
+function reloadSkus() {
+  if (skusLoading.value || !form.materialId) return
+  void loadSkus(false)
 }
 
 function onPickMaterial(rows: PickedRows) {
@@ -161,7 +233,6 @@ function onPickMaterial(rows: PickedRows) {
   if (!row || row.materialId === form.materialId) return
   form.materialId = row.materialId
   form.materialSkuId = null
-  skuKeyword.value = ''
   names.material = `${row.materialCode} ${row.materialName}`
   void loadSkus()
 }
@@ -176,14 +247,50 @@ function onPickStyle(rows: PickedRows) {
   names.style = `${row.code} ${row.name}`
 }
 
-const skuOptions = computed(() =>
-  skus.value.map((row) => ({
-    value: row.skuId,
-    label: [row.colorName, row.spec].filter(Boolean).join(' · ') || row.skuCode,
-    code: row.skuCode,
-  })),
-)
 const filteredSkuOptions = computed(() => filterSkuOptions(skuOptions.value, skuKeyword.value))
+const skuNoDataText = computed(() => {
+  if (skuKeyword.value.trim()) {
+    return skusLoading.value ? '已取的 SKU 中暂未匹配，仍在继续加载' : '无匹配的 SKU'
+  }
+  return skuLoadFailed.value ? 'SKU 没取到' : '这个物料没有启用的 SKU'
+})
+const skuStatus = computed(() => {
+  const loaded = skus.value.length
+  const total = skuTotal.value
+  if (skusLoading.value) {
+    if (total != null) {
+      return { tone: 'dim', text: `正在取 SKU：已取 ${formatSkuCount(loaded)} / ${formatSkuCount(total)}`, action: null, restart: false }
+    }
+    return { tone: 'dim', text: loaded > 0 ? `正在取 SKU：已取 ${formatSkuCount(loaded)}` : '正在取 SKU…', action: null, restart: false }
+  }
+  if (skuLoadFailed.value) {
+    return {
+      tone: 'danger',
+      text: loaded > 0 ? `SKU 没取全，下拉里先列了 ${formatSkuCount(loaded)} 个` : 'SKU 没取到',
+      action: '重试',
+      restart: false,
+    }
+  }
+  if (skuHasMore.value) {
+    return {
+      tone: 'pending',
+      text: total != null
+        ? `这个物料有 ${formatSkuCount(total)} 个启用的 SKU，下拉里先列了 ${formatSkuCount(loaded)} 个`
+        : `下拉里先列了 ${formatSkuCount(loaded)} 个启用的 SKU，可能还有更多`,
+      action: '再取',
+      restart: false,
+    }
+  }
+  if (total != null && loaded < total) {
+    return {
+      tone: 'danger',
+      text: `这个物料有 ${formatSkuCount(total)} 个启用的 SKU，只取到 ${formatSkuCount(loaded)} 个`,
+      action: '重新取',
+      restart: true,
+    }
+  }
+  return null
+})
 function onFilterSku(keyword: string) {
   skuKeyword.value = keyword
 }
@@ -354,25 +461,37 @@ watch(visible, (on) => {
         </el-form-item>
         <el-form-item label="颜色 / SKU">
           <div v-if="adjusting" class="fixed">{{ names.sku }}</div>
-          <el-select-v2
-            v-else
-            v-model="form.materialSkuId"
-            :options="filteredSkuOptions"
-            :item-height="31"
-            :loading="skusLoading"
-            filterable
-            :filter-method="onFilterSku"
-            clearable
-            :disabled="!form.materialId"
-            placeholder="不选 = 所有颜色同价"
-            :no-data-text="skuKeyword.trim() ? '无匹配的 SKU' : '这个物料没有启用的 SKU'"
-            :value-on-clear="null"
-            @visible-change="onSkuVisibleChange"
-          >
-            <template #default="{ item }">
-              {{ item.label }} <span class="code dim">{{ item.code }}</span>
-            </template>
-          </el-select-v2>
+          <template v-else>
+            <el-select-v2
+              v-model="form.materialSkuId"
+              :options="filteredSkuOptions"
+              :item-height="31"
+              :loading="skusLoading && skus.length === 0"
+              filterable
+              :filter-method="onFilterSku"
+              clearable
+              :disabled="!form.materialId"
+              placeholder="不选 = 所有颜色同价"
+              :no-data-text="skuNoDataText"
+              :value-on-clear="null"
+              @visible-change="onSkuVisibleChange"
+            >
+              <template #default="{ item }">
+                {{ item.label }} <span class="code dim">{{ item.code }}</span>
+              </template>
+            </el-select-v2>
+            <div v-if="skuStatus" :class="['sku-status', skuStatus.tone]">
+              <span>{{ skuStatus.text }}</span>
+              <el-button
+                v-if="skuStatus.action"
+                link
+                type="primary"
+                size="small"
+                class="sku-action"
+                @click="skuStatus.restart ? reloadSkus() : loadMoreSkus()"
+              >{{ skuStatus.action }}</el-button>
+            </div>
+          </template>
         </el-form-item>
       </template>
       <template v-else>
@@ -448,6 +567,33 @@ watch(visible, (on) => {
 .pick {
   width: 100%;
   justify-content: flex-start;
+}
+
+.sku-status {
+  width: 100%;
+  margin-top: 4px;
+  font-size: 12px;
+  line-height: 1.4;
+}
+
+.sku-status.dim {
+  color: var(--lm-muted);
+}
+
+.sku-status.pending {
+  color: var(--lm-pending-text);
+}
+
+.sku-status.danger {
+  color: var(--lm-danger-text);
+}
+
+.sku-action {
+  height: auto;
+  margin-left: 4px;
+  padding: 0;
+  font-size: 12px;
+  vertical-align: baseline;
 }
 
 .hint {

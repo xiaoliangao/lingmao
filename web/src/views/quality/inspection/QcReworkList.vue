@@ -28,13 +28,22 @@ const page = ref(1)
 const size = ref(PAGE_SIZES[0]!)
 const pageSizes = PAGE_SIZES
 const rows = shallowRef<QcRow[]>([])
+/** 当前 rows 是按哪个状态取回来的；与 status 不一致时不显示（兜底防止跨状态串行） */
+const rowsStatus = ref<QcReworkStatus | null>(null)
 const total = ref(0)
 const loading = ref(false)
+/** 当前状态的列表页请求失败（提示已由 request.ts 弹出，表格空态显示文案与重试） */
+const failed = ref(false)
 const counts = reactive<Record<QcReworkStatus, number | null>>({ PENDING: null, REWORKING: null })
 const tableRef = ref<TableInstance>()
 const selected = ref<QcRow[]>([])
-const canMarkDone = (row: QcRow) => !!row.reworkTime
+const STATUS_LABEL: Record<QcReworkStatus, string> = { PENDING: '待安排', REWORKING: '返修中' }
 const isReworking = computed(() => status.value === 'REWORKING')
+const statusLabel = computed(() => STATUS_LABEL[status.value])
+const visibleRows = computed<QcRow[]>(() => (rowsStatus.value === status.value ? rows.value : []))
+const visibleTotal = computed(() => (rowsStatus.value === status.value ? total.value : 0))
+const canRework = (row: QcRow) => status.value === 'PENDING' && !row.reworkTime
+const canMarkDone = (row: QcRow) => status.value === 'REWORKING' && !!row.reworkTime
 
 const segmentOptions = computed(() => [
   { label: counts.PENDING == null ? '待安排' : `待安排 ${counts.PENDING}`, value: 'PENDING' as QcReworkStatus },
@@ -63,12 +72,21 @@ function onBatchDone(result: BatchResult<QcRow>) {
 const listRequest = useLatestRequest()
 let listSeq = 0
 
+function clearListState() {
+  tableRef.value?.clearSelection()
+  selected.value = []
+  rows.value = []
+  rowsStatus.value = null
+  total.value = 0
+}
+
 async function load() {
   const current = ++listSeq
   const read = listRequest.begin()
   const active = status.value
   const other: QcReworkStatus = active === 'PENDING' ? 'REWORKING' : 'PENDING'
   loading.value = true
+  failed.value = false
   try {
     const [pageSettled, otherSettled] = await read.run(() => Promise.allSettled([
       qcApi.reworks({ status: active, page: page.value, size: size.value }),
@@ -78,15 +96,24 @@ async function load() {
     let unexpectedError: unknown = null
     if (pageSettled.status === 'fulfilled') {
       rows.value = pageSettled.value.list
+      rowsStatus.value = active
       total.value = pageSettled.value.total
       counts[active] = pageSettled.value.total
-    } else if (!axios.isCancel(pageSettled.reason) && !(pageSettled.reason instanceof ApiError)) {
-      unexpectedError = pageSettled.reason
+    } else if (!axios.isCancel(pageSettled.reason)) {
+      clearListState()
+      counts[active] = null
+      failed.value = true
+      if (!(pageSettled.reason instanceof ApiError)) {
+        unexpectedError = pageSettled.reason
+      }
     }
     if (otherSettled.status === 'fulfilled') {
       counts[other] = otherSettled.value.total
-    } else if (!unexpectedError && !axios.isCancel(otherSettled.reason) && !(otherSettled.reason instanceof ApiError)) {
-      unexpectedError = otherSettled.reason
+    } else if (!axios.isCancel(otherSettled.reason)) {
+      counts[other] = null
+      if (!unexpectedError && !(otherSettled.reason instanceof ApiError)) {
+        unexpectedError = otherSettled.reason
+      }
     }
     if (unexpectedError) throw unexpectedError
   } finally {
@@ -95,8 +122,8 @@ async function load() {
 }
 
 function onStatusChange() {
-  tableRef.value?.clearSelection()
-  selected.value = []
+  clearListState()
+  failed.value = false
   if (page.value !== 1) {
     ++listSeq
     listRequest.cancel()
@@ -174,10 +201,9 @@ defineExpose({ reload: load })
     <el-table
       ref="tableRef"
       v-loading="loading"
-      :data="rows"
+      :data="visibleRows"
       row-key="id"
       scrollbar-always-on
-      :empty-text="emptyText"
       @selection-change="selected = $event"
     >
       <el-table-column v-if="canEdit && isReworking" type="selection" width="40" fixed="left" reserve-selection :selectable="canMarkDone" />
@@ -217,21 +243,26 @@ defineExpose({ reload: load })
     <el-table-column label="操作" width="110" fixed="right">
       <template #default="{ row }">
         <template v-if="canEdit">
-          <el-button v-if="!row.reworkTime" link type="primary" @click="rework(row as QcRow)">返修</el-button>
-          <el-button v-else link type="primary" @click="reworkDone(row as QcRow)">返修完成</el-button>
+          <el-button v-if="canRework(row as QcRow)" link type="primary" @click="rework(row as QcRow)">返修</el-button>
+          <el-button v-else-if="canMarkDone(row as QcRow)" link type="primary" @click="reworkDone(row as QcRow)">返修完成</el-button>
         </template>
         <span v-else class="dim">—</span>
       </template>
       </el-table-column>
+      <template #empty>
+        <span v-if="failed" class="empty-state">没取到「{{ statusLabel }}」的回货<el-button link type="primary" class="retry-btn" @click="load">重试</el-button></span>
+        <span v-else-if="!loading">{{ emptyText }}</span>
+      </template>
     </el-table>
 
     <el-pagination
+      v-if="!failed"
       v-model:current-page="page"
       v-model:page-size="size"
       class="pagination"
       layout="total, sizes, prev, pager, next"
       :page-sizes="pageSizes"
-      :total="total"
+      :total="visibleTotal"
     />
 
     <BatchBar
@@ -254,5 +285,12 @@ defineExpose({ reload: load })
 
 .small {
   font-size: 12px;
+}
+
+.empty-state .el-button.retry-btn {
+  height: auto;
+  margin-left: 4px;
+  padding: 0 4px;
+  color: var(--lm-accent);
 }
 </style>
