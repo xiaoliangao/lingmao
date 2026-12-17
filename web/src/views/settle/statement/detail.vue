@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, reactive, ref } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref, shallowRef } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
 import { ElMessage, ElMessageBox, type FormInstance, type FormRules, type TableInstance } from 'element-plus'
 import { statementApi as statementApiBase } from '@/api/settle'
@@ -10,6 +10,10 @@ import PageHeader from '@/components/PageHeader.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import RecognizeDialog from '@/components/RecognizeDialog.vue'
 import { canEditCompareNote, filterStatementItems, isMissingStatementPrice } from '../settleHelpers'
+import {
+  buildCompareNotePatch, compareBatchOf, formatConflictPositions, hasDirtyCompareNotes,
+  isCompareBatchChanged, mergeCompareNotes, type CompareBatchInfo,
+} from './compareNotes'
 import { promptReason, showSilentError, todayStr } from '@/components/doc/docUtils'
 import { useDict } from '@/composables/useDict'
 import { useFileDrop } from '@/composables/useFileDrop'
@@ -58,7 +62,8 @@ const compareNoteForm = reactive({ note: '' })
 const compareNoteGuard = useUnsavedChanges(compareNoteForm, compareNoteVisible, {
   identity: () => {
     const keys = editableSelectedCompare.value.map((r) => r.key).sort()
-    return keys.length ? `${id}:${keys.join(',')}` : null
+    const batch = detail.value?.compare?.comparedAt ?? ''
+    return keys.length ? `${id}:${batch}:${keys.join(',')}` : null
   },
 })
 const statementApi = bindCompanyApi(statementApiBase, () => detail.value?.companyId)
@@ -66,8 +71,14 @@ const statementApi = bindCompanyApi(statementApiBase, () => detail.value?.compan
 const can = (a: StatementAction) => detail.value?.actions.includes(a) ?? false
 const docLabel = computed(() => `对账单 ${detail.value?.no ?? ''}`)
 
+function replaceRecord(target: Record<string, string>, next: Record<string, string>) {
+  Object.keys(target).forEach((k) => { if (!Object.hasOwn(next, k)) delete target[k] })
+  Object.entries(next).forEach(([k, v]) => { target[k] = v })
+}
+
 const reader = useLatestRequest()
-async function load() {
+async function load(options: { fromConflict?: boolean } = {}) {
+  const fromConflict = Boolean(options.fromConflict)
   const read = reader.begin()
   try {
     const d = await read.run(() => statementApiBase.get(id))
@@ -75,19 +86,71 @@ async function load() {
     // 原件和单头一起换上：网慢时先换单头，比对区已是新文件、右边还是上一份（12-04 在测试服务器上见过）
     const files = d.compare ? await statementApiBase.theirFiles(id) : []
     if (!read.current()) return
-    // 写了还没存的说明不丢：切页签回来、别的操作后重取，照样放回去（还算没保存）
-    const mine = notesDirty.value ? { ...notes } : null
+    // 只放回相对上次加载基准真正改过的草稿；换了批次一条都不放回，同一处被别人改过则保留草稿并标出冲突
+    const nextBatch = compareBatchOf(d.compare)
+    const batchChanged = isCompareBatchChanged(compareBatch, nextBatch)
+    const merged = mergeCompareNotes({
+      baseline: noteBaseline,
+      drafts: notes,
+      nextRows: d.compare?.rows ?? [],
+      batchChanged,
+    })
+    const nextConflicts = new Set(merged.conflictKeys)
+    if (!batchChanged) {
+      for (const k of conflictKeys.value) {
+        if (Object.hasOwn(merged.baseline, k) && (merged.notes[k] ?? '') !== merged.baseline[k]) {
+          nextConflicts.add(k)
+        }
+      }
+    }
     detail.value = d
     theirFiles.value = files
+    compareBatch = nextBatch
     itemTableRef.value?.clearSelection()
     selected.value = []
     compareTableRef.value?.clearSelection()
     selectedCompare.value = []
-    Object.keys(notes).forEach((k) => delete notes[k])
-    d.compare?.rows.forEach((r) => (notes[r.key] = r.note ?? ''))
+    replaceRecord(noteBaseline, merged.baseline)
+    replaceRecord(notes, merged.baseline)
     notesGuard.markSaved()
-    if (mine) Object.entries(mine).forEach(([k, v]) => { if (k in notes) notes[k] = v })
+    for (const [k, v] of Object.entries(merged.notes)) {
+      if (notes[k] !== v) notes[k] = v
+    }
+    conflictKeys.value = nextConflicts
     tabs.rename(path, `对账 ${d.no}`)
+
+    if (!d.compare) {
+      if (fromConflict) {
+        ElMessage.warning(
+          merged.droppedCount > 0
+            ? '对账单刚被别人改过，比对结果已经清掉了，写的说明没存上：重新上传对方的对账单再写'
+            : '对账单刚被别人改过，比对结果已经清掉了：重新上传对方的对账单再写',
+        )
+      } else if (merged.droppedCount > 0) {
+        ElMessage.warning(`比对结果已经清掉了，你没存的 ${merged.droppedCount} 处说明没有放回去`)
+      }
+    } else if (batchChanged) {
+      if (merged.droppedCount > 0) {
+        ElMessage.warning(`比对结果换过了，你没存的 ${merged.droppedCount} 处说明对不上新的结果，没有放回去`)
+      } else if (fromConflict) {
+        ElMessage.warning('对账单刚被别人改过，已载入最新')
+      }
+    } else if (merged.conflictKeys.length > 0) {
+      const pos = formatConflictPositions(compareRows.value, merged.conflictKeys)
+        || formatConflictPositions(d.compare.rows, merged.conflictKeys)
+      const suffix = merged.droppedCount > 0 ? `；另有 ${merged.droppedCount} 处已不在结果里，没有放回去` : ''
+      ElMessage.warning(`第 ${pos} 处别人刚改过说明，输入框里是你没存的，看一下再保存${suffix}`)
+    } else if (fromConflict) {
+      if (merged.keptCount > 0) {
+        ElMessage.warning(`对账单刚被别人改过，已载入最新；你写的 ${merged.keptCount} 处说明还在，看一下再点「保存说明」`)
+      } else if (merged.droppedCount > 0) {
+        ElMessage.warning(`对账单刚被别人改过，已载入最新；你没存的 ${merged.droppedCount} 处说明已不在结果里，没有放回去`)
+      } else {
+        ElMessage.warning('对账单刚被别人改过，已载入最新')
+      }
+    } else if (merged.droppedCount > 0) {
+      ElMessage.warning(`比对结果换过了，你没存的 ${merged.droppedCount} 处说明对不上新的结果，没有放回去`)
+    }
   } catch (e) {
     if (!read.current()) return
     if (e instanceof ApiError && e.code === 404) notFound.value = true
@@ -95,8 +158,8 @@ async function load() {
   }
 }
 
-async function refreshAll() {
-  await load()
+async function refreshAll(options?: { fromConflict?: boolean }) {
+  await load(options)
   logRef.value?.reload()
 }
 
@@ -249,8 +312,14 @@ const fileInput = ref<HTMLInputElement>()
 const comparing = ref(false)
 const onlyDiff = ref(true)
 const notes = reactive<Record<string, string>>({})
+/** 加载时服务器已存的说明基准：用于区分"改过的草稿"和"没动过的旧值" */
+const noteBaseline = reactive<Record<string, string>>({})
+/** 同一处被别人改过且本地草稿尚未保存/还原的 key */
+const conflictKeys = shallowRef<Set<string>>(new Set())
+let compareBatch: CompareBatchInfo | null = null
 const notesGuard = useUnsavedChanges(notes)
 const savingNotes = ref(false)
+const isNoteConflicted = (key: string) => conflictKeys.value.has(key) && (notes[key] ?? '') !== (noteBaseline[key] ?? '')
 
 function pickFile() {
   fileInput.value?.click()
@@ -320,15 +389,22 @@ function applyBatchCompareNote() {
     ElMessage.warning('先填说明')
     return
   }
-  const targets = editableSelectedCompare.value
+  const targets = editableSelectedCompare.value.filter((row) => Object.hasOwn(noteBaseline, row.key))
+  if (!targets.length) {
+    compareNoteGuard.markSaved()
+    compareNoteVisible.value = false
+    ElMessage.warning('比对结果已更新，请重新勾选后再填说明')
+    return
+  }
   for (const row of targets) {
     notes[row.key] = text
   }
+  const dirtyCount = targets.filter((row) => (notes[row.key] ?? '') !== (noteBaseline[row.key] ?? '')).length
   compareNoteGuard.markSaved()
   compareNoteVisible.value = false
   compareTableRef.value?.clearSelection()
   selectedCompare.value = []
-  ElMessage.success(`已填入 ${targets.length} 处说明，点「保存说明」生效`)
+  ElMessage.success(dirtyCount ? `已填入 ${dirtyCount} 处说明，点「保存说明」生效` : '选中的说明和当前已存的一样，不用再保存')
 }
 /** 两边的数量：一眼看出是件数对不上还是单价对不上；两边都没数量就空着 */
 function qtyText(r: CompareRow): string {
@@ -340,30 +416,37 @@ function qtyText(r: CompareRow): string {
 
 /** 按存上了的算（确认时后端也按存上的查）：写了没存的不算写了 */
 const unexplained = computed(() => detail.value?.compare?.rows.filter((r) => r.outcome !== 'MATCH' && !r.note?.trim()).length ?? 0)
-const notesDirty = computed(() => (detail.value?.compare?.rows ?? []).some((r) => (r.note ?? '') !== (notes[r.key] ?? '')))
+const notesDirty = computed(() => hasDirtyCompareNotes(detail.value?.compare?.rows ?? [], notes, noteBaseline))
 
-/** 存说明时对账单被别人改过（1002）：载入最新，没存的说明还放回去，用户检查后再存；比对结果清掉了（明细变过）就说一声 */
-async function keepNotesOnConflict(mine: { key: string; note: string | null }[]) {
-  await refreshAll()
-  const rows = detail.value?.compare?.rows ?? []
-  const keys = new Set(rows.map((r) => r.key))
-  const kept = mine.filter((n) => keys.has(n.key))
-  kept.forEach((n) => (notes[n.key] = n.note ?? ''))
-  if (!rows.length) ElMessage.warning('对账单刚被别人改过，比对结果已经清掉了，写的说明没存上：重新上传对方的对账单再写')
-  else ElMessage.warning(`对账单刚被别人改过，已载入最新；你写的 ${kept.length} 处说明还在，看一下再点「保存说明」`)
+/** 存说明时对账单被别人改过（1002）：走和 load 同一套基准合并与冲突提示 */
+async function keepNotesOnConflict() {
+  await refreshAll({ fromConflict: true })
 }
 
 async function saveNotes() {
   const d = detail.value
   if (!d?.compare) return
-  const changed = d.compare.rows.filter((r) => (r.note ?? '') !== (notes[r.key] ?? '')).map((r) => ({ key: r.key, note: notes[r.key]?.trim() || null }))
+  const changed = buildCompareNotePatch(d.compare.rows, notes, noteBaseline)
   if (!changed.length) return
+  const savedInputs = new Map(changed.map((c) => [c.key, notes[c.key] ?? '']))
   savingNotes.value = true
   try {
-    const v = await guarded(() => statementApi.saveNotes(id, { version: d.version, notes: changed }, SILENT), () => keepNotesOnConflict(changed))
+    const v = await guarded(() => statementApi.saveNotes(id, { version: d.version, notes: changed }, SILENT), keepNotesOnConflict)
     if (v == null) return
+    const remainingConflicts = new Set(conflictKeys.value)
+    for (const item of changed) {
+      const savedValue = item.note ?? ''
+      noteBaseline[item.key] = savedValue
+      if ((notes[item.key] ?? '') === savedInputs.get(item.key)) {
+        notes[item.key] = savedValue
+      }
+      if ((notes[item.key] ?? '') === savedValue) {
+        remainingConflicts.delete(item.key)
+      }
+    }
+    conflictKeys.value = remainingConflicts
     ElMessage.success(`存好了 ${changed.length} 处说明`)
-    notesGuard.markSaved()
+    if (!notesDirty.value) notesGuard.markSaved()
     await refreshAll()
   } finally {
     savingNotes.value = false
@@ -392,6 +475,12 @@ const itemEmptyText = computed(() => {
 })
 const canRemove = computed(() => can('removeItems'))
 const diffText = (r: CompareRow) => (r.outcome === 'MATCH' ? '' : `${r.diffAmount > 0 ? '+' : ''}${formatMoney(r.diffAmount)}`)
+const theirTitle = (r: CompareRow) => (r.their
+  ? `${r.their.no || '—'} ${formatDate(r.their.date)} ${r.their.description ?? ''} 第 ${r.their.rowNos.join('、')} 行`.trim()
+  : '')
+const oursTitle = (r: CompareRow) => (r.ours
+  ? `${r.ours.no || '—'} ${formatDate(r.ours.date)} ${r.ours.description ?? ''}`.trim()
+  : '')
 const headerSub = computed(() => {
   const d = detail.value
   return d ? `${d.partnerName} · ${formatDate(d.periodStart)} ~ ${formatDate(d.periodEnd)}` : undefined
@@ -538,26 +627,32 @@ const loadLogs = () => statementApiBase.logs(id)
                 <StatusTag :tone="COMPARE_OUTCOME[(row as CompareRow).outcome].tone">{{ COMPARE_OUTCOME[(row as CompareRow).outcome].label }}</StatusTag>
               </template>
             </el-table-column>
-            <el-table-column label="对方" width="240">
+            <el-table-column label="对方" width="240" :show-overflow-tooltip="false">
               <template #default="{ row }">
-                <template v-if="(row as CompareRow).their">
+                <div v-if="(row as CompareRow).their" class="ell" :title="theirTitle(row as CompareRow)">
                   <span class="code">{{ row.their.no || '—' }}</span>
                   <span class="dim small gap">{{ formatDate(row.their.date) }} {{ row.their.description }}</span>
                   <span class="dim small gap">第 {{ row.their.rowNos.join('、') }} 行</span>
-                </template>
+                </div>
                 <span v-else class="dim">—</span>
+                <div v-if="(row as CompareRow).their && (row as CompareRow).hint?.trim()" class="ell compare-hint" :title="(row as CompareRow).hint!.trim()">
+                  {{ (row as CompareRow).hint!.trim() }}
+                </div>
               </template>
             </el-table-column>
             <el-table-column label="对方金额" width="110" class-name="num" align="right">
               <template #default="{ row }">{{ row.their ? formatMoney(row.their.amount) : '' }}</template>
             </el-table-column>
-            <el-table-column label="我方" width="220">
+            <el-table-column label="我方" width="220" :show-overflow-tooltip="false">
               <template #default="{ row }">
-                <template v-if="(row as CompareRow).ours">
+                <div v-if="(row as CompareRow).ours" class="ell" :title="oursTitle(row as CompareRow)">
                   <span class="code">{{ row.ours.no || '—' }}</span>
                   <span class="dim small gap">{{ formatDate(row.ours.date) }} {{ row.ours.description }}</span>
-                </template>
+                </div>
                 <span v-else class="dim">—</span>
+                <div v-if="!(row as CompareRow).their && (row as CompareRow).hint?.trim()" class="ell compare-hint" :title="(row as CompareRow).hint!.trim()">
+                  {{ (row as CompareRow).hint!.trim() }}
+                </div>
               </template>
             </el-table-column>
             <el-table-column label="我方金额" width="110" class-name="num" align="right">
@@ -573,8 +668,23 @@ const loadLogs = () => statementApiBase.logs(id)
             </el-table-column>
             <el-table-column label="说明" min-width="220" :show-overflow-tooltip="false">
               <template #default="{ row }">
-                <el-input v-if="can('notes') && (row as CompareRow).outcome !== 'MATCH'" v-model="notes[(row as CompareRow).key]" size="small"
-                  maxlength="255" placeholder="和对方谈的结果" />
+                <template v-if="can('notes') && (row as CompareRow).outcome !== 'MATCH'">
+                  <el-input
+                    v-model="notes[(row as CompareRow).key]"
+                    :class="{ 'is-conflict': isNoteConflicted((row as CompareRow).key) }"
+                    size="small"
+                    maxlength="255"
+                    placeholder="和对方谈的结果"
+                  />
+                  <div
+                    v-if="isNoteConflicted((row as CompareRow).key)"
+                    class="compare-conflict"
+                    :title="`别人刚改为：${(row as CompareRow).note || '（空）'}`"
+                  >
+                    <span class="conflict-tag">冲突</span>
+                    <span class="ell conflict-server">当前：{{ (row as CompareRow).note || '（空）' }}</span>
+                  </div>
+                </template>
                 <span v-else>{{ (row as CompareRow).note || '' }}</span>
               </template>
             </el-table-column>
@@ -777,6 +887,46 @@ const loadLogs = () => statementApiBase.logs(id)
 
 .hint {
   margin-top: 0;
+}
+
+.ell {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.compare-hint {
+  margin-top: 2px;
+  font-size: 11.5px;
+  line-height: 1.4;
+  color: var(--lm-pending-text);
+}
+
+.is-conflict :deep(.el-input__wrapper) {
+  box-shadow: 0 0 0 1px var(--lm-pending-text) inset;
+}
+
+.compare-conflict {
+  display: flex;
+  gap: 4px;
+  align-items: center;
+  margin-top: 3px;
+  font-size: 11.5px;
+  line-height: 1.3;
+}
+
+.conflict-tag {
+  flex-shrink: 0;
+  padding: 0 5px;
+  color: var(--lm-pending-text);
+  background: var(--lm-pending-bg);
+  border: 1px solid var(--lm-pending-line);
+  border-radius: var(--lm-radius-sm);
+}
+
+.conflict-server {
+  min-width: 0;
+  color: var(--lm-muted);
 }
 
 .small {

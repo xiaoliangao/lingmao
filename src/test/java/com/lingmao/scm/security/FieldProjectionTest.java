@@ -103,7 +103,7 @@ class FieldProjectionTest {
         com.lingmao.scm.module.settle.dto.CompareResult compare = new com.lingmao.scm.module.settle.dto.CompareResult("对方.xlsx", null, 1L, "甲",
                 "表", 1, new java.math.BigDecimal("380"), java.math.BigDecimal.ZERO, new java.math.BigDecimal("380"),
                 new java.math.BigDecimal("260"), new java.math.BigDecimal("120"), List.of(new com.lingmao.scm.module.settle.dto.CompareResult.Row(
-                "1", com.lingmao.scm.module.settle.dto.CompareResult.Outcome.DIFF, null, null, null, new java.math.BigDecimal("10"), "说明")));
+                "1", com.lingmao.scm.module.settle.dto.CompareResult.Outcome.DIFF, null, null, null, new java.math.BigDecimal("10"), "说明", null)));
         JsonNode hidden = projection.project(compare, statements);
         assertThat(java.util.stream.Stream.of("theirGoods", "theirDeduct", "theirTotal", "ourTotal", "diff").filter(hidden::has)).isEmpty();
         assertThat(hidden.get("rows").get(0).has("diffAmount")).isFalse();

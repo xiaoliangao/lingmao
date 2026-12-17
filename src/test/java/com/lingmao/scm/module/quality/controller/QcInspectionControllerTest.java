@@ -28,6 +28,7 @@ import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
 import static org.springframework.security.test.web.servlet.request.SecurityMockMvcRequestPostProcessors.authentication;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 
 /** 质检接口（RFC 019 §6）：只有查看权限的（财务、采购）不能记；记的时候日期、结论必填 */
@@ -84,6 +85,36 @@ class QcInspectionControllerTest {
                 .andExpect(jsonPath("$.code").value(400))
                 .andExpect(jsonPath("$.msg").value(org.hamcrest.Matchers.containsString("结论必选")));
         verify(qcService, never()).create(any());
+    }
+
+    @Test
+    void issue25_reworksReturnsPageAndBindsStatusCompanyAndPageParameters() throws Exception {
+        when(qcService.reworks(any())).thenReturn(new com.lingmao.scm.common.page.PageResult<>(java.util.List.of(), 3));
+        mockMvc.perform(get("/api/qc-inspections/reworks").with(loginAs("quality:inspection:list"))
+                        .param("status", "REWORKING").param("companyId", "9").param("page", "2").param("size", "2"))
+                .andExpect(jsonPath("$.code").value(0)).andExpect(jsonPath("$.data.total").value(3))
+                .andExpect(jsonPath("$.data.list").isArray());
+        var query = org.mockito.ArgumentCaptor.forClass(com.lingmao.scm.module.quality.dto.QcReworkQuery.class);
+        verify(qcService).reworks(query.capture());
+        org.assertj.core.api.Assertions.assertThat(query.getValue().getStatus())
+                .isEqualTo(com.lingmao.scm.module.quality.dto.QcReworkQuery.Status.REWORKING);
+        org.assertj.core.api.Assertions.assertThat(query.getValue().getCompanyId()).isEqualTo(9L);
+        org.assertj.core.api.Assertions.assertThat(query.getValue().getPage()).isEqualTo(2);
+        org.assertj.core.api.Assertions.assertThat(query.getValue().getSize()).isEqualTo(2);
+    }
+
+    @Test
+    void issue27_supplierStatsReturnsPage_andBothEndpointsValidatePageSize() throws Exception {
+        when(qcService.supplierStats(any())).thenReturn(new com.lingmao.scm.common.page.PageResult<>(java.util.List.of(), 501));
+        mockMvc.perform(get("/api/qc-inspections/supplier-stats").with(loginAs("quality:inspection:list"))
+                        .param("page", "2").param("size", "500").param("kind", "FINAL"))
+                .andExpect(jsonPath("$.code").value(0)).andExpect(jsonPath("$.data.total").value(501))
+                .andExpect(jsonPath("$.data.list").isArray());
+        for (String endpoint : java.util.List.of("reworks", "supplier-stats")) {
+            mockMvc.perform(get("/api/qc-inspections/" + endpoint).with(loginAs("quality:inspection:list"))
+                            .param("size", "501"))
+                    .andExpect(jsonPath("$.code").value(400));
+        }
     }
 
     private static RequestPostProcessor loginAs(String... permissions) {

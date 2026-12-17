@@ -79,7 +79,9 @@ import tools.jackson.databind.json.JsonMapper;
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.math.BigDecimal;
+import java.math.BigInteger;
 import java.math.RoundingMode;
+import java.security.SecureRandom;
 import java.time.Clock;
 import java.time.LocalDate;
 import java.time.OffsetDateTime;
@@ -115,6 +117,8 @@ import static com.lingmao.scm.module.settle.entity.StatementStatus.VOIDED;
 @Service
 @RequiredArgsConstructor
 public class StatementServiceImpl implements StatementService {
+
+    private static final SecureRandom COMPARE_RANDOM = new SecureRandom();
 
     static final StatusFlow<StatementStatus> FLOW = StatusFlow.of(StatementStatus.class)
             .on("refresh", DRAFT).to(DRAFT)
@@ -504,8 +508,11 @@ public class StatementServiceImpl implements StatementService {
         Long me = LoginUser.currentUserId();
         String myName = me == null ? null : userService.nicknames(List.of(me)).get(me);
         BigDecimal theirTotal = c.theirTotal();
+        String batch = new BigInteger(42, COMPARE_RANDOM).toString(36);
+        List<CompareResult.Row> keyed = c.rows().stream().map(r -> new CompareResult.Row(batch + "-" + r.key(),
+                r.outcome(), r.their(), r.ours(), r.diffQty(), r.diffAmount(), r.note(), r.hint())).toList();
         CompareResult result = new CompareResult(name, OffsetDateTime.now(clock), me, myName, parsed.sheetName(), c.theirRowCount(),
-                c.theirGoods(), c.theirDeduct(), theirTotal, s.getPayableAmount(), theirTotal.subtract(s.getPayableAmount()), c.rows());
+                c.theirGoods(), c.theirDeduct(), theirTotal, s.getPayableAmount(), theirTotal.subtract(s.getPayableAmount()), keyed);
         if (statementMapper.saveCompare(id, version, theirTotal, jsonMapper.writeValueAsString(result), me) == 0) {
             throw new BizException(ErrorCodes.STATE_CHANGED, "对账单 " + s.getNo() + " 刚被别人改过，请刷新后再试");
         }
@@ -621,7 +628,15 @@ public class StatementServiceImpl implements StatementService {
             throw new BizException(ErrorCodes.STATE_CHANGED, "对账单 " + s.getNo() + " 的比对结果已经清掉了（明细变过），请重新上传对方的对账单");
         }
         Map<String, String> notes = new LinkedHashMap<>();
-        req.notes().forEach(n -> notes.put(n.key(), n.note() == null ? null : blankToNull(n.note())));
+        for (CompareNotesReq.Note n : req.notes()) {
+            if (notes.containsKey(n.key())) throw new BizException(400, "差异说明的 key 重复，请刷新后再存");
+            notes.put(n.key(), n.note() == null ? null : blankToNull(n.note()));
+        }
+        Set<String> keys = compare.rows().stream().map(CompareResult.Row::key).collect(Collectors.toSet());
+        if (!keys.containsAll(notes.keySet())) {
+            throw new BizException(ErrorCodes.STATE_CHANGED, "对账单 " + s.getNo()
+                    + " 的比对结果换过了（重新比对过），没存的说明对不上了，请刷新后重写");
+        }
         List<CompareResult.Row> rows = compare.rows().stream()
                 .map(r -> notes.containsKey(r.key()) ? r.withNote(notes.get(r.key())) : r).toList();
         if (statementMapper.saveCompare(id, req.version(), s.getTheirAmount(), jsonMapper.writeValueAsString(compare.withRows(rows)),

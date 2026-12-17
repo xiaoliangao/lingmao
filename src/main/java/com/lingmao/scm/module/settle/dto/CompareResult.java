@@ -43,18 +43,19 @@ public record CompareResult(String fileName,
     }
 
     /**
-     * @param key        这一处的编号（写说明时按它认）
+     * @param key        比对批次-序号（写说明时按它认）；老结果是纯序号
      * @param outcome    结果
      * @param their      对方那边（我方有对方没有时是 null）
      * @param ours       我方那边（对方有我方没有时是 null）
      * @param diffQty    数量差（对方 − 我方），两边都有数量时才有
      * @param diffAmount 金额差（对方 − 我方）
      * @param note       说明：不一致的每处都要写才能确认
+     * @param hint       系统提示，供人核实，不算差异说明；老结果缺此字段时为 null
      */
-    public record Row(String key, Outcome outcome, Their their, Ours ours, BigDecimal diffQty, BigDecimal diffAmount, String note) {
+    public record Row(String key, Outcome outcome, Their their, Ours ours, BigDecimal diffQty, BigDecimal diffAmount, String note, String hint) {
 
         public Row withNote(String value) {
-            return new Row(key, outcome, their, ours, diffQty, diffAmount, value);
+            return new Row(key, outcome, their, ours, diffQty, diffAmount, value, hint);
         }
 
         /** 不一致的（要写说明） */

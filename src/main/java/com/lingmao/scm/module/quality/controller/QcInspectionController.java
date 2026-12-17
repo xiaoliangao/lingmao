@@ -10,6 +10,7 @@ import com.lingmao.scm.module.quality.dto.QcPendingRow;
 import com.lingmao.scm.module.quality.dto.QcQuery;
 import com.lingmao.scm.module.quality.dto.QcReq;
 import com.lingmao.scm.module.quality.dto.QcReworkReq;
+import com.lingmao.scm.module.quality.dto.QcReworkQuery;
 import com.lingmao.scm.module.quality.dto.QcRowVO;
 import com.lingmao.scm.module.quality.dto.QcSourceVO;
 import com.lingmao.scm.module.quality.dto.QcStatQuery;
@@ -56,17 +57,17 @@ public class QcInspectionController {
         return R.ok(qcService.pending(query));
     }
 
-    @Operation(summary = "不合格、返修：尾期验货不合格还没返修完的回货（不合格待安排返修、返修中）")
+    @Operation(summary = "不合格、返修分页：待安排返修（默认）、返修中，验货日期早的在前")
     @GetMapping("/reworks")
     @PreAuthorize("hasAuthority('quality:inspection:list')")
-    public R<List<QcRowVO>> reworks(@RequestParam(name = "companyId", required = false) Long companyId) {
-        return R.ok(qcService.reworks(companyId));
+    public R<PageResult<QcRowVO>> reworks(@Valid QcReworkQuery query) {
+        return R.ok(qcService.reworks(query));
     }
 
-    @Operation(summary = "供应商质量：按家统计检验次数、结论、常见问题、质量扣款（默认最近 90 天）")
+    @Operation(summary = "供应商质量分页：按家统计检验次数、结论、常见问题、质量扣款（默认最近 90 天）")
     @GetMapping("/supplier-stats")
     @PreAuthorize("hasAuthority('quality:inspection:list')")
-    public R<List<QcSupplierStat>> supplierStats(@Valid QcStatQuery query) {
+    public R<PageResult<QcSupplierStat>> supplierStats(@Valid QcStatQuery query) {
         return R.ok(qcService.supplierStats(query));
     }
 

@@ -203,7 +203,8 @@ export const materialApi = {
   get: (id: string) => http.get<MaterialDetail>(`/api/materials/${id}`),
   logs: (id: string) => http.get<DocLog[]>(`/api/materials/${id}/logs`),
   /** 选 SKU 的弹窗：启用物料的启用 SKU。关键字查 SKU 码、物料编码、名称、货号、颜色名；分类含下级；传 supplierId 时默认供应商是这家的排前面 */
-  pick: (params: PageParams & { keyword?: string; categoryId?: string; supplierId?: string }) =>
+  /** materialId：只列这个物料的启用 SKU（价格档案，issue #28） */
+  pick: (params: PageParams & { keyword?: string; categoryId?: string; supplierId?: string; materialId?: string }) =>
     http.get<PageResult<MaterialPickRow>>('/api/materials/pick', params),
   /** 用到它的款式（要 basic:material:list 和 style:style:list）：关键字查款号（空格隔开查几个）、款名 */
   styles: (id: string, params: PageParams & { keyword?: string }, options?: RequestOptions) =>

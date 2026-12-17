@@ -237,6 +237,16 @@ class SettleIT {
         assertThat(c.rows()).extracting(CompareResult.Row::outcome, r -> n(r.diffAmount()))
                 .containsExactly(tuple(CompareResult.Outcome.DIFF, "10"), tuple(CompareResult.Outcome.MATCH, "0"),
                         tuple(CompareResult.Outcome.THEIRS_ONLY, "60"));
+        CompareResult repeated = statementService.compare(sup.id(), statementService.detail(sup.id()).getVersion(),
+                new MockMultipartFile("file", "对方10月.xlsx", null, theirs));
+        assertThat(repeated.rows()).extracting(CompareResult.Row::key)
+                .doesNotContainAnyElementsOf(c.rows().stream().map(CompareResult.Row::key).toList())
+                .allMatch(k -> k.matches("[0-9a-z]+-[0-9]+"));
+        int currentVersion = statementService.detail(sup.id()).getVersion();
+        assertThatThrownBy(() -> statementService.saveNotes(sup.id(), new CompareNotesReq(currentVersion,
+                List.of(new CompareNotesReq.Note(c.rows().getFirst().key(), "旧草稿")))))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(1002));
+        assertThat(statementService.detail(sup.id()).getVersion()).isEqualTo(currentVersion);
         d = statementService.detail(sup.id());
         assertThat(d.getTheirAmount()).isEqualByComparingTo("380");
         assertThat(d.getDiffCount()).isEqualTo(2);
@@ -248,7 +258,7 @@ class SettleIT {
         assertThatThrownBy(() -> statementService.act(sup.id(), "confirm", new DocActionReq(sentVersion, null)))
                 .hasMessageContaining("还有 2 处差异没写说明");
         int noted = statementService.saveNotes(sup.id(), new CompareNotesReq(sentVersion, List.of(
-                new CompareNotesReq.Note("1", "对方单价写错，按 30 算"), new CompareNotesReq.Note("3", "对方 11 月的货，下月对"))));
+                new CompareNotesReq.Note(repeated.rows().get(0).key(), "对方单价写错，按 30 算"), new CompareNotesReq.Note(repeated.rows().get(2).key(), "对方 11 月的货，下月对"))));
         statementService.act(sup.id(), "confirm", new DocActionReq(noted, "电话对过"));
         d = statementService.detail(sup.id());
         assertThat(d.getStatus()).isEqualTo(StatementStatus.CONFIRMED);

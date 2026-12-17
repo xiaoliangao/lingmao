@@ -1,6 +1,7 @@
 <script setup lang="ts">
 import { useLatestRequest } from '@/composables/useLatestRequest'
-import { computed, reactive, ref, watch } from 'vue'
+import { computed, reactive, ref, shallowRef, watch } from 'vue'
+import axios from 'axios'
 import { ElMessage, type FormInstance, type FormItemRule } from 'element-plus'
 import { priceApi } from '@/api/price'
 import { materialApi } from '@/api/basic'
@@ -14,7 +15,9 @@ import { useDict } from '@/composables/useDict'
 import { useUnsavedChanges } from '@/composables/useUnsavedChanges'
 import { useUserStore } from '@/stores/user'
 import { formatPrice } from '@/utils/format'
+import { ApiError } from '@/utils/request'
 import { recordableTypes, shortDay, skuLabel, styleLabel, today, type PriceSubject } from './price'
+import { fetchAllMaterialSkus, filterSkuOptions } from './priceSku'
 
 /**
  * 录价格 / 调价的对话框（RFC 006 §9，原型 5e-price.js 的 PriceForm）。
@@ -62,7 +65,7 @@ const form = reactive(blank())
 const guard = useUnsavedChanges(form, visible)
 
 /** 定住的那几项显示的名字 */
-const names = reactive({ supplier: '', material: '', materialCode: '', sku: '', style: '' })
+const names = reactive({ supplier: '', material: '', sku: '', style: '' })
 
 const isMaterial = computed(() => form.type === 'MATERIAL')
 const supplierFixed = computed(() => !!adjusting.value || subject.value?.kind === 'supplier')
@@ -76,11 +79,15 @@ function open(from: PriceSubject, row?: PriceRow) {
     return
   }
   Object.assign(form, blank())
-  Object.assign(names, { supplier: '', material: '', materialCode: '', sku: '', style: '' })
+  Object.assign(names, { supplier: '', material: '', sku: '', style: '' })
   subject.value = from
   adjusting.value = row ?? null
   current.value = null
+  skuRequest.cancel()
+  ++skuSeq
   skus.value = []
+  skusLoading.value = false
+  skuKeyword.value = ''
   taxFor = null
   if (row) {
     types.value = [row.type]
@@ -103,7 +110,6 @@ function open(from: PriceSubject, row?: PriceRow) {
     } else if (from.kind === 'material') {
       form.materialId = from.id
       names.material = `${from.code} ${from.name}`
-      names.materialCode = from.code
       void loadSkus()
     } else {
       form.styleId = from.id
@@ -118,8 +124,10 @@ defineExpose({ open })
 
 // ---------- 物料、SKU ----------
 const picking = ref(false)
-/** 这个物料启用的 SKU（从选物料的接口取，和 DataPick 一样只列启用的） */
-const skus = ref<MaterialPickRow[]>([])
+/** 这个物料启用的 SKU（从选物料的接口按 materialId 翻页取全，和 DataPick 一样只列启用的） */
+const skus = shallowRef<MaterialPickRow[]>([])
+const skusLoading = ref(false)
+const skuKeyword = ref('')
 let skuSeq = 0
 
 const skuRequest = useLatestRequest()
@@ -128,10 +136,24 @@ async function loadSkus() {
   const mine = ++skuSeq
   const id = form.materialId
   skus.value = []
-  if (!id || !names.materialCode) return
-  const result = await read.run(() => materialApi.pick({ keyword: names.materialCode, page: 1, size: 500 }))
-    if (!read.current()) return
-  if (mine === skuSeq) skus.value = result.list.filter((row) => row.materialId === id)
+  if (!id) {
+    skusLoading.value = false
+    return
+  }
+  skusLoading.value = true
+  try {
+    const loaded = await fetchAllMaterialSkus(
+      id,
+      (params) => read.run(() => materialApi.pick(params)),
+      () => read.current() && mine === skuSeq,
+    )
+    if (loaded && read.current() && mine === skuSeq) skus.value = loaded
+  } catch (e) {
+    if (axios.isCancel(e) || !read.current() || mine !== skuSeq) return
+    if (!(e instanceof ApiError)) throw e
+  } finally {
+    if (mine === skuSeq) skusLoading.value = false
+  }
 }
 
 function onPickMaterial(rows: PickedRows) {
@@ -139,8 +161,8 @@ function onPickMaterial(rows: PickedRows) {
   if (!row || row.materialId === form.materialId) return
   form.materialId = row.materialId
   form.materialSkuId = null
+  skuKeyword.value = ''
   names.material = `${row.materialCode} ${row.materialName}`
-  names.materialCode = row.materialCode
   void loadSkus()
 }
 
@@ -161,6 +183,13 @@ const skuOptions = computed(() =>
     code: row.skuCode,
   })),
 )
+const filteredSkuOptions = computed(() => filterSkuOptions(skuOptions.value, skuKeyword.value))
+function onFilterSku(keyword: string) {
+  skuKeyword.value = keyword
+}
+function onSkuVisibleChange(open: boolean) {
+  if (!open) skuKeyword.value = ''
+}
 
 // ---------- 现价、单位、税率 ----------
 const current = ref<CurrentPrice | null>(null)
@@ -290,7 +319,15 @@ async function save() {
 
 /** 换类型、换组合时，上一次的校验提示不对了 */
 watch(() => form.type, () => formRef.value?.clearValidate())
-watch(visible, (on) => { if (!on) { skuRequest.cancel(); priceRequest.cancel() } })
+watch(visible, (on) => {
+  if (!on) {
+    skuRequest.cancel()
+    ++skuSeq
+    skusLoading.value = false
+    skuKeyword.value = ''
+    priceRequest.cancel()
+  }
+})
 </script>
 
 <template>
@@ -317,11 +354,25 @@ watch(visible, (on) => { if (!on) { skuRequest.cancel(); priceRequest.cancel() }
         </el-form-item>
         <el-form-item label="颜色 / SKU">
           <div v-if="adjusting" class="fixed">{{ names.sku }}</div>
-          <el-select v-else v-model="form.materialSkuId" filterable clearable :disabled="!form.materialId" placeholder="不选 = 所有颜色同价" no-data-text="这个物料没有启用的 SKU" :value-on-clear="null">
-            <el-option v-for="o in skuOptions" :key="o.value" :label="o.label" :value="o.value">
-              {{ o.label }} <span class="code dim">{{ o.code }}</span>
-            </el-option>
-          </el-select>
+          <el-select-v2
+            v-else
+            v-model="form.materialSkuId"
+            :options="filteredSkuOptions"
+            :item-height="31"
+            :loading="skusLoading"
+            filterable
+            :filter-method="onFilterSku"
+            clearable
+            :disabled="!form.materialId"
+            placeholder="不选 = 所有颜色同价"
+            :no-data-text="skuKeyword.trim() ? '无匹配的 SKU' : '这个物料没有启用的 SKU'"
+            :value-on-clear="null"
+            @visible-change="onSkuVisibleChange"
+          >
+            <template #default="{ item }">
+              {{ item.label }} <span class="code dim">{{ item.code }}</span>
+            </template>
+          </el-select-v2>
         </el-form-item>
       </template>
       <template v-else>

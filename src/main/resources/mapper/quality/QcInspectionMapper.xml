@@ -79,11 +79,16 @@
     <select id="selectReworks" resultMap="row">
         SELECT <include refid="rowColumns"/>
         <include refid="rowFrom"/>
-        WHERE q.kind = 'FINAL' AND q.result = 'FAIL' AND q.rework_done_time IS NULL AND r.status = 'APPROVED'
+        WHERE q.kind = 'FINAL' AND q.result = 'FAIL' AND r.status = 'APPROVED'
+        <choose>
+            <when test="q.status != null and q.status.name() == 'REWORKING'">
+                AND q.rework_time IS NOT NULL AND q.rework_done_time IS NULL
+            </when>
+            <otherwise>AND q.rework_time IS NULL</otherwise>
+        </choose>
         <include refid="lineFilter"/>
-        <if test="companyId != null">AND q.company_id = #{companyId}</if>
+        <if test="q.companyId != null">AND q.company_id = #{q.companyId}</if>
         ORDER BY q.inspect_date, q.id
-        LIMIT 500
     </select>
 
     <!-- 待检的来源：采购入库单一张一行（批量 = 采购数量合计，单位不止一种时空）；回货单一张一行（件数含次品） -->
@@ -237,8 +242,7 @@
         LEFT JOIN stl_deduction sd ON sd.id = q.deduction_id
         <include refid="statFilter"/>
         GROUP BY q.partner_id, p.code, p.short_name, p.name
-        ORDER BY COUNT(*) FILTER (WHERE q.result = 'FAIL') DESC, COUNT(*) DESC, p.code
-        LIMIT 500
+        ORDER BY COUNT(*) FILTER (WHERE q.result = 'FAIL') DESC, COUNT(*) DESC, p.code, q.partner_id
     </select>
 
     <select id="selectDefectCounts" resultType="map">
@@ -246,6 +250,8 @@
         FROM qc_inspection q
         CROSS JOIN LATERAL unnest(q.defect_types) AS t(v)
         <include refid="statFilter"/>
+        AND q.partner_id IN
+        <foreach collection="partnerIds" item="id" open="(" separator="," close=")">#{id}</foreach>
         GROUP BY q.partner_id, t.v
         ORDER BY q.partner_id, COUNT(*) DESC, t.v
     </select>

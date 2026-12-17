@@ -1,7 +1,7 @@
 import { http, snapshotRequestBody, type RequestOptions } from '@/utils/request'
 import type { PageResult } from '@/types/system'
 import type {
-  QcCreated, QcForm, QcKind, QcOrderOption, QcPendingQuery, QcPendingRow, QcQuery, QcRow, QcSource, QcSupplierStat,
+  QcCreated, QcForm, QcKind, QcOrderOption, QcPendingQuery, QcPendingRow, QcQuery, QcReworkStatus, QcRow, QcSource, QcSupplierStat,
 } from '@/types/quality'
 import type { PageParams } from './system'
 
@@ -17,11 +17,12 @@ export const qcApi = {
   /** 待检：最近 30 天已审核还没验的采购入库、回货，加上返修完成等再验的回货 */
   pending: (params: PageParams & QcPendingQuery) =>
     http.get<PageResult<QcPendingRow>>(`${base}/pending`, params),
-  /** 不合格、返修：尾期验货不合格还没返修完的 */
-  reworks: () => http.get<QcRow[]>(`${base}/reworks`),
-  /** 供应商质量（默认最近 90 天） */
-  supplierStats: (params: { dateFrom?: string; dateTo?: string; kind?: QcKind }) =>
-    http.get<QcSupplierStat[]>(`${base}/supplier-stats`, params),
+  /** 不合格、返修：尾期验货不合格还没返修完的，待安排、返修中分开翻页（issue #25） */
+  reworks: (params: PageParams & { status?: QcReworkStatus; companyId?: string }) =>
+    http.get<PageResult<QcRow>>(`${base}/reworks`, params),
+  /** 供应商质量（默认最近 90 天），不合格多的在前，分页（issue #27） */
+  supplierStats: (params: PageParams & { dateFrom?: string; dateTo?: string; kind?: QcKind }) =>
+    http.get<PageResult<QcSupplierStat>>(`${base}/supplier-stats`, params),
   /** 记质检前看来源单；现在不能验的回 1000（说为什么） */
   source: (kind: QcKind, sourceId: string, options?: RequestOptions) =>
     http.get<QcSource>(`${base}/source`, { kind, sourceId }, options),

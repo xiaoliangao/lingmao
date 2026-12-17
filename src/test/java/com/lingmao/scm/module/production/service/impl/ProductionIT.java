@@ -943,6 +943,59 @@ class ProductionIT {
                 .extracting("code").isEqualTo(1000);
     }
 
+    /** #23 两个事务入口：先改 L 再尝试清空 M，失败时整批、节点、单头和原回货都要回滚。 */
+    @Test
+    void issue23_clearCut_bothEntrypointsReject64AndRollbackWholeBatch_allow63Or65With2Defects() {
+        for (boolean viaNode : List.of(false, true)) {
+            for (int returned : List.of(64, 63, 65)) {
+                Fixture f = fixture();
+                long id = approvedProduction(f);
+                var items = productionOrderService.detail(id).getItems();
+                long m = items.stream().filter(i -> i.getStyleSkuId() == f.skuM).findFirst().orElseThrow().getId();
+                long l = items.stream().filter(i -> i.getStyleSkuId() == f.skuL).findFirst().orElseThrow().getId();
+                receiptService.registerCut(id, cutReq(m, 63));
+                receiptService.registerCut(id, cutReq(l, 40));
+                receiptService.receive(id, receiptReq(Map.of(m, returned), m, returned == 65 ? 2 : 0));
+                long cut = productionOrderService.detail(id).getNodes().stream().filter(n -> "CUT".equals(n.getNodeCode()))
+                        .findFirst().orElseThrow().getId();
+                long order = jdbcTemplate.queryForObject("SELECT order_id FROM prd_order WHERE id = ?", Long.class, id);
+                var beforeItems = jdbcTemplate.queryForList("SELECT * FROM prd_order_item WHERE prd_order_id = ? ORDER BY id", id);
+                var beforeNodes = jdbcTemplate.queryForList("SELECT * FROM prd_node WHERE prd_order_id = ? ORDER BY id", id);
+                var beforePrd = jdbcTemplate.queryForMap("SELECT * FROM prd_order WHERE id = ?", id);
+                var beforeOrder = jdbcTemplate.queryForMap("SELECT * FROM ord_order WHERE id = ?", order);
+                var beforeReceipts = jdbcTemplate.queryForList("SELECT * FROM prd_receipt WHERE prd_order_id = ? ORDER BY id", id);
+                var clear = cutReq(m, null);
+                if (returned == 64) {
+                    clear.setItems(List.of(cutReq(l, 41).getItems().getFirst(), clear.getItems().getFirst()));
+                }
+                Runnable action = () -> {
+                    if (viaNode) {
+                        NodeReportReq report = nodeReport(NodeReportAction.FINISH, LocalDate.now(), null);
+                        report.setCutItems(clear.getItems());
+                        nodeService.report(id, cut, report);
+                    } else receiptService.registerCut(id, clear);
+                };
+                if (returned == 64) {
+                    assertThatThrownBy(action::run).isInstanceOf(BizException.class)
+                            .hasMessageContaining("已经回了良品 64 件", "最多回 63 件", "不能清掉").extracting("code").isEqualTo(400);
+                    assertThat(jdbcTemplate.queryForList("SELECT * FROM prd_order_item WHERE prd_order_id = ? ORDER BY id", id)).isEqualTo(beforeItems);
+                    assertThat(jdbcTemplate.queryForList("SELECT * FROM prd_node WHERE prd_order_id = ? ORDER BY id", id)).isEqualTo(beforeNodes);
+                    assertThat(jdbcTemplate.queryForMap("SELECT * FROM prd_order WHERE id = ?", id)).isEqualTo(beforePrd);
+                    assertThat(jdbcTemplate.queryForMap("SELECT * FROM ord_order WHERE id = ?", order)).isEqualTo(beforeOrder);
+                    assertThat(jdbcTemplate.queryForList("SELECT * FROM prd_receipt WHERE prd_order_id = ? ORDER BY id", id)).isEqualTo(beforeReceipts);
+                    assertThat(nodeService.reports(id, cut)).isEmpty();
+                } else {
+                    action.run();
+                    assertThat(jdbcTemplate.queryForObject("SELECT cut_qty FROM prd_order_item WHERE id = ?", Integer.class, m)).isNull();
+                    assertThat(jdbcTemplate.queryForObject("SELECT done_qty FROM prd_node WHERE id = ?", Integer.class, cut)).isEqualTo(40);
+                    assertThat(jdbcTemplate.queryForList("SELECT * FROM prd_receipt WHERE prd_order_id = ? ORDER BY id", id)).isEqualTo(beforeReceipts);
+                    if (viaNode) assertThat(nodeService.reports(id, cut)).singleElement()
+                            .satisfies(r -> assertThat(r.actualFinish()).isEqualTo(LocalDate.now()));
+                }
+            }
+        }
+    }
+
     /** 品类线（RFC 013 §2）：加工厂要做款的线；别的线的人列表里没有、详情 404 */
     @Test
     void productLine_factoryMustServe_andHiddenFromOtherLines() {

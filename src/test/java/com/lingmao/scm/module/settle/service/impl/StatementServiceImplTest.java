@@ -5,6 +5,7 @@ import com.baomidou.mybatisplus.core.metadata.TableInfoHelper;
 import com.baomidou.mybatisplus.extension.plugins.pagination.Page;
 import com.lingmao.scm.TestIdentity;
 import com.lingmao.scm.common.exception.BizException;
+import com.lingmao.scm.common.exception.ErrorCodes;
 import com.lingmao.scm.common.file.FileUrlSigner;
 import com.lingmao.scm.common.seq.SerialNoGenerator;
 import com.lingmao.scm.module.basic.service.CompanyService;
@@ -215,11 +216,11 @@ class StatementServiceImplTest {
     @Test
     void confirm_needsNotesForEveryDifference() {
         TestIdentity.login(USER, List.of(StatementServiceImpl.CONFIRM));
-        CompareResult.Row same = new CompareResult.Row("1", CompareResult.Outcome.MATCH, null, null, null, BigDecimal.ZERO, null);
-        CompareResult.Row noted = new CompareResult.Row("2", CompareResult.Outcome.DIFF, null, null, null, BigDecimal.TEN, "对方单价错了");
+        CompareResult.Row same = new CompareResult.Row("1", CompareResult.Outcome.MATCH, null, null, null, BigDecimal.ZERO, null, null);
+        CompareResult.Row noted = new CompareResult.Row("2", CompareResult.Outcome.DIFF, null, null, null, BigDecimal.TEN, "对方单价错了", null);
         CompareResult.Row open = new CompareResult.Row("3", CompareResult.Outcome.THEIRS_ONLY,
                 new CompareResult.Their(List.of(5), "SH9", TO, "织带", null, new BigDecimal("50"), false), null, null,
-                new BigDecimal("50"), " ");
+                new BigDecimal("50"), " ", null);
         Statement s = statement(StatementStatus.SENT);
         s.setCompareResult(new CompareResult("x.xlsx", OffsetDateTime.now(), USER, "我", "S", 3, BigDecimal.ZERO, BigDecimal.ZERO,
                 BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(same, noted, open)));
@@ -256,6 +257,58 @@ class StatementServiceImplTest {
         assertThat(StatementServiceImpl.actions(sent, true)).containsExactly("confirm");
         assertThat(StatementServiceImpl.actions(statement(StatementStatus.CONFIRMED), true)).isEmpty();
         verify(statementMapper, never()).lockById(anyLong());
+    }
+
+    @Test
+    void issue21_unknownOrDuplicateKey_rejectsWholeRequestBeforeSaving() {
+        Statement s = withNotes("batch-1", "原说明", "batch-2", "别人写的");
+        when(statementMapper.lockById(5L)).thenReturn(s);
+        assertThatThrownBy(() -> service.saveNotes(5L, new com.lingmao.scm.module.settle.dto.CompareNotesReq(3, List.of(
+                new com.lingmao.scm.module.settle.dto.CompareNotesReq.Note("batch-1", "新说明"),
+                new com.lingmao.scm.module.settle.dto.CompareNotesReq.Note("old-1", "旧草稿")))))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(ErrorCodes.STATE_CHANGED));
+        assertThatThrownBy(() -> service.saveNotes(5L, new com.lingmao.scm.module.settle.dto.CompareNotesReq(3, List.of(
+                new com.lingmao.scm.module.settle.dto.CompareNotesReq.Note("batch-1", "甲"),
+                new com.lingmao.scm.module.settle.dto.CompareNotesReq.Note("batch-1", "乙")))))
+                .isInstanceOfSatisfying(BizException.class, e -> assertThat(e.getCode()).isEqualTo(400));
+        verify(statementMapper, never()).saveCompare(anyLong(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any());
+        assertThat(s.getCompareResult().rows()).extracting(CompareResult.Row::note).containsExactly("原说明", "别人写的");
+    }
+
+    @Test
+    void issue21_partialNotes_preserveOtherNotesAndHint_legacyNumericKeysStillWork() {
+        for (String key : List.of("batch-1", "1")) {
+            Statement s = withNotes(key, "原说明", "2", "别人写的");
+            when(statementMapper.lockById(5L)).thenReturn(s);
+            when(statementMapper.saveCompare(anyLong(), org.mockito.ArgumentMatchers.anyInt(), any(), any(), any())).thenReturn(1);
+            assertThat(service.saveNotes(5L, new com.lingmao.scm.module.settle.dto.CompareNotesReq(3,
+                    List.of(new com.lingmao.scm.module.settle.dto.CompareNotesReq.Note(key, "新说明"))))).isEqualTo(4);
+        }
+        var saved = org.mockito.ArgumentCaptor.forClass(String.class);
+        verify(statementMapper, org.mockito.Mockito.times(2)).saveCompare(anyLong(), org.mockito.ArgumentMatchers.anyInt(), any(), saved.capture(), any());
+        for (String json : saved.getAllValues()) {
+            CompareResult c = JsonMapper.builder().build().readValue(json, CompareResult.class);
+            assertThat(c.rows()).extracting(CompareResult.Row::note).containsExactly("新说明", "别人写的");
+            assertThat(c.rows().getFirst().hint()).isEqualTo("系统提示");
+        }
+    }
+
+    @Test
+    void issue24_oldJsonWithoutHint_deserializesRecordWithNullHint() {
+        var row = JsonMapper.builder().build().readValue(
+                "{\"key\":\"1\",\"outcome\":\"DIFF\",\"diffAmount\":10,\"note\":\"旧说明\"}", CompareResult.Row.class);
+        assertThat(row.key()).isEqualTo("1");
+        assertThat(row.note()).isEqualTo("旧说明");
+        assertThat(row.hint()).isNull();
+    }
+
+    private static Statement withNotes(String firstKey, String firstNote, String secondKey, String secondNote) {
+        Statement s = statement(StatementStatus.DRAFT);
+        s.setCompareResult(new CompareResult("x.xlsx", OffsetDateTime.now(), USER, "我", "S", 2, BigDecimal.ZERO, BigDecimal.ZERO,
+                BigDecimal.ZERO, BigDecimal.ZERO, BigDecimal.ZERO, List.of(
+                new CompareResult.Row(firstKey, CompareResult.Outcome.DIFF, null, null, null, BigDecimal.TEN, firstNote, "系统提示"),
+                new CompareResult.Row(secondKey, CompareResult.Outcome.DIFF, null, null, null, BigDecimal.TEN, secondNote, null))));
+        return s;
     }
 
     private static Statement statement(StatementStatus status) {

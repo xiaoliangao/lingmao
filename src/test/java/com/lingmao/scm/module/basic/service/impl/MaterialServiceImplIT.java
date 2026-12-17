@@ -116,6 +116,36 @@ class MaterialServiceImplIT {
         assertThat(materialService.page(query).getTotal()).isZero();
     }
 
+    @Test
+    void issue28_pickFiltersExactMaterial_beforePagination_andGroupsIgnoreMaterialId() {
+        Leaf leaf = leafCategory();
+        MaterialCreateReq req = createReq(leaf.id(), "IT 精确物料分页");
+        req.setColorIds(List.of(color(), color(), color(), color()));
+        long target = materialService.create(req);
+        long other = materialService.create(createReq(leaf.id(), "IT 其他物料"));
+        var skuIds = jdbcTemplate.queryForList("SELECT id FROM bas_material_sku WHERE material_id = ? ORDER BY code", Long.class, target);
+        materialService.disableSku(target, skuIds.getLast());
+        MaterialPickQuery query = new MaterialPickQuery();
+        query.setCategoryId(leaf.id());
+        query.setMaterialId(target);
+        query.setSize(2);
+        var first = materialService.pick(query);
+        assertThat(first.getTotal()).isEqualTo(3);
+        assertThat(first.getList()).hasSize(2).allSatisfy(r -> assertThat(r.getMaterialId()).isEqualTo(target));
+        query.setPage(2);
+        var second = materialService.pick(query);
+        assertThat(second.getTotal()).isEqualTo(3);
+        assertThat(second.getList()).singleElement().satisfies(r -> {
+            assertThat(r.getMaterialId()).isEqualTo(target);
+            assertThat(r.getSkuId()).isEqualTo(skuIds.get(2));
+        });
+        query.setPage(1);
+        query.setSize(20);
+        assertThat(materialService.pickGroups(query).getList()).extracting(r -> r.getMaterialId()).containsExactlyInAnyOrder(target, other);
+        query.setMaterialId(other);
+        assertThat(materialService.pick(query).getList()).singleElement().satisfies(r -> assertThat(r.getMaterialId()).isEqualTo(other));
+    }
+
     /** 规则：SKU 被价格档案引用了，删物料整个回滚：返回 1005"已被价格档案引用"，SKU、物料的图、SKU 的图都还在 */
     @Test
     void delete_skuReferencedByPrice_1005AndNothingDeleted() {

@@ -147,7 +147,7 @@ export interface CompareOurs {
 }
 
 export interface CompareRow {
-  /** 写说明时用 */
+  /** 写说明时用："比对批次-序号"，重新比对换批次（issue #21）；12-17 以前存的是纯序号 */
   key: string
   outcome: CompareOutcome
   their: CompareTheirs | null
@@ -157,6 +157,8 @@ export interface CompareRow {
   diffAmount: number
   /** 和对方谈的结果 */
   note: string | null
+  /** 系统提示：弱匹配有几张一样好、没自动配时说明（issue #24）；没有是 null（12-17 以前存的比对结果没有这个字段） */
+  hint?: string | null
 }
 
 export interface CompareResult {

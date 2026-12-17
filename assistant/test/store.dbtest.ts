@@ -3,6 +3,7 @@ import { randomUUID } from 'node:crypto'
 import { cp, mkdtemp, rm, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { after, before, beforeEach, describe, test } from 'node:test'
 import pg from 'pg'
 import { Store } from '../src/store.ts'
@@ -16,7 +17,8 @@ const URL_ = process.env.ASSISTANT_TEST_DATABASE_URL ?? 'postgres://scm_assistan
 for (const u of [ADMIN_URL, URL_]) {
   if (!new URL(u).pathname.endsWith('_test')) throw new Error(`DB 测试只连 _test 结尾的库：${u}`)
 }
-const MIGRATIONS = new URL('../migrations', import.meta.url).pathname
+// 和 src/main.ts 一样转成本机路径：Windows 上 URL 的 pathname 是 /C:/…、中文和空格还没解码（issue #29）
+const MIGRATIONS = fileURLToPath(new URL('../migrations', import.meta.url))
 
 const admin = new pg.Pool({ connectionString: ADMIN_URL, max: 2 })
 let store: Store

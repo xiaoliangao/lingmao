@@ -39,13 +39,13 @@ final class TheirSheetReader {
 
     /** 表里的一行 */
     record TheirRow(int rowNo, String no, String orderNo, LocalDate date, String description, BigDecimal qty, BigDecimal price,
-                    BigDecimal amount, boolean deduct) {
+                    BigDecimal amount, boolean deduct, String hint) {
     }
 
     record Parsed(String sheetName, List<TheirRow> rows) {
     }
 
-    enum Field { DEDUCT, DATE, PRICE, ORDER_NO, DESC, NO, QTY, AMOUNT, UNIT, NOTE }
+    enum Field { DEDUCT, DATE, PRICE, ORDER_NO, DESC, NO, QTY, AMOUNT, UNIT, TYPE, NOTE }
 
     private static final int HEADER_SCAN_ROWS = 30;
     private static final List<String> ORDER_NO_WORDS = List.of("订单号", "合同号", "生产单号", "采购单号", "加工单号", "订单编号");
@@ -55,6 +55,10 @@ final class TheirSheetReader {
     private static final List<String> NO_WORDS = List.of("单号", "单据号", "单据编号", "票号");
     /** 带扣款字样、但写的是原因的列（扣款原因、扣款说明）：当备注，不当扣款金额 */
     private static final List<String> NOTE_WORDS = List.of("原因", "说明", "备注", "事由", "类型", "类别", "项目");
+    private static final List<String> TYPE_WORDS = List.of("类型", "业务类型", "单据类型", "交易类型", "类别");
+    // 只允许紧邻的否定词及助词，避免把“不良品退货”“无纺布退货”当成否定。
+    private static final Pattern NEGATION = Pattern.compile("(?:没有|不|无|没|未|免|非)(?:需要|需|要|用|须|必|予|作|做|再|曾)?$");
+    private static final List<String> GOODS_WORDS = List.of("货款", "送货", "发货", "出货", "入库", "收货", "销售", "正常");
     private static final List<String> AMOUNT_WORDS = List.of("金额", "小计", "货款", "总额", "应付", "总价", "合计", "价税");
     private static final List<String> DEDUCT_WORDS = List.of("扣款", "扣除", "扣减", "扣罚", "罚款", "索赔", "赔款");
     private static final List<String> RETURN_WORDS = List.of("退货", "退回", "退料");
@@ -117,6 +121,7 @@ final class TheirSheetReader {
     }
 
     static Field classify(String t) {
+        if (TYPE_WORDS.contains(t)) return Field.TYPE;
         if (DEDUCT_WORDS.stream().anyMatch(t::contains) || t.equals("扣")) {
             return NOTE_WORDS.stream().anyMatch(t::contains) ? Field.NOTE : Field.DEDUCT;
         }
@@ -163,7 +168,11 @@ final class TheirSheetReader {
             String orderNo = firstText(sheet, row, cols.get(Field.ORDER_NO), merged, f);
             LocalDate date = date(merged.cell(sheet, row, first(cols, Field.DATE)), f, periodEnd);
             String desc = joinText(sheet, row, cols.get(Field.DESC), merged, f);
-            String note = joinText(sheet, row, cols.get(Field.NOTE), merged, f);
+            String type = firstText(sheet, row, cols.get(Field.TYPE), merged, f);
+            List<Integer> noteCols = new ArrayList<>(cols.getOrDefault(Field.NOTE, List.of()));
+            noteCols.addAll(cols.getOrDefault(Field.TYPE, List.of()));
+            noteCols.sort(Integer::compareTo);
+            String note = joinText(sheet, row, noteCols, merged, f);
             if (isTotal(row, f) && (no.isEmpty() || isTotalText(no) || isTotalText(desc) || isTotalText(note))) {
                 continue;
             }
@@ -184,27 +193,48 @@ final class TheirSheetReader {
             if (out.size() >= Excel.MAX_IMPORT_ROWS) {
                 throw new BizException("对方对账单超过 " + Excel.MAX_IMPORT_ROWS + " 行了，分几个文件传");
             }
-            String words = desc + " " + note + " " + no;
+            boolean knownType = affirmative(type, GOODS_WORDS) != null || affirmative(type, RETURN_WORDS) != null
+                    || affirmative(type, DEDUCT_WORDS) != null;
+            String words = knownType ? type : desc + " " + note + " " + no;
+            String deductionWord = affirmative(words, DEDUCT_WORDS);
+            String returnWord = affirmative(words, RETURN_WORDS);
             int rowNo = r + 1;
             if (deductMoney) {
-                out.add(new TheirRow(rowNo, no, orderNo, date, desc.isEmpty() ? "扣款" : desc, null, null, deduct.abs(), true));
+                out.add(new TheirRow(rowNo, no, orderNo, date, desc.isEmpty() ? "扣款" : desc, null, null, deduct.abs(), true, null));
             }
             if (money || zeroLine) {
-                if (money && !deductMoney && DEDUCT_WORDS.stream().anyMatch(words::contains)) {
-                    out.add(new TheirRow(rowNo, no, orderNo, date, desc, null, null, amount.abs(), true));
+                if (money && !deductMoney && deductionWord != null) {
+                    out.add(new TheirRow(rowNo, no, orderNo, date, desc, null, null, amount.abs(), true, !knownType ? inferred(rowNo, deductionWord, "扣款") : null));
                     continue;
                 }
-                if (amount.signum() > 0 && RETURN_WORDS.stream().anyMatch(words::contains)) {
+                String hint = null;
+                if (amount.signum() > 0 && returnWord != null) {
+                    if (!knownType) hint = inferred(rowNo, returnWord, "退货");
                     amount = amount.negate();
                     qty = qty == null ? null : qty.abs().negate();
                 } else if (amount.signum() < 0 && qty != null && qty.signum() > 0) {
                     // 退货金额写了负数、数量还写正数的：数量跟着记负
                     qty = qty.negate();
                 }
-                out.add(new TheirRow(rowNo, no, orderNo, date, desc, qty, price, amount, false));
+                out.add(new TheirRow(rowNo, no, orderNo, date, desc, qty, price, amount, false, hint));
             }
         }
         return out;
+    }
+
+    /** 同一关键词可以出现几次：否定的那次忽略，后面明确发生的仍然算。 */
+    private static String affirmative(String words, List<String> keywords) {
+        for (String keyword : keywords) {
+            for (int at = words.indexOf(keyword); at >= 0; at = words.indexOf(keyword, at + keyword.length())) {
+                String before = words.substring(Math.max(0, at - 4), at);
+                if (!NEGATION.matcher(before).find()) return keyword;
+            }
+        }
+        return null;
+    }
+
+    private static String inferred(int rowNo, String word, String type) {
+        return "对方第 " + rowNo + " 行按摘要、备注里的「" + word + "」记成了" + type + "，请核实";
     }
 
     /** 几列里第一个有字的（单号：单号、送货单号都有时取左边先写了的） */

@@ -221,6 +221,49 @@ class QcInspectionServiceImplTest {
                 .isInstanceOf(BizException.class).hasMessageContaining("已经安排了返修，结论不能再改");
     }
 
+    @Test
+    void issue27_supplierStatsDefaultsDatesAndLoadsDefectsOnlyForCurrentPage() {
+        var q = new com.lingmao.scm.module.quality.dto.QcStatQuery();
+        q.setPage(2);
+        q.setSize(2);
+        var partner = new com.lingmao.scm.module.quality.dto.QcSupplierStat();
+        partner.setPartnerId(9L);
+        var page = new com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.lingmao.scm.module.quality.dto.QcSupplierStat>(2, 2, 3);
+        page.setRecords(List.of(partner));
+        when(qcMapper.selectSupplierStats(any(), eq(q), any())).thenReturn(page);
+        when(qcMapper.selectDefectCounts(eq(q), any(), eq(List.of(9L)))).thenReturn(List.of(
+                java.util.Map.of("partnerId", 9L, "defectType", "COLOR")));
+        var result = service.supplierStats(q);
+        assertThat(result.getTotal()).isEqualTo(3);
+        assertThat(result.getList()).singleElement().satisfies(r -> assertThat(r.getTopDefects()).containsExactly("COLOR"));
+        assertThat(q.getDateTo()).isEqualTo(TODAY);
+        assertThat(q.getDateFrom()).isEqualTo(TODAY.minusDays(90));
+        verify(qcMapper).selectDefectCounts(eq(q), any(), eq(List.of(9L)));
+    }
+
+    @Test
+    void issue25_reworksForwardsStatusCompanyAndPage_andEmptyStatsSkipDefectQuery() {
+        var q = new com.lingmao.scm.module.quality.dto.QcReworkQuery();
+        assertThat(q.getStatus()).isEqualTo(com.lingmao.scm.module.quality.dto.QcReworkQuery.Status.PENDING);
+        q.setStatus(com.lingmao.scm.module.quality.dto.QcReworkQuery.Status.REWORKING);
+        q.setCompanyId(1L);
+        q.setPage(2);
+        q.setSize(2);
+        when(qcMapper.selectReworks(any(), eq(q), any())).thenAnswer(inv -> {
+            com.baomidou.mybatisplus.core.metadata.IPage<QcRowVO> p = inv.getArgument(0);
+            assertThat(p.getCurrent()).isEqualTo(2);
+            assertThat(p.getSize()).isEqualTo(2);
+            p.setTotal(3);
+            return p;
+        });
+        assertThat(service.reworks(q).getTotal()).isEqualTo(3);
+        var stats = new com.lingmao.scm.module.quality.dto.QcStatQuery();
+        when(qcMapper.selectSupplierStats(any(), eq(stats), any())).thenReturn(
+                new com.baomidou.mybatisplus.extension.plugins.pagination.Page<com.lingmao.scm.module.quality.dto.QcSupplierStat>());
+        assertThat(service.supplierStats(stats).getList()).isEmpty();
+        verify(qcMapper, never()).selectDefectCounts(any(), any(), any());
+    }
+
     private static QcSourceVO receipt() {
         QcSourceVO s = new QcSourceVO();
         s.setSourceId(31L);

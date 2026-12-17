@@ -20,6 +20,7 @@ import com.lingmao.scm.module.quality.dto.QcPendingRow;
 import com.lingmao.scm.module.quality.dto.QcQuery;
 import com.lingmao.scm.module.quality.dto.QcReq;
 import com.lingmao.scm.module.quality.dto.QcReworkReq;
+import com.lingmao.scm.module.quality.dto.QcReworkQuery;
 import com.lingmao.scm.module.quality.dto.QcRowVO;
 import com.lingmao.scm.module.quality.dto.QcSourceVO;
 import com.lingmao.scm.module.quality.dto.QcStatQuery;
@@ -109,10 +110,10 @@ public class QcInspectionServiceImpl implements QcInspectionService {
     }
 
     @Override
-    public List<QcRowVO> reworks(Long companyId) {
-        List<QcRowVO> rows = qcMapper.selectReworks(companyId, LineScope.current());
-        fill(rows);
-        return rows;
+    public PageResult<QcRowVO> reworks(QcReworkQuery query) {
+        var page = qcMapper.selectReworks(query.toPage(), query, LineScope.current());
+        fill(page.getRecords());
+        return PageResult.of(page);
     }
 
     @Override
@@ -151,7 +152,7 @@ public class QcInspectionServiceImpl implements QcInspectionService {
     }
 
     @Override
-    public List<QcSupplierStat> supplierStats(QcStatQuery query) {
+    public PageResult<QcSupplierStat> supplierStats(QcStatQuery query) {
         LocalDate today = LocalDate.now(clock);
         if (query.getDateTo() == null) {
             query.setDateTo(today);
@@ -163,16 +164,19 @@ public class QcInspectionServiceImpl implements QcInspectionService {
             throw new BizException(400, "开始日期不能晚于结束日期");
         }
         LineScope lines = LineScope.current();
-        List<QcSupplierStat> rows = qcMapper.selectSupplierStats(query, lines);
+        var page = qcMapper.selectSupplierStats(query.toPage(), query, lines);
+        List<QcSupplierStat> rows = page.getRecords();
+        if (rows.isEmpty()) return PageResult.of(page);
+        List<Long> partnerIds = rows.stream().map(QcSupplierStat::getPartnerId).toList();
         Map<Long, List<String>> top = new LinkedHashMap<>();
-        for (Map<String, Object> c : qcMapper.selectDefectCounts(query, lines)) {   // 每家按次数多的在前
+        for (Map<String, Object> c : qcMapper.selectDefectCounts(query, lines, partnerIds)) {   // 每家按次数多的在前
             List<String> list = top.computeIfAbsent(((Number) c.get("partnerId")).longValue(), k -> new ArrayList<>());
             if (list.size() < 3) {
                 list.add((String) c.get("defectType"));
             }
         }
         rows.forEach(r -> r.setTopDefects(top.getOrDefault(r.getPartnerId(), List.of())));
-        return rows;
+        return PageResult.of(page);
     }
 
     @Override

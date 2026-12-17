@@ -189,6 +189,9 @@ export interface QcOrderOption {
   totalQty: number | null
 }
 
+/** 不合格、返修页签的两块：PENDING 待安排返修（首页 QC_REWORK 数的就是它）、REWORKING 返修中 */
+export type QcReworkStatus = 'PENDING' | 'REWORKING'
+
 export interface QcSupplierStat {
   partnerId: string
   partnerCode: string

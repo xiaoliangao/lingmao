@@ -1,10 +1,11 @@
 <script setup lang="ts">
-import { onMounted, ref } from 'vue'
+import { ref } from 'vue'
 import { qcApi } from '@/api/quality'
 import DateRange from '@/components/DateRange.vue'
 import FilterBar from '@/components/FilterBar.vue'
 import FilterItem from '@/components/FilterItem.vue'
 import { useDict } from '@/composables/useDict'
+import { useTable } from '@/composables/useTable'
 import type { QcKind, QcSupplierStat } from '@/types/quality'
 import { formatDateRange, formatMoney, formatQty } from '@/utils/format'
 
@@ -13,9 +14,6 @@ import { formatDateRange, formatMoney, formatQty } from '@/utils/format'
  * 回货的次品率在 报表 › 供应商绩效
  */
 const defectLabel = useDict('qc_defect_type').labelOf
-const rows = ref<QcSupplierStat[]>([])
-const loading = ref(false)
-const kind = ref<'' | QcKind>('')
 const dates = ref<[string, string] | null>(null)
 
 const KIND_OPTIONS = [
@@ -26,19 +24,33 @@ const KIND_OPTIONS = [
   { label: '产前样', value: 'PRE_PRODUCTION' },
 ]
 
-async function load() {
-  loading.value = true
-  try {
-    rows.value = await qcApi.supplierStats({ kind: kind.value || undefined, dateFrom: dates.value?.[0], dateTo: dates.value?.[1] })
-  } finally {
-    loading.value = false
-  }
-}
-onMounted(load)
+const { query, page, size, pageSizes, list, total, loading, load, search, cancel } = useTable({
+  fetch: qcApi.supplierStats,
+  query: {
+    kind: '' as '' | QcKind,
+    dateFrom: undefined as string | undefined,
+    dateTo: undefined as string | undefined,
+  },
+  normalize: ({ kind, ...rest }) => ({
+    ...rest,
+    kind: kind || undefined,
+  }),
+})
 
 // 弹层里的条件改了、去掉了，FilterBar 自己会 @search：这里只改条件，再查就重复发了（agy T-77e556 P1-8）
 function onDates(val: [string, string] | null | undefined) {
   dates.value = val ?? null
+  query.dateFrom = val?.[0]
+  query.dateTo = val?.[1]
+}
+
+/** 切类型、换日期时立刻作废在途旧请求，并回到第 1 页 */
+function onFilterSearch() {
+  if (page.value !== 1) {
+    cancel()
+    loading.value = true
+  }
+  search()
 }
 
 const pct = (n: number | null | undefined, d: number | null | undefined) => (n != null && d ? `${((n / d) * 100).toFixed(1)}%` : '—')
@@ -48,16 +60,16 @@ defineExpose({ reload: load })
 
 <template>
   <div>
-    <FilterBar @search="load">
+    <FilterBar @search="onFilterSearch">
       <template #left>
-        <el-segmented v-model="kind" :options="KIND_OPTIONS" @change="load" />
+        <el-segmented v-model="query.kind" :options="KIND_OPTIONS" @change="onFilterSearch" />
       </template>
       <FilterItem label="检验日期" :text="formatDateRange(dates)" @clear="onDates(null)">
         <DateRange :model-value="dates" @update:model-value="onDates" />
       </FilterItem>
     </FilterBar>
 
-    <el-table v-loading="loading" :data="rows" row-key="partnerId" scrollbar-always-on
+    <el-table v-loading="loading" :data="list" row-key="partnerId" scrollbar-always-on
       empty-text="这段时间没有检验记录：换个日期看看">
       <el-table-column label="供应商" width="160" fixed="left">
         <template #default="{ row }"><span class="code dim">{{ row.partnerCode }}</span> {{ row.partnerName }}</template>
@@ -86,6 +98,15 @@ defineExpose({ reload: load })
         <template #default="{ row }">{{ row.deductAmount != null ? formatMoney(row.deductAmount) : '—' }}</template>
       </el-table-column>
     </el-table>
+
+    <el-pagination
+      v-model:current-page="page"
+      v-model:page-size="size"
+      class="pagination"
+      layout="total, sizes, prev, pager, next"
+      :page-sizes="pageSizes"
+      :total="total"
+    />
   </div>
 </template>
 

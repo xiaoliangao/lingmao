@@ -1,28 +1,49 @@
 <script setup lang="ts">
-import { computed, onActivated, onMounted, ref } from 'vue'
+import { computed, onActivated, onMounted, reactive, ref, shallowRef, watch } from 'vue'
+import axios from 'axios'
 import { ElMessage, ElMessageBox, type TableInstance } from 'element-plus'
 import { qcApi } from '@/api/quality'
 import BatchBar from '@/components/BatchBar.vue'
 import type { BatchAction, BatchResult } from '@/components/batchBar'
+import FilterBar from '@/components/FilterBar.vue'
 import StatusTag from '@/components/StatusTag.vue'
 import { reloadOnConflict } from '@/components/doc/docUtils'
+import { useLatestRequest } from '@/composables/useLatestRequest'
+import { PAGE_SIZES } from '@/composables/useTable'
 import { useUserStore } from '@/stores/user'
-import type { QcRow } from '@/types/quality'
+import type { QcReworkStatus, QcRow } from '@/types/quality'
 import { formatDate, formatDateTime, formatQty } from '@/utils/format'
+import { ApiError } from '@/utils/request'
 import { orderLink, sourceLink } from './qcLinks'
 
 /**
- * 质检页的"不合格、返修"页签：尾期验货不合格还没返修完的回货。
+ * 质检页的"不合格、返修"页签：尾期验货不合格还没返修完的回货，分「待安排」「返修中」两块各自翻页。
  * 「返修」写返修说明（回货拉回工厂）→ 返修中；「返修完成」→ 这批回货回到待检，再验一次（emit done，待检页签刷新）
  */
 const emit = defineEmits<{ done: []; reworked: [] }>()
 const user = useUserStore()
 const canEdit = computed(() => user.hasPerm('quality:inspection:edit'))
-const rows = ref<QcRow[]>([])
+const status = ref<QcReworkStatus>('PENDING')
+const page = ref(1)
+const size = ref(PAGE_SIZES[0]!)
+const pageSizes = PAGE_SIZES
+const rows = shallowRef<QcRow[]>([])
+const total = ref(0)
 const loading = ref(false)
+const counts = reactive<Record<QcReworkStatus, number | null>>({ PENDING: null, REWORKING: null })
 const tableRef = ref<TableInstance>()
 const selected = ref<QcRow[]>([])
 const canMarkDone = (row: QcRow) => !!row.reworkTime
+const isReworking = computed(() => status.value === 'REWORKING')
+
+const segmentOptions = computed(() => [
+  { label: counts.PENDING == null ? '待安排' : `待安排 ${counts.PENDING}`, value: 'PENDING' as QcReworkStatus },
+  { label: counts.REWORKING == null ? '返修中' : `返修中 ${counts.REWORKING}`, value: 'REWORKING' as QcReworkStatus },
+])
+
+const emptyText = computed(() => (isReworking.value
+  ? '没有返修中的回货：安排返修后的回货会列在这里，返修回来后点「返修完成」'
+  : '没有待安排返修的回货：尾期验货不合格的回货会列在这里'))
 
 const batchActions: BatchAction<QcRow>[] = [
   {
@@ -39,14 +60,54 @@ function onBatchDone(result: BatchResult<QcRow>) {
   if (result.succeeded.length > 0) emit('done')
 }
 
+const listRequest = useLatestRequest()
+let listSeq = 0
+
 async function load() {
+  const current = ++listSeq
+  const read = listRequest.begin()
+  const active = status.value
+  const other: QcReworkStatus = active === 'PENDING' ? 'REWORKING' : 'PENDING'
   loading.value = true
   try {
-    rows.value = await qcApi.reworks()
+    const [pageSettled, otherSettled] = await read.run(() => Promise.allSettled([
+      qcApi.reworks({ status: active, page: page.value, size: size.value }),
+      qcApi.reworks({ status: other, page: 1, size: 1 }),
+    ]))
+    if (current !== listSeq || !read.current()) return
+    let unexpectedError: unknown = null
+    if (pageSettled.status === 'fulfilled') {
+      rows.value = pageSettled.value.list
+      total.value = pageSettled.value.total
+      counts[active] = pageSettled.value.total
+    } else if (!axios.isCancel(pageSettled.reason) && !(pageSettled.reason instanceof ApiError)) {
+      unexpectedError = pageSettled.reason
+    }
+    if (otherSettled.status === 'fulfilled') {
+      counts[other] = otherSettled.value.total
+    } else if (!unexpectedError && !axios.isCancel(otherSettled.reason) && !(otherSettled.reason instanceof ApiError)) {
+      unexpectedError = otherSettled.reason
+    }
+    if (unexpectedError) throw unexpectedError
   } finally {
-    loading.value = false
+    if (current === listSeq) loading.value = false
   }
 }
+
+function onStatusChange() {
+  tableRef.value?.clearSelection()
+  selected.value = []
+  if (page.value !== 1) {
+    ++listSeq
+    listRequest.cancel()
+    loading.value = true
+    page.value = 1
+  } else {
+    void load()
+  }
+}
+
+watch([page, size], () => void load())
 onMounted(load)
 let activated = false
 onActivated(() => {
@@ -104,16 +165,22 @@ defineExpose({ reload: load })
 
 <template>
   <div>
+    <FilterBar>
+      <template #left>
+        <el-segmented v-model="status" :options="segmentOptions" @change="onStatusChange" />
+      </template>
+    </FilterBar>
+
     <el-table
       ref="tableRef"
       v-loading="loading"
       :data="rows"
       row-key="id"
       scrollbar-always-on
-      empty-text="没有不合格、在返修的回货：尾期验货不合格的回货会列在这里，等安排返修"
+      :empty-text="emptyText"
       @selection-change="selected = $event"
     >
-      <el-table-column v-if="canEdit" type="selection" width="40" fixed="left" reserve-selection :selectable="canMarkDone" />
+      <el-table-column v-if="canEdit && isReworking" type="selection" width="40" fixed="left" reserve-selection :selectable="canMarkDone" />
       <el-table-column label="回货单" width="170" fixed="left">
       <template #default="{ row }">
         <router-link v-if="sourceLink(row as QcRow)" class="code link" :to="sourceLink(row as QcRow)!">{{ row.sourceNo }}</router-link>
@@ -158,8 +225,17 @@ defineExpose({ reload: load })
       </el-table-column>
     </el-table>
 
+    <el-pagination
+      v-model:current-page="page"
+      v-model:page-size="size"
+      class="pagination"
+      layout="total, sizes, prev, pager, next"
+      :page-sizes="pageSizes"
+      :total="total"
+    />
+
     <BatchBar
-      v-if="canEdit"
+      v-if="canEdit && isReworking"
       :rows="selected"
       :table="tableRef"
       :actions="batchActions"

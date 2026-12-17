@@ -63,6 +63,11 @@ class ProductionCuts {
             if (cut != null && cut > ProductionRules.maxPieces(line.getQty())) {
                 throw new BizException(400, sku + "：裁床数最多 " + ProductionRules.maxPieces(line.getQty()) + "（件数 " + line.getQty() + " 的 105%）");
             }
+            if (cut == null && ProductionRules.good(line) > ProductionRules.maxPieces(line.getQty())) {
+                throw new BizException(400, sku + "：已经回了良品 " + ProductionRules.good(line)
+                        + " 件，清掉裁床数后按件数 " + line.getQty() + " 最多回 "
+                        + ProductionRules.maxPieces(line.getQty()) + " 件，不能清掉");
+            }
             int least = ProductionRules.minCut(ProductionRules.good(line));
             if (cut != null && cut < least) {
                 throw new BizException(400, sku + "：已经回了良品 " + ProductionRules.good(line) + " 件，裁床数不能少于 " + least);

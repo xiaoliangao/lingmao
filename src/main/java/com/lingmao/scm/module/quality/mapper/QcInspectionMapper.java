@@ -6,6 +6,7 @@ import com.lingmao.scm.module.quality.dto.QcOrderOption;
 import com.lingmao.scm.module.quality.dto.QcPendingQuery;
 import com.lingmao.scm.module.quality.dto.QcPendingRow;
 import com.lingmao.scm.module.quality.dto.QcQuery;
+import com.lingmao.scm.module.quality.dto.QcReworkQuery;
 import com.lingmao.scm.module.quality.dto.QcRowVO;
 import com.lingmao.scm.module.quality.dto.QcSourceVO;
 import com.lingmao.scm.module.quality.dto.QcStatQuery;
@@ -36,7 +37,7 @@ public interface QcInspectionMapper extends BaseMapper<QcInspection> {
     List<QcRowVO> selectHistory(@Param("kind") String kind, @Param("sourceId") long sourceId);
 
     /** 尾期验货不合格、还没返修完的（不合格待安排返修、返修中），早的在前 */
-    List<QcRowVO> selectReworks(@Param("companyId") Long companyId, @Param("lines") LineScope lines);
+    IPage<QcRowVO> selectReworks(IPage<QcRowVO> page, @Param("q") QcReworkQuery query, @Param("lines") LineScope lines);
 
     /** 待检：since 以后已审核还没验的采购入库单、回货单，加上返修完成等再验的回货单（不管日期） */
     IPage<QcPendingRow> selectPending(IPage<QcPendingRow> page, @Param("q") QcPendingQuery query,
@@ -60,10 +61,11 @@ public interface QcInspectionMapper extends BaseMapper<QcInspection> {
     /** 记产前样、中检时选生产单：已审核、生产中、已完成的，新的在前，最多 20 张 */
     List<QcOrderOption> selectOrderOptions(@Param("keyword") String keyword, @Param("lines") LineScope lines);
 
-    List<QcSupplierStat> selectSupplierStats(@Param("q") QcStatQuery query, @Param("lines") LineScope lines);
+    IPage<QcSupplierStat> selectSupplierStats(IPage<QcSupplierStat> page, @Param("q") QcStatQuery query, @Param("lines") LineScope lines);
 
-    /** 每家的问题类型出现了几次：partner_id、defect_type、n */
-    List<Map<String, Object>> selectDefectCounts(@Param("q") QcStatQuery query, @Param("lines") LineScope lines);
+    /** 本页供应商的问题类型出现了几次：partner_id、defect_type、n；partnerIds 不能为空 */
+    List<Map<String, Object>> selectDefectCounts(@Param("q") QcStatQuery query, @Param("lines") LineScope lines,
+                                               @Param("partnerIds") List<Long> partnerIds);
 
     @Select("SELECT * FROM qc_inspection WHERE id = #{id} FOR UPDATE")
     @ResultMap("mybatis-plus_QcInspection")

@@ -10,6 +10,7 @@ import com.lingmao.scm.module.quality.dto.QcPendingRow;
 import com.lingmao.scm.module.quality.dto.QcQuery;
 import com.lingmao.scm.module.quality.dto.QcReq;
 import com.lingmao.scm.module.quality.dto.QcReworkReq;
+import com.lingmao.scm.module.quality.dto.QcReworkQuery;
 import com.lingmao.scm.module.quality.dto.QcRowVO;
 import com.lingmao.scm.module.quality.dto.QcSourceVO;
 import com.lingmao.scm.module.quality.dto.QcStatQuery;
@@ -153,12 +154,12 @@ class QualityIT {
                 today, BigDecimal.TEN, "改", null))).hasMessageContaining("是质检记录 " + first.no() + " 登记的");
 
         // 返修 → 返修中不能再验 → 返修完成，又在待检、第 2 次
-        assertThat(qcService.reworks(f.company)).extracting(QcRowVO::getNo).containsExactly(first.no());
+        assertThat(qcService.reworks(reworkQuery(f.company)).getList()).extracting(QcRowVO::getNo).containsExactly(first.no());
         int v = qcService.rework(first.id(), new QcReworkReq(row.getVersion(), "领口拆了重上，工厂 3 天后送回"));
         assertThatThrownBy(() -> qcService.source(QcKind.FINAL, receipt)).hasMessageContaining("在返修");
         assertThatThrownBy(() -> qcService.delete(first.id())).hasMessageContaining("已经安排了返修，不能删");
         qcService.reworkDone(first.id(), new QcReworkReq(v, null));
-        assertThat(qcService.reworks(f.company)).isEmpty();
+        assertThat(qcService.reworks(reworkQuery(f.company)).getList()).isEmpty();
         assertThat(qcService.pending(pq).getList()).extracting(QcPendingRow::getSourceNo, QcPendingRow::getAttemptNo)
                 .containsExactly(tuple("HH" + f.tag, 2));
         QcCreatedVO second = qcService.create(new QcReq(null, QcKind.FINAL, receipt, today, new BigDecimal("32"), BigDecimal.ONE,
@@ -172,7 +173,7 @@ class QualityIT {
         assertThat(qcService.page(q).getList()).extracting(QcRowVO::getNo).containsExactly(second.no(), first.no(), incoming.no());
         QcStatQuery sq = new QcStatQuery();
         sq.setCompanyId(f.company);
-        List<QcSupplierStat> stats = qcService.supplierStats(sq);
+        List<QcSupplierStat> stats = qcService.supplierStats(sq).getList();
         assertThat(stats).extracting(QcSupplierStat::getPartnerId, QcSupplierStat::getInspectCount, QcSupplierStat::getFailCount,
                         QcSupplierStat::getConcessionCount, s -> n(s.getDeductAmount()), QcSupplierStat::getTopDefects)
                 .containsExactlyInAnyOrder(tuple(f.factory, 2L, 1L, 0L, "150", List.of("WORKMANSHIP")),
@@ -222,6 +223,111 @@ class QualityIT {
                 QcResult.CONCESSION, List.of("COLOR"), "色差", null, new BigDecimal("20"))))
                 .hasMessageContaining("不在你管的品类线里");
         assertThat(jdbc.queryForObject("SELECT COUNT(*) FROM qc_inspection WHERE inv_doc_id = ?", Long.class, doc2)).isZero();
+    }
+
+    @Test
+    void issue25_reworkPagesHaveSeparateTotals_homepageScopeAndCompletionStayAligned() {
+        Fixture f = fixture();
+        var pendingIds = new java.util.ArrayList<Long>();
+        var workingIds = new java.util.ArrayList<Long>();
+        for (int i = 0; i < 5; i++) {
+            long receipt = receipt(f, "HHPAGE" + f.tag + i, LocalDate.now(), 20);
+            var created = qcService.create(new QcReq(null, QcKind.FINAL, receipt, LocalDate.now(), BigDecimal.TEN,
+                    BigDecimal.ONE, QcResult.FAIL, List.of("WORKMANSHIP"), "需要返修", null, null));
+            if (i < 3) pendingIds.add(created.id());
+            else {
+                qcService.rework(created.id(), new QcReworkReq(qcService.detail(created.id()).getVersion(), "返修"));
+                workingIds.add(created.id());
+            }
+        }
+        var q = reworkQuery(f.company);
+        q.setSize(2);
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(3);
+        assertThat(qcService.reworks(q).getList()).extracting(QcRowVO::getId).containsExactlyElementsOf(pendingIds.subList(0, 2));
+        q.setPage(2);
+        assertThat(qcService.reworks(q).getList()).extracting(QcRowVO::getId).containsExactly(pendingIds.getLast());
+        q.setStatus(QcReworkQuery.Status.REWORKING);
+        q.setPage(1);
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(2);
+        assertThat(qcService.reworks(q).getList()).extracting(QcRowVO::getId).containsExactlyElementsOf(workingIds);
+        q.setSize(1);
+        q.setPage(2);
+        assertThat(qcService.reworks(q).getList()).extracting(QcRowVO::getId).containsExactly(workingIds.getLast());
+        assertThat(qcService.reworks(new QcReworkQuery()).getTotal()).isEqualTo(qcService.reworkPendingCount());
+        qcService.reworkDone(workingIds.getFirst(), new QcReworkReq(qcService.detail(workingIds.getFirst()).getVersion(), null));
+        q.setPage(1);
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(1);
+        q.setStatus(QcReworkQuery.Status.PENDING);
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(3);
+        long arranging = pendingIds.getFirst();
+        qcService.rework(arranging, new QcReworkReq(qcService.detail(arranging).getVersion(), "现在安排"));
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(2);
+        q.setStatus(QcReworkQuery.Status.REWORKING);
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(2);
+        q.setStatus(QcReworkQuery.Status.PENDING);
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(2);
+        assertThat(qcService.reworks(new QcReworkQuery()).getTotal()).isEqualTo(qcService.reworkPendingCount());
+        jdbc.update("UPDATE prd_receipt SET status = 'VOIDED' WHERE id = (SELECT prd_receipt_id FROM qc_inspection WHERE id = ?)", pendingIds.getLast());
+        assertThat(qcService.reworks(q).getTotal()).isEqualTo(1);
+        var scoped = new java.util.ArrayList<>(PERMS);
+        scoped.add("line:FOOTWEAR");
+        TestIdentity.login(f.user, scoped);
+        assertThat(qcService.reworks(q).getTotal()).isZero();
+        assertThat(qcService.reworks(new QcReworkQuery()).getTotal()).isEqualTo(qcService.reworkPendingCount());
+        TestIdentity.login(f.user, PERMS);
+        q.setCompanyId(-1L);
+        assertThat(qcService.reworks(q).getTotal()).isZero();
+    }
+
+    @Test
+    void issue27_supplierStatsPageAllSuppliers_stableTiesAndSameFiltersForCountAndRows() {
+        Fixture f = fixture();
+        var partners = new java.util.ArrayList<Long>();
+        for (int i = 0; i < 3; i++) {
+            long partner = jdbc.queryForObject("INSERT INTO sup_supplier(code, name, short_name, status, settle_method, tax_pct) VALUES (?, ?, ?, 'ACTIVE', 'MONTHLY', 13) RETURNING id",
+                    Long.class, "ITQSTAT" + f.tag + i, "IT 统计" + i, "IT 统计" + i);
+            partners.add(partner);
+            long receipt = receipt(f, "HHSTAT" + f.tag + i, LocalDate.now(), 20);
+            var created = qcService.create(new QcReq(null, QcKind.FINAL, receipt, LocalDate.now(), BigDecimal.TEN,
+                    BigDecimal.ONE, QcResult.FAIL, List.of("WORKMANSHIP"), "做工", null, null));
+            jdbc.update("UPDATE qc_inspection SET partner_id = ? WHERE id = ?", partner, created.id());
+        }
+        long doc = purchaseIn(f, "RKSTAT" + f.tag, LocalDate.now());
+        qcService.create(new QcReq(null, QcKind.INCOMING, doc, LocalDate.now(), BigDecimal.TEN, BigDecimal.ZERO,
+                QcResult.PASS, null, null, null, null));
+        QcStatQuery q = new QcStatQuery();
+        q.setCompanyId(f.company);
+        q.setKind(QcKind.FINAL);
+        q.setSize(2);
+        for (int repeat = 0; repeat < 3; repeat++) {
+            q.setPage(1);
+            assertThat(qcService.supplierStats(q).getTotal()).isEqualTo(3);
+            assertThat(qcService.supplierStats(q).getList()).extracting(QcSupplierStat::getPartnerId)
+                    .containsExactlyElementsOf(partners.subList(0, 2));
+            q.setPage(2);
+            assertThat(qcService.supplierStats(q).getList()).singleElement().satisfies(r -> {
+                assertThat(r.getPartnerId()).isEqualTo(partners.getLast());
+                assertThat(r.getTopDefects()).containsExactly("WORKMANSHIP");
+            });
+        }
+        q.setPage(1);
+        q.setKind(QcKind.INCOMING);
+        assertThat(qcService.supplierStats(q).getTotal()).isEqualTo(1);
+        assertThat(qcService.supplierStats(q).getList()).singleElement().satisfies(r -> assertThat(r.getPartnerId()).isEqualTo(f.supplier));
+        q.setDateTo(LocalDate.now().minusDays(1));
+        q.setDateFrom(LocalDate.now().minusDays(10));
+        assertThat(qcService.supplierStats(q).getTotal()).isZero();
+        q.setDateTo(LocalDate.now());
+        q.setCompanyId(-1L);
+        assertThat(qcService.supplierStats(q).getTotal()).isZero();
+        q.setCompanyId(f.company);
+        q.setKind(QcKind.FINAL);
+        var scoped = new java.util.ArrayList<>(PERMS);
+        scoped.add("line:FOOTWEAR");
+        TestIdentity.login(f.user, scoped);
+        assertThat(qcService.supplierStats(q).getTotal()).isZero();
+        q.setKind(QcKind.INCOMING);
+        assertThat(qcService.supplierStats(q).getTotal()).isEqualTo(1);
     }
 
     record Fixture(String tag, long company, long user, long supplier, long factory, long warehouse, long materialSku,
@@ -310,6 +416,12 @@ class QualityIT {
                 INSERT INTO prd_receipt_item (receipt_id, seq, prd_order_item_id, style_sku_id, qty, defect_qty) VALUES (?, 1, ?, ?, ?, 0)""",
                 r, f.prdOrderItem, f.styleSku, qty);
         return r;
+    }
+
+    private static QcReworkQuery reworkQuery(Long company) {
+        QcReworkQuery q = new QcReworkQuery();
+        q.setCompanyId(company);
+        return q;
     }
 
     private static String n(BigDecimal v) {

@@ -8,6 +8,7 @@ import com.lingmao.scm.module.quality.dto.QcPendingRow;
 import com.lingmao.scm.module.quality.dto.QcQuery;
 import com.lingmao.scm.module.quality.dto.QcReq;
 import com.lingmao.scm.module.quality.dto.QcReworkReq;
+import com.lingmao.scm.module.quality.dto.QcReworkQuery;
 import com.lingmao.scm.module.quality.dto.QcRowVO;
 import com.lingmao.scm.module.quality.dto.QcSourceVO;
 import com.lingmao.scm.module.quality.dto.QcStatQuery;
@@ -27,7 +28,7 @@ public interface QcInspectionService {
     PageResult<QcPendingRow> pending(QcPendingQuery query);
 
     /** 尾期验货不合格、还没返修完的 */
-    List<QcRowVO> reworks(Long companyId);
+    PageResult<QcRowVO> reworks(QcReworkQuery query);
 
     /** 记质检前看来源单：批量、AQL 建议、前几次的检验；现在不能验的报 1000（说为什么、怎么办） */
     QcSourceVO source(QcKind kind, long sourceId);
@@ -36,7 +37,7 @@ public interface QcInspectionService {
     List<QcOrderOption> orderOptions(String keyword);
 
     /** 供应商质量：按家统计检验次数、结论、问题类型、扣款 */
-    List<QcSupplierStat> supplierStats(QcStatQuery query);
+    PageResult<QcSupplierStat> supplierStats(QcStatQuery query);
 
     QcCreatedVO create(QcReq req);
 

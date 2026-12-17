@@ -279,6 +279,34 @@ class ProductionReceiptServiceImplTest {
         verify(itemMapper).updateCut(31L, 86);
     }
 
+    @Test
+    void issue23_clearCut_rejects64GoodPiecesWithSkuAndLimit() {
+        lockedAs(DocStatus.RUNNING);
+        ProductionOrderItem line = line(60, 64);
+        line.setCutQty(63);
+        when(itemMapper.selectByOrder(3L)).thenReturn(List.of(line));
+        when(styleService.orderInfos(List.of(1L))).thenReturn(Map.of(1L, style()));
+        assertThatThrownBy(() -> service().registerCut(3L, cut(null))).isInstanceOf(BizException.class)
+                .hasMessage("A01-RED-M：已经回了良品 64 件，清掉裁床数后按件数 60 最多回 63 件，不能清掉")
+                .extracting("code").isEqualTo(400);
+        verify(itemMapper, never()).updateCut(anyLong(), any());
+        verify(nodeMapper, never()).setCutTotal(anyLong(), anyInt());
+    }
+
+    @Test
+    void issue23_clearCut_allows63GoodIncluding65ReturnedWith2Defects() {
+        lockedAs(DocStatus.RUNNING);
+        ProductionOrderItem line = line(60, 65);
+        line.setDefectQty(2);
+        line.setCutQty(63);
+        when(itemMapper.selectByOrder(3L)).thenReturn(List.of(line));
+        when(styleService.orderInfos(List.of(1L))).thenReturn(Map.of(1L, style()));
+        when(support.refreshStatus(any(), eq("cut"), any())).thenReturn(DocStatus.RUNNING);
+        service().registerCut(3L, cut(null));
+        verify(itemMapper).updateCut(31L, null);
+        verify(nodeMapper).setCutTotal(3L, 0);
+    }
+
     /** 规则（§2.1）：已结案的单不能登记回货（1000）；要登记先取消结案 */
     @Test
     void receive_closed_1000() {
